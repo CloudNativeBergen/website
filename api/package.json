@@ -13,17 +13,17 @@
   "dependencies": {
     "@escape.tech/graphql-armor-max-aliases": "^2.6.2",
     "@escape.tech/graphql-armor-max-depth": "^2.4.2",
-    "@graphql-hive/gateway-runtime": "^2.13.1",
-    "@graphql-mesh/transport-http": "^1.2.2",
+    "@graphql-hive/gateway-runtime": "^3.0.0",
+    "@graphql-mesh/transport-http": "^2.0.0",
     "@runkonf/tenancy": "workspace:*",
-    "graphql": "16.14.2",
-    "jose": "^6.2.14"
+    "graphql": "17.1.0",
+    "jose": "^6.2.18"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261101.1",
     "@graphql-tools/utils": "^13.2.1",
     "@theguild/federation-composition": "^0.27.0",
-    "better-auth": "1.7.14",
+    "better-auth": "1.7.28",
     "groq-js": "2.0.1",
     "miniflare": "5.20261023.3-beta",
     "tsx": "^4.23.15",
