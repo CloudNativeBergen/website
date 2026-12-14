@@ -186,8 +186,10 @@ export async function setGalleryImagesFeatured(
  * may still serve the old read for up to its own TTL.
  */
 export function expireGalleryCaches(conferenceId: string): void {
-  revalidateTag(conferenceTag(conferenceId), 'default')
-  revalidateTag('content:speaker-detail', 'default')
+  // expire: 0, not 'default': a stale-while-revalidate page would keep
+  // serving a photo that just became private.
+  revalidateTag(conferenceTag(conferenceId), { expire: 0 })
+  revalidateTag('content:speaker-detail', { expire: 0 })
 }
 
 // --- Speaker dashboard ---------------------------------------------------
