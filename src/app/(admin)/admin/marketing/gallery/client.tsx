@@ -13,6 +13,7 @@ import {
 } from '@/components/admin/gallery'
 import { PhotoIcon, ClockIcon } from '@heroicons/react/24/outline'
 import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
+import { waitForUpload } from './waitForUpload'
 
 function GalleryPageContent() {
   const { showNotification } = useNotification()
@@ -61,15 +62,16 @@ function GalleryPageContent() {
     },
   )
 
-  const { data: filteredCount } = api.gallery.admin.count.useQuery({
-    edition: filters.edition,
-    featured: filters.featured,
-    speakerId: filters.speakerId,
-    dateFrom: filters.dateFrom,
-    dateTo: filters.dateTo,
-    photographerSearch: filters.photographerSearch,
-    locationSearch: filters.locationSearch,
-  })
+  const { data: filteredCount, refetch: refetchCount } =
+    api.gallery.admin.count.useQuery({
+      edition: filters.edition,
+      featured: filters.featured,
+      speakerId: filters.speakerId,
+      dateFrom: filters.dateFrom,
+      dateTo: filters.dateTo,
+      photographerSearch: filters.photographerSearch,
+      locationSearch: filters.locationSearch,
+    })
 
   const deleteMutation = api.gallery.admin.delete.useMutation({
     onSuccess: () => {
@@ -102,27 +104,19 @@ function GalleryPageContent() {
   const handleUploadComplete = useCallback(
     async (uploadedCount: number) => {
       setIsWaitingForUpload(true)
-      const startCount = images?.length ?? 0
-
-      let attempts = 0
-      const maxAttempts = 10
-
-      while (attempts < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, 500))
-        await utils.gallery.admin.list.invalidate()
-        await utils.gallery.admin.count.invalidate()
-        const result = await refetchImages()
-
-        const newCount = result.data?.length ?? 0
-        if (newCount >= startCount + uploadedCount) {
-          break
-        }
-        attempts++
-      }
-
+      await waitForUpload({
+        startTotal: filteredCount ?? 0,
+        uploaded: uploadedCount,
+        fetchTotal: async () => {
+          await utils.gallery.admin.list.invalidate()
+          await utils.gallery.admin.count.invalidate()
+          await refetchImages()
+          return (await refetchCount()).data ?? 0
+        },
+      })
       setIsWaitingForUpload(false)
     },
-    [utils, refetchImages, images],
+    [utils, refetchImages, refetchCount, filteredCount],
   )
 
   const handleFiltersChange = useCallback((newFilters: GalleryFilterValues) => {

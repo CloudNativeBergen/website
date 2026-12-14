@@ -13,15 +13,40 @@ import { ConfirmationModal } from '../ConfirmationModal'
 import { sanityImage } from '@/lib/sanity/client'
 import { AdminButton } from '@/components/admin/AdminButton'
 import { formatDateTimeSafe } from '@/lib/time'
+import { ModalShell } from '@/components/ModalShell'
+import { VisibilityIcon } from './AlbumChips'
+import {
+  type GalleryAlbum,
+  type PhotoAlbumRef,
+  UNFILED,
+  UNFILED_LABEL,
+  VISIBILITY_AUDIENCE,
+  VISIBILITY_LABEL,
+  isMoreOpen,
+  photoVisibility,
+  photos,
+} from './albums'
+
+/** A grid photo; `folder` arrives with the albums API (#2267). */
+type GridImage = GalleryImageWithSpeakers & { folder?: PhotoAlbumRef | null }
 
 interface ImageGridProps {
-  images: GalleryImageWithSpeakers[]
+  images: GridImage[]
   onImageUpdate: (image: GalleryImageWithSpeakers) => void
   onImageDelete: (imageId: string) => void
   onToggleFeatured: (imageId: string, featured: boolean) => Promise<void>
   selectedImages: string[]
   onSelectionChange: (selected: string[]) => void
   onBulkTag?: () => void
+  /** Albums to move into; "Move to album…" needs both this and `onBulkMove`. */
+  folders?: GalleryAlbum[]
+  /** `folder: null` = unfiled. Hidden when `readOnly`. */
+  onBulkMove?: (ids: string[], folder: string | null) => void
+  /**
+   * One call for "Feature Selected", after a confirmation. Without it the
+   * grid falls back to one `onToggleFeatured` per photo.
+   */
+  onBulkFeature?: (ids: string[], featured: boolean) => void
   /**
    * Browsing a PREVIOUS edition (#1191): pictures are shown, never selected,
    * edited, featured or deleted from here — metadata belongs to that edition.
@@ -37,8 +62,30 @@ export function ImageGrid({
   selectedImages,
   onSelectionChange,
   onBulkTag,
+  folders,
+  onBulkMove,
+  onBulkFeature,
   readOnly = false,
 }: ImageGridProps) {
+  const [moveOpen, setMoveOpen] = useState(false)
+  const [moveTarget, setMoveTarget] = useState('')
+  const [featureConfirm, setFeatureConfirm] = useState<boolean | null>(null)
+  const selected = images.filter((img) => selectedImages.includes(img._id))
+  const allFeatured = selected.every((img) => img.featured)
+  const nonPublicSelected = selected.filter(
+    (img) => photoVisibility(img.folder) !== 'public',
+  ).length
+  const targetVisibility =
+    moveTarget === UNFILED
+      ? 'public'
+      : folders?.find((f) => f._id === moveTarget)?.visibility
+  const opening = targetVisibility
+    ? selected.filter((img) =>
+        isMoreOpen(photoVisibility(img.folder), targetVisibility),
+      )
+    : []
+  const openingFeatured = opening.filter((img) => img.featured).length
+
   const [hoveredImage, setHoveredImage] = useState<string | null>(null)
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
   const [loadingStates, setLoadingStates] = useState<Record<string, boolean>>(
@@ -90,7 +137,7 @@ export function ImageGrid({
     <>
       {!readOnly && (
         <div
-          className={`mb-4 flex min-h-[2rem] items-center justify-between transition-all ${
+          className={`mb-4 flex min-h-[2rem] flex-wrap items-center justify-between gap-2 transition-all ${
             selectedImages.length > 0
               ? 'sticky top-16 z-30 -mx-6 bg-white px-6 py-3 shadow-md dark:bg-gray-900'
               : ''
@@ -122,35 +169,43 @@ export function ImageGrid({
             </button>
             {selectedImages.length > 0 && (
               <span className="text-sm text-gray-600 dark:text-gray-400">
-                {selectedImages.length} selected
+                {selectedImages.length} selected on this page
               </span>
             )}
           </div>
           {selectedImages.length > 0 && (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {onBulkTag && (
                 <AdminButton size="xs" onClick={onBulkTag}>
                   Bulk Update
                 </AdminButton>
               )}
+              {folders && onBulkMove && (
+                <AdminButton
+                  size="xs"
+                  variant="secondary"
+                  onClick={() => {
+                    setMoveTarget('')
+                    setMoveOpen(true)
+                  }}
+                >
+                  Move to album…
+                </AdminButton>
+              )}
               <button
                 onClick={async () => {
-                  const toToggle = images.filter((img) =>
-                    selectedImages.includes(img._id),
-                  )
-                  const allFeatured = toToggle.every((img) => img.featured)
-                  for (const image of toToggle) {
+                  if (onBulkFeature) {
+                    setFeatureConfirm(!allFeatured)
+                    return
+                  }
+                  for (const image of selected) {
                     await handleToggleFeatured(image._id, !allFeatured)
                   }
                   onSelectionChange([])
                 }}
                 className="rounded-md bg-gray-600 px-3 py-1 text-sm font-medium text-white hover:bg-gray-700 dark:bg-gray-500 dark:hover:bg-gray-600"
               >
-                {images
-                  .filter((img) => selectedImages.includes(img._id))
-                  .every((img) => img.featured)
-                  ? 'Unfeature Selected'
-                  : 'Feature Selected'}
+                {allFeatured ? 'Unfeature Selected' : 'Feature Selected'}
               </button>
               <AdminButton
                 color="red"
@@ -209,11 +264,33 @@ export function ImageGrid({
               </div>
             )}
 
-            {image.featured && (
-              <div className="absolute top-2 right-2 z-10">
-                <StarIconSolid className="h-6 w-6 text-yellow-400 drop-shadow-md" />
-              </div>
-            )}
+            <div className="absolute top-2 right-2 z-10 flex items-center gap-1">
+              {photoVisibility(image.folder) !== 'public' && (
+                <span className="rounded-full bg-gray-900/75 p-1 text-white">
+                  <VisibilityIcon
+                    visibility={photoVisibility(image.folder)}
+                    className="size-4"
+                  />
+                </span>
+              )}
+              {image.featured &&
+                (photoVisibility(image.folder) === 'public' ? (
+                  <StarIconSolid className="h-6 w-6 text-yellow-400 drop-shadow-md" />
+                ) : (
+                  <span
+                    title={`Not shown publicly: album is ${VISIBILITY_LABEL[photoVisibility(image.folder)]}`}
+                  >
+                    <StarIconSolid
+                      className="h-6 w-6 text-gray-400 drop-shadow-md"
+                      aria-hidden="true"
+                    />
+                    <span className="sr-only">
+                      Featured, but not shown publicly: album is{' '}
+                      {VISIBILITY_LABEL[photoVisibility(image.folder)]}
+                    </span>
+                  </span>
+                ))}
+            </div>
 
             <div
               className="relative aspect-video"
@@ -335,6 +412,98 @@ export function ImageGrid({
         }
         confirmButtonText="Delete"
       />
+
+      <ConfirmationModal
+        isOpen={featureConfirm !== null}
+        onClose={() => setFeatureConfirm(null)}
+        onConfirm={() => {
+          onBulkFeature?.(selectedImages, !!featureConfirm)
+          setFeatureConfirm(null)
+          onSelectionChange([])
+        }}
+        variant="info"
+        title={`${featureConfirm ? 'Feature' : 'Unfeature'} ${photos(selected.length)}?`}
+        message={
+          featureConfirm
+            ? `Featured photos appear on the homepage.${
+                nonPublicSelected > 0
+                  ? ` ${photos(nonPublicSelected)} in non-public albums will be skipped.`
+                  : ''
+              }`
+            : 'They will no longer appear on the homepage.'
+        }
+        confirmButtonText={featureConfirm ? 'Feature' : 'Unfeature'}
+      />
+
+      {folders && onBulkMove && !readOnly && (
+        <ModalShell
+          isOpen={moveOpen}
+          onClose={() => setMoveOpen(false)}
+          size="md"
+          title="Move to album"
+          subtitle={`${photos(selected.length)} selected on this page`}
+        >
+          <label
+            htmlFor="move-album"
+            className="mb-1 block text-sm font-medium text-gray-900 dark:text-white"
+          >
+            Album
+          </label>
+          <select
+            id="move-album"
+            value={moveTarget}
+            onChange={(e) => setMoveTarget(e.target.value)}
+            className="block h-9 w-full rounded-md border-0 px-3 text-sm text-gray-900 ring-1 ring-gray-300 ring-inset focus:ring-2 focus:ring-indigo-600 focus:ring-inset dark:bg-white/5 dark:text-white dark:ring-white/10"
+          >
+            <option value="" disabled>
+              Choose an album…
+            </option>
+            <option value={UNFILED}>{UNFILED_LABEL}</option>
+            {folders.map((f) => (
+              <option key={f._id} value={f._id}>
+                {f.visibility === 'public'
+                  ? f.name
+                  : `${f.name} (${VISIBILITY_LABEL[f.visibility]})`}
+              </option>
+            ))}
+          </select>
+          {targetVisibility && opening.length > 0 && (
+            <p
+              role="alert"
+              className="mt-3 rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              {photos(opening.length)} become visible to{' '}
+              {VISIBILITY_AUDIENCE[targetVisibility]}.
+              {targetVisibility === 'public' &&
+                openingFeatured > 0 &&
+                ` ${openingFeatured} of them ${openingFeatured === 1 ? 'is' : 'are'} featured and will appear on the homepage.`}
+            </p>
+          )}
+          <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+            <AdminButton
+              variant="secondary"
+              size="md"
+              onClick={() => setMoveOpen(false)}
+            >
+              Cancel
+            </AdminButton>
+            <AdminButton
+              size="md"
+              disabled={!targetVisibility}
+              onClick={() => {
+                onBulkMove(
+                  selectedImages,
+                  moveTarget === UNFILED ? null : moveTarget,
+                )
+                setMoveOpen(false)
+                onSelectionChange([])
+              }}
+            >
+              {opening.length > 0 ? 'Move and show' : 'Move'}
+            </AdminButton>
+          </div>
+        </ModalShell>
+      )}
     </>
   )
 }
