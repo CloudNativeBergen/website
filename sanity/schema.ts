@@ -24,6 +24,7 @@ import dataProcessingConsent from './schemaTypes/dataProcessingConsent'
 import emailSignInToken from './schemaTypes/emailSignInToken'
 import emailSignInRateLimit from './schemaTypes/emailSignInRateLimit'
 import imageGallery from './schemaTypes/imageGallery'
+import galleryFolder from './schemaTypes/galleryFolder'
 import notification from './schemaTypes/notification'
 import organization from './schemaTypes/organization'
 import organizerInvitation from './schemaTypes/organizerInvitation'
@@ -93,6 +94,7 @@ export const schema: { types: SchemaTypeDefinition[] } = {
     scheduledReminderLog,
     dashboardConfig,
     imageGallery,
+    galleryFolder,
     volunteer,
     staff,
     notification,
