@@ -84,6 +84,11 @@ import type {
 import { SOCIAL_ALT_MAX_LENGTH } from '@/lib/social/types'
 import type { VariantTransition } from '@/lib/social/store'
 import type { PublishInput, ValidationIssue } from '@/lib/social/provider'
+import { isAssetInPrivateAlbum } from '@/lib/gallery/folders'
+import { isPublicPhoto } from '@/lib/gallery/public-photo'
+
+const PRIVATE_PHOTO =
+  'This photo is in an album that is not public. Move it to a public album first.'
 
 /** Statuses whose content an organizer may still edit. */
 const EDITABLE_STATUSES: readonly VariantStatus[] = [
@@ -693,6 +698,9 @@ export const socialRouter = router({
         input.postId,
         'socialPost',
       )
+      if (await isAssetInPrivateAlbum(input.assetId, conferenceId)) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: PRIVATE_PHOTO })
+      }
       const added = await addSocialPostAttachment(input.postId, conferenceId, {
         assetId: input.assetId,
         alt: input.alt,
@@ -736,6 +744,9 @@ export const socialRouter = router({
       const readable = await requireGalleryImageReadable(input.imageId)
       const image = await getGalleryImage(input.imageId, readable.conferenceId)
       if (!image?.image?.asset?._ref) throw notFound()
+      if (!isPublicPhoto(image)) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: PRIVATE_PHOTO })
+      }
       // The same rules as a direct attach: alt text present and bounded, a
       // crop that leaves something of the image, an IMAGE asset id.
       const parsed = AddSocialPostAttachmentSchema.safeParse({

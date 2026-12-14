@@ -6,6 +6,7 @@
  */
 import { SPEAKER_IMAGE_URL } from '../speaker/image-groq'
 import { OFFICIAL_SCHEDULE_FILTER } from '../speaker/schedule-groq'
+import { PUBLIC_PHOTO } from '../gallery/public-photo'
 
 /** A confirmed talk on the public speaker profile (listPublicTalks, toPublicTalk). */
 export const PUBLIC_TALK_FIELDS = `_id, title, description, language, level, format, audiences,
@@ -33,8 +34,8 @@ export const PUBLIC_TALK_FIELDS = `_id, title, description, language, level, for
             }
           }`
 
-/** A speaker's gallery photos in the conference (getPublicSpeaker). */
-export const PUBLIC_SPEAKER_GALLERY = `*[_type == "imageGallery" && conference._ref == $conferenceId && ^._id in speakers[]._ref] {
+/** A speaker's PUBLIC gallery photos in the conference (getPublicSpeaker). */
+export const PUBLIC_SPEAKER_GALLERY = `*[_type == "imageGallery" && conference._ref == $conferenceId && ^._id in speakers[]._ref && ${/* groq-global-scoped: conference._ref == $conferenceId on this root; the interpolation is the PUBLIC_PHOTO constant */ PUBLIC_PHOTO}] {
           _id,
           _rev,
           _createdAt,

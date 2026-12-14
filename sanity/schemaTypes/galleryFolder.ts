@@ -6,11 +6,6 @@ import { defineField, defineType } from 'sanity'
  * confirmed speakers of the edition) or `tagged` (only the speaker tagged in
  * the photo). A photo with no folder counts as public.
  */
-export const GALLERY_FOLDER_VISIBILITIES = [
-  'public',
-  'speakers',
-  'tagged',
-] as const
 
 export default defineType({
   name: 'galleryFolder',
