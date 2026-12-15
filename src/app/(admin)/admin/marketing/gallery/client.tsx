@@ -346,7 +346,7 @@ function GalleryPageContent() {
               {isWaitingForUpload
                 ? 'Processing uploaded images...'
                 : filters.album && !albums
-                  ? 'Loading albums...'
+                  ? 'Loading albums…'
                   : 'Loading images...'}
             </div>
           </div>

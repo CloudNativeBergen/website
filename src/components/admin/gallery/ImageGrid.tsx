@@ -499,7 +499,11 @@ export function ImageGrid({
                 onSelectionChange([])
               }}
             >
-              {opening.length > 0 ? 'Move and show' : 'Move'}
+              {opening.length === 0
+                ? 'Move'
+                : targetVisibility === 'public'
+                  ? 'Move and publish'
+                  : 'Move and show'}
             </AdminButton>
           </div>
         </ModalShell>

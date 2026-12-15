@@ -67,7 +67,32 @@ describe('ImageGrid', () => {
       target: { value: 'none' },
     })
     expect(screen.getByText(/1 photo becomes visible/)).toBeTruthy()
-    fireEvent.click(screen.getByText('Move and show'))
+    fireEvent.click(screen.getByText('Move and publish'))
     expect(onBulkMove).toHaveBeenCalledWith(['img-1'], null)
+  })
+
+  it('says publish only when the target album is public', () => {
+    const headshot = {
+      ...image,
+      folder: { _id: 'f-heads', name: 'Headshots', visibility: 'tagged' },
+    } as GalleryImageWithSpeakers
+    render(
+      <ImageGrid
+        images={[headshot]}
+        onImageUpdate={vi.fn()}
+        onImageDelete={vi.fn()}
+        onToggleFeatured={vi.fn()}
+        selectedImages={['img-1']}
+        onSelectionChange={vi.fn()}
+        folders={ALBUMS}
+        onBulkMove={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByText('Move to album…'))
+    fireEvent.change(screen.getByLabelText('Album'), {
+      target: { value: 'f-dinner' },
+    })
+    expect(screen.getByText('Move and show')).toBeTruthy()
+    expect(screen.queryByText('Move and publish')).toBeNull()
   })
 })

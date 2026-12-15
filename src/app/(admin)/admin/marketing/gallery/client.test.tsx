@@ -232,7 +232,7 @@ describe('gallery admin albums (#2265)', () => {
       ),
     ).toBeTruthy()
     expect(m.move).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByText('Move and show'))
+    fireEvent.click(screen.getByText('Move and publish'))
     expect(m.move).toHaveBeenCalledWith({
       ids: ['p1', 'p2'],
       folder: 'f-day1',
@@ -254,7 +254,8 @@ describe('gallery admin albums (#2265)', () => {
     nav.params = new URLSearchParams('album=f-day1')
     renderPage()
     expect(screen.queryByText('No matching images')).toBeNull()
-    expect(screen.getByText('Loading albums...')).toBeTruthy()
+    // The upload card and the photo list both wait for the album list.
+    expect(screen.getAllByText('Loading albums…')).toHaveLength(2)
   })
 
   it('a page change drops the selection', () => {
