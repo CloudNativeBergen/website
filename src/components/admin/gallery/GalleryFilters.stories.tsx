@@ -254,12 +254,17 @@ const WITH_ALBUMS = { folders: ALBUMS, unfiledCount: 120 }
 
 /** Album chips (#2265) under the bar; a chip writes `?album=` to the URL. */
 export const WithAlbums: Story = {
-  args: { initial: {}, editions: EDITIONS, albums: WITH_ALBUMS },
-  play: async ({ canvasElement, parameters }) => {
+  args: {
+    initial: {},
+    editions: EDITIONS,
+    albums: WITH_ALBUMS,
+    onChange: fn(),
+  },
+  play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: /^Day 1,/ }))
-    await expect(parameters.nextjs.navigation.push).toHaveBeenLastCalledWith(
-      expect.stringMatching(/\?album=f-day1$/),
+    await expect(args.onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ album: 'f-day1' }),
     )
   },
 }
