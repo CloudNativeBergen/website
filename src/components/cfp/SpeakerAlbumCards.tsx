@@ -78,7 +78,7 @@ export function SpeakerAlbumCards({
           role="status"
           className="mb-3 text-sm text-gray-500 dark:text-gray-400"
         >
-          No photos here any more.
+          No photos in this album.
         </p>
       )}
       <h4 className="mb-2 text-sm font-semibold text-gray-700 dark:text-gray-300">

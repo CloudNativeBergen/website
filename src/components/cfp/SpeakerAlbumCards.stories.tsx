@@ -217,7 +217,7 @@ export const AlbumEmptied: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await userEvent.click(c.getByRole('button', { name: /Day 1/ }))
-    await expect(c.getByText('No photos here any more.')).toBeInTheDocument()
+    await expect(c.getByText('No photos in this album.')).toBeInTheDocument()
   },
 }
 

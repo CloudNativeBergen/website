@@ -124,7 +124,7 @@ describe('SpeakerAlbums', () => {
       <SpeakerAlbums edition="conf-1" albums={[album]} conferenceName="CND" />,
     )
     fireEvent.click(screen.getByRole('button', { name: /Day 1/ }))
-    expect(screen.getByText('No photos here any more.')).toBeTruthy()
+    expect(screen.getByText('No photos in this album.')).toBeTruthy()
     expect(screen.queryByText(/Could not load your photos/)).toBeNull()
   })
 
@@ -140,7 +140,7 @@ describe('SpeakerAlbums', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: /Day 1/ }))
     expect(screen.getByText(/Could not load your photos/)).toBeTruthy()
-    expect(screen.queryByText('No photos here any more.')).toBeNull()
+    expect(screen.queryByText('No photos in this album.')).toBeNull()
   })
 
   it('a NOT_FOUND on the next page keeps the loaded photos', () => {
@@ -158,7 +158,7 @@ describe('SpeakerAlbums', () => {
       <SpeakerAlbums edition="conf-1" albums={[album]} conferenceName="CND" />,
     )
     fireEvent.click(screen.getByRole('button', { name: /Day 1/ }))
-    expect(screen.queryByText('No photos here any more.')).toBeNull()
+    expect(screen.queryByText('No photos in this album.')).toBeNull()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
   })
 })
