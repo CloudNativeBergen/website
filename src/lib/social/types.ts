@@ -291,6 +291,12 @@ export interface SocialVariantEditorData {
    * name — and whose tags were dropped. Absent or null: post the stored body.
    */
   manualBody?: ManualBody | ManualCheckUnavailable | ManualCheckPending | null
+  /**
+   * A post to be posted by hand, as the view opened (#2273): `held` when a
+   * photo on it is now in a private album, `unavailable` when that could not
+   * be read. Either way no photo is handed over. Null: the photos may go.
+   */
+  mediaCheck?: { held: true } | ManualCheckUnavailable | null
 }
 
 /** The list-view row for the admin variant table. */
@@ -299,3 +305,10 @@ export interface SocialPostVariantListItem extends SocialPostVariant {
   postDefaultScheduledAt: string | null
   updatedAt: string | null
 }
+
+/**
+ * The organizer-facing reason a post with a now-private gallery photo is
+ * refused (#2268), at publish time and in the copy-ready view (#2273).
+ */
+export const PRIVATE_ALBUM_REFUSAL =
+  'A photo on this post is in a private album. Move it to a public album or remove it, then schedule again.'

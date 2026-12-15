@@ -27,6 +27,7 @@ import { ManualPostView } from '@/components/admin/social/ManualPostView'
 import { PublishFailureNotice } from '@/components/admin/social/PublishFailureNotice'
 import {
   manualBodyFor,
+  mediaCheckFor,
   useFreshManualCheck,
 } from '@/components/admin/social/useFreshManualCheck'
 import { useManualGalleryMedia } from '@/components/admin/social/useManualGalleryMedia'
@@ -739,9 +740,10 @@ function PublishingSection({
   // A Bluesky post to be posted by hand runs its tag check for THIS opening
   // of the page (tagging spec §4.4, review T4 and round 3) — never from the
   // Task read's cache, nor from a check an earlier visit left in flight.
-  const byHand =
-    variant?.variant.status === 'awaiting-manual' &&
-    variant.variant.platform === 'bluesky'
+  // Every platform's photos get the private-album check (#2273); only
+  // Bluesky's text gets the tag check.
+  const byHand = variant?.variant.status === 'awaiting-manual'
+  const bluesky = variant?.variant.platform === 'bluesky'
   const check = useFreshManualCheck(byHand ? variant.variant._id : null)
   // The gallery's GIFs and videos, offered to post by hand (assets spec §5).
   const galleryMedia = useManualGalleryMedia(
@@ -754,7 +756,8 @@ function PublishingSection({
   // moved on since the Task was read (a colleague marked it posted), nothing
   // is offered and the Task is read again.
   const fresh = byHand ? manualBodyFor(check, 'awaiting-manual') : null
-  const manualBody = fresh ? fresh.manualBody : null
+  const manualBody = fresh && bluesky ? fresh.manualBody : null
+  const mediaCheck = byHand ? mediaCheckFor(check) : null
   const moved = fresh?.moved === true
   useEffect(() => {
     if (moved) onChanged()
@@ -799,6 +802,7 @@ function PublishingSection({
           platformZone={variant.platformZone ?? null}
           tagByHand={tagByHand}
           manualBody={manualBody}
+          mediaCheck={mediaCheck}
           onRetryCheck={() => void check.refetch()}
           galleryMedia={galleryMedia}
           saving={markPosted.isPending}

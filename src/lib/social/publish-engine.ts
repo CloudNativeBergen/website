@@ -24,6 +24,7 @@ import type { PublishableVariant, SocialVariantStore } from './store'
 import { publishLinkFields } from './publish-link'
 import type { ConfirmCheck } from './provider/types'
 import type { PublishAttempt, SocialPostVariant } from './types'
+import { PRIVATE_ALBUM_REFUSAL } from './types'
 import { normaliseHandle } from './provider/bluesky-syntax'
 import {
   withholdOptedOutTags,
@@ -200,9 +201,7 @@ export const MAX_CONFIRMS_PER_TICK = 5
 
 export const DEFAULT_TICK_LIMIT = 50
 
-/** The organizer-facing reason a post with a now-private gallery photo is refused (#2268). */
-export const PRIVATE_ALBUM_REFUSAL =
-  'A photo on this post is in a private album. Move it to a public album or remove it, then schedule again.'
+export { PRIVATE_ALBUM_REFUSAL } from './types'
 /**
  * Fairness across tenants: the due scan is global, so one conference with a
  * deep backlog (or a hostile organizer scheduling a thousand posts in 2020)

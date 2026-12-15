@@ -895,3 +895,24 @@ export const WithGalleryMediaDark: Story = {
   ...WithGalleryMedia,
   parameters: { theme: 'dark', backgrounds: { default: 'dark' } },
 }
+
+/** A photo whose album turned private after the hand-over (#2273). */
+export const PhotoNowPrivate: Story = {
+  args: { mediaCheck: { held: true } },
+}
+
+export const PhotoNowPrivateDarkMobile: Story = {
+  args: { mediaCheck: { held: true } },
+  // This file resolves dark through its OWN decorator's `parameters.theme`.
+  parameters: {
+    theme: 'dark',
+    backgrounds: { default: 'dark' },
+    layout: 'fullscreen',
+    viewport: { defaultViewport: 'phone' },
+  },
+}
+
+/** The album check could not run: no photo is handed over (#2273). */
+export const PhotoCheckUnavailable: Story = {
+  args: { mediaCheck: { unavailable: true }, onRetryCheck: () => {} },
+}

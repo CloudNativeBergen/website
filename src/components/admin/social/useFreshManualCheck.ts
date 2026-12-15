@@ -79,3 +79,23 @@ export function manualBodyFor(
     moved: false,
   }
 }
+
+/**
+ * What a copy-ready view may hand over of its photos from this opening's
+ * private-album check (#2273). FAIL CLOSED: null (photos may go) only on a
+ * fresh answer for a post to be posted by hand that found nothing held.
+ */
+export function mediaCheckFor(
+  check: Pick<
+    ReturnType<typeof useFreshManualCheck>,
+    'data' | 'error' | 'isFetching'
+  >,
+): ManualPostViewProps['mediaCheck'] {
+  if (check.isFetching) return { checking: true }
+  const data = check.data
+  if (!data) return check.error ? { unavailable: true } : { checking: true }
+  const v = data.variant
+  if (v.status !== 'awaiting-manual' && v.status !== 'failed') return null
+  // An answer without the check (an older server) hands over nothing.
+  return data.mediaCheck === undefined ? { unavailable: true } : data.mediaCheck
+}

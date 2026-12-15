@@ -59,6 +59,7 @@ const h = vi.hoisted(() => ({
   updateSocialVariantContent: vi.fn(),
   addSocialPostAttachment: vi.fn(),
   readMarketingAssetForPost: vi.fn(),
+  privateAlbumAssets: vi.fn(),
 }))
 vi.mock('@/lib/marketing-asset/sanity', () => ({
   readMarketingAssetForPost: h.readMarketingAssetForPost,
@@ -94,7 +95,10 @@ vi.mock('@/lib/social/sanity', () => ({
   listSocialPostVariants: h.listSocialPostVariants,
   getSocialPostVariant: h.getSocialPostVariant,
   getSocialPostDefaultTime: h.getSocialPostDefaultTime,
-  sanitySocialVariantStore: { transition: h.transition },
+  sanitySocialVariantStore: {
+    transition: h.transition,
+    privateAlbumAssets: h.privateAlbumAssets,
+  },
   getSocialVariantEditorData: h.getSocialVariantEditorData,
   getConferenceDomainsForRule: h.getConferenceDomains,
   getSocialPostEditorInputs: h.getSocialPostEditorInputs,
@@ -1128,6 +1132,24 @@ describe('social.getVariantEditor', () => {
       expect.objectContaining({ post: expect.anything() }),
       CONF_A,
     )
+  })
+
+  it('re-checks the photos of a post handed over by hand, for the REQUEST tenant (#2273)', async () => {
+    h.getSocialVariantEditorData.mockResolvedValueOnce({
+      variant: variant({
+        status: 'awaiting-manual',
+        attachments: [{ source: 'att-1', crop: null, altOverride: null }],
+      }),
+      post: { attachments: [POST_IMAGE], defaultScheduledAt: null },
+      conferenceDomains: [],
+    })
+    h.privateAlbumAssets.mockResolvedValueOnce(new Set([ASSET_ID]))
+    const result = await social().getVariantEditor({
+      variantId: 'variant-ours',
+      opening: 'opening-1',
+    })
+    expect(result.mediaCheck).toEqual({ held: true })
+    expect(h.privateAlbumAssets).toHaveBeenCalledWith(ORG_A, CONF_A, [ASSET_ID])
   })
 
   it('the ordinary editor read (no `opening`) runs no tag check: only a manual view pays for it (round 4, T3)', async () => {
