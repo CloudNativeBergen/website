@@ -45,6 +45,7 @@ describe('ManualPostView — the tag check is announced start to finish', () => 
         postedLink={null}
         postAttachments={[]}
         onMarkPosted={vi.fn()}
+        mediaCheck={null}
         manualBody={manualBody}
       />
     )
@@ -82,6 +83,7 @@ describe('ManualPostView — the link a reader sees is the short link (short-lin
         postedLink={SHORT}
         postAttachments={[]}
         onMarkPosted={vi.fn()}
+        mediaCheck={null}
       />,
     )
 
@@ -155,6 +157,7 @@ describe('ManualPostView — GIFs and videos from the gallery (#1167)', () => {
         postedLink={null}
         postAttachments={[]}
         onMarkPosted={vi.fn()}
+        mediaCheck={null}
         galleryMedia={galleryMedia}
       />,
     )
@@ -214,11 +217,71 @@ describe('ManualPostView — while the gallery is read (#1167)', () => {
         postedLink={null}
         postAttachments={[]}
         onMarkPosted={vi.fn()}
+        mediaCheck={null}
         galleryMedia="loading"
       />,
     )
     expect(
       screen.getByText(/Looking for GIFs and videos in the gallery/),
     ).toBeTruthy()
+  })
+})
+
+describe('ManualPostView — the photos re-checked as the view opens (#2273)', () => {
+  const IMAGE = {
+    _key: 'att-1',
+    assetId: 'image-abc-2000x1000-jpg',
+    width: 2000,
+    height: 1000,
+    hotspot: null,
+    crop: null,
+    alt: 'Keynote crowd',
+  }
+  const show = (
+    mediaCheck: Parameters<typeof ManualPostView>[0]['mediaCheck'],
+  ) =>
+    render(
+      <ManualPostView
+        variant={{
+          ...variant,
+          attachments: [{ source: 'att-1', crop: null, altOverride: null }],
+        }}
+        postedLink={null}
+        postAttachments={[IMAGE]}
+        onMarkPosted={vi.fn()}
+        imageSrc={() => 'data:image/png;base64,'}
+        mediaCheck={mediaCheck}
+      />,
+    )
+
+  it('a photo now in a private album is not handed over, with the reason', () => {
+    show({ held: true })
+    expect(screen.queryByAltText('Keynote crowd')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toBe(
+      'A photo on this post is in a private album. Move it to a public album to post it.',
+    )
+  })
+
+  it('a failed check hands over no photo and says so', () => {
+    show({ unavailable: true })
+    expect(screen.queryByAltText('Keynote crowd')).toBeNull()
+    expect(screen.getByRole('alert').textContent).toMatch(
+      /could not re-check gallery albums/i,
+    )
+  })
+
+  it('no photo while the check runs', () => {
+    show({ checking: true })
+    expect(screen.queryByAltText('Keynote crowd')).toBeNull()
+  })
+
+  it('a caller that passes no check gets the photos held', () => {
+    show(undefined as unknown as null)
+    expect(screen.queryByAltText('Keynote crowd')).toBeNull()
+  })
+
+  it('a clean check hands the photo over', () => {
+    show(null)
+    expect(screen.getByAltText('Keynote crowd')).toBeTruthy()
   })
 })

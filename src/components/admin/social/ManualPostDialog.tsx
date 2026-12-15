@@ -7,7 +7,11 @@ import { useNotification } from '@/components/admin/NotificationProvider'
 import { SOCIAL_PLATFORM_LABELS } from '@/lib/social/types'
 import { api } from '@/lib/trpc/client'
 import { ManualPostView } from './ManualPostView'
-import { manualBodyFor, useFreshManualCheck } from './useFreshManualCheck'
+import {
+  manualBodyFor,
+  mediaCheckFor,
+  useFreshManualCheck,
+} from './useFreshManualCheck'
 import { useManualGalleryMedia } from './useManualGalleryMedia'
 
 /**
@@ -101,6 +105,7 @@ export function ManualPostDialog({
           // FAIL CLOSED (final round, T2): checked text only (the helper
           // shared with the Task page); a retry shows "Checking…".
           manualBody={manualBodyFor(editor).manualBody}
+          mediaCheck={mediaCheckFor(editor)}
           onRetryCheck={() => void editor.refetch()}
           galleryMedia={galleryMedia}
           saving={

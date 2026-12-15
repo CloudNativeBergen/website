@@ -8,6 +8,7 @@ import {
   requireGalleryImageReadable,
 } from '@/server/tenancy'
 import { getGalleryImage } from '@/lib/gallery/sanity'
+import { withMediaCheck } from '@/lib/social/handover-media'
 import { readMarketingAssetForPost } from '@/lib/marketing-asset/sanity'
 import { NOT_ATTACHABLE_YET } from '@/lib/marketing-asset/post-attach'
 import {
@@ -498,7 +499,7 @@ export const socialRouter = router({
   /** What the single-variant editor loads (#1007). */
   getVariantEditor: adminProcedure
     .input(SocialVariantEditorReadSchema)
-    .query(async ({ input }) => {
+    .query(async ({ ctx, input }) => {
       const conferenceId = await requireDocumentInCurrentConference(
         input.variantId,
         'socialPostVariant',
@@ -512,7 +513,15 @@ export const socialRouter = router({
       // view's read, which sends `opening` (`useFreshManualCheck`): the
       // ordinary editor — say, editing a failed post — never shows the checked
       // body and must not pay for the reads and lookups (round 4, T3).
-      return input.opening ? withManualBody(data, conferenceId) : data
+      if (!input.opening) return data
+      // The photos too (#2273): an album may have turned private since the
+      // tick handed the post over.
+      return withMediaCheck(
+        await withManualBody(data, conferenceId),
+        ctx.orgId ?? null,
+        conferenceId,
+        sanitySocialVariantStore,
+      )
     }),
 
   /**

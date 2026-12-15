@@ -27,6 +27,7 @@ import { postUrlExample, postUrlIssue } from '@/lib/social/provider/manual'
 import { shortLinkPattern } from '@/lib/social/publish-link'
 import { renditionDownloadUrl, renditionRect } from '@/lib/social/rendition'
 import {
+  PRIVATE_ALBUM_HANDOVER,
   SOCIAL_PLATFORM_LABELS,
   type SocialPostAttachment,
   type SocialPostVariant,
@@ -71,6 +72,14 @@ export interface ManualPostViewProps {
    * post is recorded; absent or null: the stored body.
    */
   manualBody?: ManualBody | ManualCheckUnavailable | ManualCheckPending | null
+  /**
+   * This opening's private-album check of the photos (#2273). Anything but
+   * null hands over no photo: `held` shows the refusal, `unavailable` an
+   * error, `checking` nothing yet. Only null lets the photos go; a caller
+   * that passes nothing (an untyped one) gets them held.
+   */
+  mediaCheck:
+    { held: true } | ManualCheckUnavailable | ManualCheckPending | null
   /** Runs the tag check again after it could not run (round 4, T2). */
   onRetryCheck?: () => void
   /**
@@ -119,6 +128,7 @@ export function ManualPostView({
   platformZone = null,
   tagByHand: tagByHandProp = [],
   manualBody = null,
+  mediaCheck: mediaCheckProp,
   onRetryCheck,
   galleryMedia,
 }: ManualPostViewProps) {
@@ -129,7 +139,12 @@ export function ManualPostView({
   const constraints = getPlatformConstraints(variant.platform)
   const aspect = constraints?.imageAspectRatio ?? null
   const byKey = new Map(postAttachments.map((a) => [a._key, a]))
-  const images = variant.attachments.flatMap((a, index) => {
+  const done = variant.status === 'published'
+  const mediaCheck =
+    mediaCheckProp === undefined ? { held: true as const } : mediaCheckProp
+  // FAIL CLOSED (#2273): a photo goes out only on this opening's clean check.
+  const photosHeld = !done && mediaCheck !== null
+  const allImages = variant.attachments.flatMap((a, index) => {
     const source = byKey.get(a.source)
     if (!source) return []
     const rect = renditionRect(source, aspect, a.crop)
@@ -149,6 +164,7 @@ export function ManualPostView({
       },
     ]
   })
+  const images = photosHeld ? [] : allImages
   // An attachment the post no longer carries: the organizer approved the
   // post WITH that image, so say so instead of quietly showing text only.
   const missingImages = variant.attachments.filter(
@@ -225,7 +241,6 @@ export function ManualPostView({
       copyLength !== null &&
       copyLength > constraints.maxLength) ||
     overBytes
-  const done = variant.status === 'published'
   // `failed` joins `awaiting-manual` (#1128, spec §5): with an asynchronous
   // publisher a variant never reaches `awaiting-manual`, so recording a post
   // that DID go out — after a publisher error, or an `ambiguous`
@@ -364,6 +379,40 @@ export function ManualPostView({
           Check the post before publishing by hand.
         </p>
       )}
+
+      {photosHeld &&
+        mediaCheck &&
+        allImages.length > 0 &&
+        'held' in mediaCheck && (
+          <p
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-900/20 dark:text-red-300"
+          >
+            {PRIVATE_ALBUM_HANDOVER}
+          </p>
+        )}
+
+      {photosHeld &&
+        mediaCheck &&
+        allImages.length > 0 &&
+        'unavailable' in mediaCheck && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-900/20 dark:text-red-300"
+          >
+            <p className="min-w-0 flex-1">
+              Could not re-check gallery albums.{' '}
+              {onRetryCheck
+                ? 'Check again before posting.'
+                : 'Close this and open it again before posting.'}
+            </p>
+            {onRetryCheck && (
+              <AdminButton variant="secondary" size="sm" onClick={onRetryCheck}>
+                Check again
+              </AdminButton>
+            )}
+          </div>
+        )}
 
       {unchecked && (
         <div
