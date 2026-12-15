@@ -18,6 +18,8 @@ const h = vi.hoisted(() => ({
   dataset: [] as Record<string, unknown>[],
   deleteMock: vi.fn(),
   failTalks: false,
+  failGallery: false,
+  talkReads: 0,
   options: [] as unknown[],
 }))
 
@@ -27,6 +29,10 @@ async function run(
   options?: unknown,
 ) {
   h.options.push(options)
+  if (query.includes('_type == "talk"')) h.talkReads++
+  if (h.failGallery && query.includes('"imageGallery"')) {
+    throw new Error('Sanity unavailable')
+  }
   if (h.failTalks && query.includes('_type == "talk"')) {
     throw new Error('Sanity unavailable')
   }
@@ -62,6 +68,7 @@ import {
   isAssetInPrivateAlbum,
   isSpeakerEdition,
   countSpeakerOwnPhotos,
+  getSpeakerDashboardPhotos,
 } from './folders'
 import { PUBLIC_SPEAKER_GALLERY } from '@/lib/proposal/public-groq'
 import { isPublicPhoto } from './public-photo'
@@ -86,6 +93,8 @@ function img(id: string, folder: string | null, speakers: string[]) {
 beforeEach(() => {
   vi.clearAllMocks()
   h.failTalks = false
+  h.failGallery = false
+  h.talkReads = 0
   h.options = []
   h.dataset = [
     { _id: C, _type: 'conference', organization: ref('org-A') },
@@ -415,5 +424,41 @@ describe('speaker dashboard edition and header count (#2266)', () => {
     // speakers album they are tagged in.
     h.dataset.push(img('img-spk-c', 'f-spk', ['sp-c']))
     expect(await countSpeakerOwnPhotos('sp-c', C)).toBe(1)
+  })
+})
+
+describe('speaker dashboard robustness (#2269 review)', () => {
+  it('reads the accepted status ONCE for albums and header count', async () => {
+    const { albums, ownPhotoCount } = await getSpeakerDashboardPhotos('sp-a', C)
+    expect(h.talkReads).toBe(1)
+    expect(ownPhotoCount).toBe(4)
+    expect(albums.map((a) => a._id)).toContain('f-spk')
+  })
+
+  it('a failed photo read hides the photos, not the edition (no throw)', async () => {
+    h.failGallery = true
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(getSpeakerDashboardPhotos('sp-a', C)).resolves.toEqual({
+      albums: [],
+      ownPhotoCount: 0,
+    })
+  })
+
+  it('pages photos with the same date in a stable order (no repeats or gaps)', async () => {
+    const same = (id: string) => ({
+      ...img(id, 'f-pub', ['sp-a']),
+      date: '2026-10-01T09:00:00Z',
+    })
+    // Dataset order is the reverse of the _id order.
+    h.dataset.push(same('img-same-z'), same('img-same-m'), same('img-same-a'))
+    const pages = []
+    for (let offset = 0; offset < 4; offset++) {
+      const [row] = await getSpeakerAlbumPhotos('sp-a', C, 'f-pub', {
+        offset,
+        limit: 1,
+      })
+      pages.push(row?._id)
+    }
+    expect(pages).toEqual(['img-same-a', 'img-same-m', 'img-same-z', 'img-pub'])
   })
 })

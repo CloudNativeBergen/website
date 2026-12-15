@@ -471,6 +471,9 @@ export const galleryRouter = router({
         input.album,
         { offset: input.cursor, limit: input.limit + 1 },
       )
+      // Nothing the speaker may see (an emptied or private album, or a page
+      // the client was never offered): the same answer as a missing album.
+      if (rows.length === 0) throw notFound()
       return {
         images: rows.slice(0, input.limit),
         nextCursor:

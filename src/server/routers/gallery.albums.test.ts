@@ -99,7 +99,7 @@ beforeEach(() => {
   f.createGalleryFolder.mockResolvedValue({ _id: 'folder-new' })
   f.listGalleryFolders.mockResolvedValue({ folders: [], unfiledCount: 0 })
   f.isSpeakerEdition.mockResolvedValue(true)
-  f.getSpeakerAlbumPhotos.mockResolvedValue([])
+  f.getSpeakerAlbumPhotos.mockResolvedValue([{ _id: 'img-0' }])
 })
 
 describe('a foreign album is refused like a missing one, before any fetch', () => {
@@ -361,5 +361,14 @@ describe('speakerAlbumPhotos (#2266): edition and album checked before any photo
         limit: 101,
       }),
     ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+  })
+
+  it('an album with nothing the speaker may see: the same NOT_FOUND as a missing one', async () => {
+    f.getSpeakerAlbumPhotos.mockResolvedValue([])
+    for (const album of ['f-x', 'none']) {
+      await expect(
+        caller().speakerAlbumPhotos({ edition: CONFERENCE_ID, album }),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'Album not found' })
+    }
   })
 })

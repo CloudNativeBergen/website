@@ -12,6 +12,8 @@ export interface SpeakerAlbumPhotos {
   images: GalleryImageWithSpeakers[]
   hasMore: boolean
   isLoadingMore?: boolean
+  /** The last next-page request failed. */
+  loadMoreFailed?: boolean
 }
 
 interface SpeakerAlbumCardsProps {
@@ -41,26 +43,6 @@ export function SpeakerAlbumCards({
   const open = openId ? albums.find((a) => a._id === openId) : undefined
   const openPhotos = openId ? photos[openId] : undefined
 
-  if (error) {
-    return (
-      <div
-        role="alert"
-        className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
-      >
-        Could not load your photos.{' '}
-        {onRetry && (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="font-medium underline focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:outline-none"
-          >
-            Try again
-          </button>
-        )}
-      </div>
-    )
-  }
-
   if (visible.length === 0) {
     return (
       <p className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
@@ -72,6 +54,25 @@ export function SpeakerAlbumCards({
 
   return (
     <div>
+      {error && (
+        <div className="mb-3">
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+          >
+            Could not load your photos.{' '}
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="font-medium underline focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:outline-none"
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       <h4 className="mb-2 text-sm font-semibold text-gray-700 dark:text-gray-300">
         Photos
       </h4>
@@ -85,17 +86,25 @@ export function SpeakerAlbumCards({
                 fit: 'crop',
               })
             : ''
+          const pending = album._id === openId && !openPhotos
           return (
             <li key={album._id}>
               <button
                 type="button"
+                aria-busy={pending}
                 onClick={() => {
                   setOpenId(album._id)
                   onOpenAlbum(album._id)
                 }}
                 className="group w-full cursor-pointer overflow-hidden rounded-lg bg-white text-left shadow-xs ring-1 ring-gray-200 transition hover:shadow-md focus-visible:ring-2 focus-visible:ring-brand-cloud-blue focus-visible:outline-none dark:bg-gray-800 dark:ring-gray-700 dark:focus-visible:ring-blue-400"
               >
-                <div className="aspect-4/3 bg-gray-200 dark:bg-gray-700">
+                <div className="relative aspect-4/3 bg-gray-200 dark:bg-gray-700">
+                  {pending && !error && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/30">
+                      <span className="size-6 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                      <span className="sr-only">Loading</span>
+                    </span>
+                  )}
                   {cover ? (
                     <img
                       src={cover}
@@ -134,6 +143,7 @@ export function SpeakerAlbumCards({
           totalCount={open.photoCount}
           hasMore={openPhotos.hasMore}
           isLoadingMore={openPhotos.isLoadingMore}
+          loadMoreFailed={openPhotos.loadMoreFailed}
           onLoadMore={() => onLoadMore(open._id)}
           onImageUpdated={onImageUpdated}
         />

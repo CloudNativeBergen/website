@@ -3,7 +3,7 @@ import { getAuthSession } from '@/lib/auth'
 import { redirect } from 'next/navigation'
 import { headers } from 'next/headers'
 import { getMyProposals } from '@/lib/proposal/server'
-import { countSpeakerOwnPhotos, getSpeakerAlbums } from '@/lib/gallery/folders'
+import { getSpeakerDashboardPhotos } from '@/lib/gallery/folders'
 import { readSpeakerTalkPhotos } from '@/lib/photo-wall/wall-page'
 import { getWorkshopSignupStatisticsBySpeaker } from '@/lib/workshop/sanity'
 import { getTravelSupport } from '@/lib/travel-support/sanity'
@@ -149,8 +149,7 @@ export default async function SpeakerDashboard() {
     try {
       const [
         { proposals, proposalsError },
-        albums,
-        ownPhotoCount,
+        { albums, ownPhotoCount },
         workshopStats,
         { travelSupport },
         badges,
@@ -161,8 +160,7 @@ export default async function SpeakerDashboard() {
           speakerId,
           includeSchedule: true,
         }),
-        getSpeakerAlbums(speakerId, conference._id),
-        countSpeakerOwnPhotos(speakerId, conference._id),
+        getSpeakerDashboardPhotos(speakerId, conference._id),
         getWorkshopSignupStatisticsBySpeaker(speakerId, conference._id).catch(
           () => [],
         ),

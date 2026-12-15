@@ -37,6 +37,7 @@ export function SpeakerAlbums({
             images: query.data.pages.flatMap((p) => p.images),
             hasMore: !!query.hasNextPage,
             isLoadingMore: query.isFetchingNextPage,
+            loadMoreFailed: query.isFetchNextPageError,
           },
         }
       : {}
@@ -53,7 +54,9 @@ export function SpeakerAlbums({
         void utils.gallery.speakerAlbumPhotos.invalidate()
         router.refresh()
       }}
-      error={query.error ? query.error.message : null}
+      // Only a failed FIRST page is shown on the grid; a failed next page
+      // shows in the open album, which keeps its loaded photos.
+      error={query.isError && !query.data ? query.error.message : null}
       onRetry={() => void query.refetch()}
     />
   )

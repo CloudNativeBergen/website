@@ -160,14 +160,25 @@ export function useImageCarousel({
     touchEndRef.current = null
   }, [enableTouch, goToNext, goToPrevious])
 
-  // Update currentIndex when initialIndex changes
+  // Jump to initialIndex only when IT changes; a longer list (next page
+  // loaded) must keep the photo being viewed.
   useEffect(() => {
     const clampedIndex = Math.min(Math.max(0, initialIndex), totalImages - 1)
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setCurrentIndex(clampedIndex)
     onIndexChange?.(clampedIndex)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- onIndexChange is stable callback prop; totalImages only clamps (below)
+  }, [initialIndex])
+
+  // A shorter list (photo removed) clamps the index into range.
+  useEffect(() => {
+    if (totalImages > 0 && currentIndex > totalImages - 1) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCurrentIndex(totalImages - 1)
+      onIndexChange?.(totalImages - 1)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onIndexChange is stable callback prop
-  }, [initialIndex, totalImages])
+  }, [totalImages, currentIndex])
 
   // Sync auto-play state with prop changes
   useEffect(() => {

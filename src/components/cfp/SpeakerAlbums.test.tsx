@@ -83,4 +83,33 @@ describe('SpeakerAlbums', () => {
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
     expect(invalidate).toHaveBeenCalledTimes(1)
   })
+
+  it('shows a pending card while the first page loads', () => {
+    useInfiniteQuery.mockReturnValue({ data: undefined, isError: false })
+    render(
+      <SpeakerAlbums edition="conf-1" albums={[album]} conferenceName="CND" />,
+    )
+    const card = screen.getByRole('button', { name: /Day 1/ })
+    fireEvent.click(card)
+    expect(card.getAttribute('aria-busy')).toBe('true')
+  })
+
+  it('a failed next page keeps the grid and the open album', () => {
+    useInfiniteQuery.mockReturnValue({
+      data: { pages: [{ images: [photo], nextCursor: 1 }] },
+      hasNextPage: true,
+      isFetchingNextPage: false,
+      isFetchNextPageError: true,
+      isError: true,
+      error: { message: 'boom' },
+      fetchNextPage: vi.fn(),
+      refetch: vi.fn(),
+    })
+    render(
+      <SpeakerAlbums edition="conf-1" albums={[album]} conferenceName="CND" />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Day 1/ }))
+    expect(screen.queryByText(/Could not load your photos/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+  })
 })

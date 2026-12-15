@@ -236,7 +236,7 @@ stays separate from the organizers' gallery (`PhotoGallerySection`).
 ### 7.3 Speaker dashboard
 
 On `/cfp/list` (`src/app/(cfp)/cfp/list/page.tsx`), the conference card
-(`CompactConferenceCard`, next to `CompactPhotoStrip`) gets **Photos of your
+(`CompactConferenceCard`, next to the album cards, `SpeakerAlbums`) gets **Photos of your
 talks (N)** for the speaker's talks at that conference, each photo with a
 link to the whole image. Below it, the opt-out switch (§7.4). The speaker
 sees their talks' photos here even when a co-speaker opted out, with a line

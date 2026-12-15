@@ -22,7 +22,7 @@ import { GalleryImageWithSpeakers } from '@/lib/gallery/types'
 import { cn } from '@/lib/utils'
 import Link from 'next/link'
 import { api } from '@/lib/trpc/client'
-import { galleryImageSrc, sanityImage } from '@/lib/sanity/client'
+import { galleryImageSrc } from '@/lib/sanity/client'
 
 interface GalleryModalProps {
   isOpen: boolean
@@ -36,13 +36,19 @@ interface GalleryModalProps {
   totalCount?: number
   hasMore?: boolean
   isLoadingMore?: boolean
+  /** The last next-page request failed; the tile retries it. */
+  loadMoreFailed?: boolean
   onLoadMore?: () => void
 }
 
-/** Full-size original, served as an attachment. */
-function downloadHref(img: GalleryImageWithSpeakers): string {
-  if (img.image) {
-    return sanityImage(img.image).forceDownload(`photo-${img._id}`).url()
+/**
+ * Full-size original (the asset url, no crop or resize), served as an
+ * attachment with the asset's own extension.
+ */
+export function downloadHref(img: GalleryImageWithSpeakers): string {
+  if (img.imageUrl?.startsWith('https://')) {
+    const ext = new URL(img.imageUrl).pathname.match(/\.(\w+)$/)?.[1] ?? 'jpg'
+    return `${img.imageUrl}?dl=${encodeURIComponent(`photo-${img._id}.${ext}`)}`
   }
   // Same data-URI guard as the rendered image.
   return galleryImageSrc(img, { width: 1920 })
@@ -58,11 +64,21 @@ export function GalleryModal({
   totalCount,
   hasMore = false,
   isLoadingMore = false,
+  loadMoreFailed = false,
   onLoadMore,
 }: GalleryModalProps) {
   const { data: session } = useSession()
   const [untagError, setUntagError] = useState<string | null>(null)
   const [confirmingUntag, setConfirmingUntag] = useState(false)
+  const removeMeRef = useRef<HTMLButtonElement>(null)
+  const refocusRemoveMe = useRef(false)
+  // Cancel returns focus to "Remove Me" (it unmounts while confirming).
+  useEffect(() => {
+    if (!confirmingUntag && refocusRemoveMe.current) {
+      refocusRemoveMe.current = false
+      removeMeRef.current?.focus()
+    }
+  }, [confirmingUntag])
   const [localImages, setLocalImages] = useState(images)
   const {
     currentIndex,
@@ -344,6 +360,7 @@ export function GalleryModal({
                           )}
                           {isCurrentSpeakerTagged && !confirmingUntag && (
                             <button
+                              ref={removeMeRef}
                               type="button"
                               onClick={() => setConfirmingUntag(true)}
                               disabled={untagMutation.isPending}
@@ -374,14 +391,17 @@ export function GalleryModal({
                             <div className="flex shrink-0 gap-2">
                               <button
                                 type="button"
-                                onClick={() => setConfirmingUntag(false)}
+                                autoFocus
+                                onClick={() => {
+                                  refocusRemoveMe.current = true
+                                  setConfirmingUntag(false)
+                                }}
                                 className="rounded-md px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-800 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
                               >
                                 Cancel
                               </button>
                               <button
                                 type="button"
-                                autoFocus
                                 onClick={handleUntagSelf}
                                 disabled={untagMutation.isPending}
                                 className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none disabled:opacity-50"
@@ -447,9 +467,18 @@ export function GalleryModal({
                               type="button"
                               onClick={onLoadMore}
                               disabled={isLoadingMore}
+                              title={
+                                loadMoreFailed
+                                  ? 'Could not load your photos.'
+                                  : undefined
+                              }
                               className="flex h-16 w-24 shrink-0 items-center justify-center rounded border border-gray-700 text-xs font-medium text-gray-200 hover:bg-gray-800 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none disabled:opacity-50"
                             >
-                              {isLoadingMore ? 'Loading…' : 'Load more'}
+                              {isLoadingMore
+                                ? 'Loading…'
+                                : loadMoreFailed
+                                  ? 'Try again'
+                                  : 'Load more'}
                             </button>
                           )}
                         </div>
