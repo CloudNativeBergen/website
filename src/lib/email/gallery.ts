@@ -4,6 +4,7 @@ import { render } from '@react-email/render'
 import { GallerySpeakerTaggedTemplate } from '@/components/email/GallerySpeakerTaggedTemplate'
 import { resolveEmailSender, retryWithBackoff } from './config'
 import { buildGalleryImageUrl } from '@/lib/gallery/url'
+import { isPublicPhoto } from '@/lib/gallery/public-photo'
 import { conferenceBaseUrl } from '@/lib/conference/baseUrl'
 import { logger } from '@/lib/logger'
 import type { Speaker } from '@/lib/speaker/types'
@@ -31,7 +32,10 @@ export async function sendGalleryTagEmail(
   try {
     const { speaker, image, conference } = request
     const eventUrl = conferenceBaseUrl(conference)
-    const galleryUrl = buildGalleryImageUrl(eventUrl, image._id)
+    // A private-album photo links to the dashboard, never the public gallery.
+    const galleryUrl = isPublicPhoto(image)
+      ? buildGalleryImageUrl(eventUrl, image._id)
+      : `${eventUrl}/cfp/list`
 
     // Skip email sending in development mode
     if (process.env.NODE_ENV === 'development') {

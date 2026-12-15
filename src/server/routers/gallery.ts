@@ -16,7 +16,24 @@ import {
   galleryImageDeleteSchema,
   galleryImageToggleFeaturedSchema,
   galleryImageUntagSelfSchema,
+  galleryFolderListSchema,
+  galleryFolderCreateSchema,
+  galleryFolderUpdateSchema,
+  galleryFolderDeleteSchema,
+  galleryImageMoveSchema,
+  galleryImageFeatureBulkSchema,
 } from '@/server/schemas/gallery'
+import {
+  createGalleryFolder,
+  deleteGalleryFolder,
+  expireGalleryCaches,
+  getGalleryFolderTenant,
+  listGalleryFolders,
+  moveGalleryImages,
+  readGalleryImagesInConference,
+  setGalleryImagesFeatured,
+  updateGalleryFolder,
+} from '@/lib/gallery/folders'
 import {
   getGalleryImages,
   getGalleryImageCount,
@@ -65,6 +82,38 @@ async function requireImageInOrg(
 }
 
 /**
+ * A client-supplied album id must be the request conference's. A foreign and
+ * a missing album get the SAME not-found, and this runs BEFORE any photo is
+ * read or written (no existence oracle).
+ */
+export async function requireFolderInConference(
+  folderId: string,
+): Promise<{ conferenceId: string }> {
+  const conferenceId = await resolveConferenceId()
+  const tenant = await getGalleryFolderTenant(folderId)
+  if (!tenant?.conferenceId || tenant.conferenceId !== conferenceId) {
+    throw new TRPCError({ code: 'NOT_FOUND', message: 'Album not found' })
+  }
+  return { conferenceId }
+}
+
+/**
+ * Every id must be a photo of `conferenceId`; one foreign or missing id
+ * refuses the whole call with NOT_FOUND.
+ */
+async function requireImagesInConference(ids: string[], conferenceId: string) {
+  const unique = [...new Set(ids)]
+  const found = await readGalleryImagesInConference(unique, conferenceId)
+  if (found.length !== unique.length) {
+    throw new TRPCError({
+      code: 'NOT_FOUND',
+      message: 'Gallery image not found for this conference',
+    })
+  }
+  return found
+}
+
+/**
  * The READ scope for an admin gallery listing (#1191). No selector, or the
  * current conference, is the plain single-edition read. Any other selector
  * must be one of the organization's PREVIOUS editions — a set the server
@@ -75,7 +124,7 @@ async function requireImageInOrg(
  */
 async function resolveGalleryReadScope(
   edition: string | undefined,
-): Promise<GalleryScope> {
+): Promise<GalleryScope & { conferenceId: string }> {
   const conference = await requireCurrentConference()
   if (!edition || edition === conference._id) {
     return { conferenceId: conference._id }
@@ -111,10 +160,12 @@ export const galleryRouter = router({
               dateTo: input.dateTo,
               photographerSearch: input.photographerSearch,
               locationSearch: input.locationSearch,
+              folder: input.folder,
               limit: input.limit,
               offset: input.offset,
             },
-            { useCache: false },
+            // Admin sees every album (#2263): an explicit opt-in.
+            { useCache: false, includePrivate: true },
           )
           return images
         } catch (error) {
@@ -132,6 +183,9 @@ export const galleryRouter = router({
       .mutation(async ({ input }) => {
         try {
           const { id, ...updateData } = input
+          // Guard before fetch: the album is checked before the photo is read.
+          if (updateData.folder)
+            await requireFolderInConference(updateData.folder)
           const { conferenceId, _rev } = await requireImageInConference(id)
           // A patch may not MOVE an image to another tenant's conference.
           if (updateData.conference && updateData.conference !== conferenceId) {
@@ -159,6 +213,7 @@ export const galleryRouter = router({
               message: res.error || 'Failed to update gallery image',
             })
           }
+          if (updateData.folder !== undefined) expireGalleryCaches(conferenceId)
           return res.image
         } catch (error) {
           if (error instanceof TRPCError) throw error
@@ -200,6 +255,19 @@ export const galleryRouter = router({
           const { conferenceId, _rev } = await requireImageInConference(
             input.id,
           )
+          // Same rule as setFeaturedBulk: a non-public photo is never featured.
+          if (input.featured) {
+            const [photo] = await readGalleryImagesInConference(
+              [input.id],
+              conferenceId,
+            )
+            if (!photo?.isPublic) {
+              throw new TRPCError({
+                code: 'BAD_REQUEST',
+                message: 'Photos in a non-public album cannot be featured',
+              })
+            }
+          }
           const res = await updateGalleryImage(
             input.id,
             { featured: input.featured },
@@ -220,6 +288,49 @@ export const galleryRouter = router({
             message: 'Failed to toggle featured status',
             cause: error,
           })
+        }
+      }),
+
+    /**
+     * File photos into an album, or unfile them (`folder: null`, public). The
+     * album is checked before any photo is read; one foreign photo id refuses
+     * the whole move. Writes are one transaction.
+     */
+    move: adminProcedure
+      .input(galleryImageMoveSchema)
+      .mutation(async ({ input }) => {
+        const conferenceId = input.folder
+          ? (await requireFolderInConference(input.folder)).conferenceId
+          : await resolveConferenceId()
+        const found = await requireImagesInConference(input.ids, conferenceId)
+        await moveGalleryImages(
+          found.map((f) => f._id),
+          conferenceId,
+          input.folder,
+        )
+        return { moved: found.length }
+      }),
+
+    /**
+     * Feature or unfeature many photos in one call. Featuring SKIPS photos in
+     * a non-public album (they never show publicly) and reports how many.
+     */
+    setFeaturedBulk: adminProcedure
+      .input(galleryImageFeatureBulkSchema)
+      .mutation(async ({ input }) => {
+        const conferenceId = await resolveConferenceId()
+        const found = await requireImagesInConference(input.ids, conferenceId)
+        const eligible = input.featured
+          ? found.filter((f) => f.isPublic)
+          : found
+        await setGalleryImagesFeatured(
+          eligible.map((f) => f._id),
+          conferenceId,
+          input.featured,
+        )
+        return {
+          updated: eligible.length,
+          skipped: found.length - eligible.length,
         }
       }),
 
@@ -253,8 +364,10 @@ export const galleryRouter = router({
               dateTo: input.dateTo,
               photographerSearch: input.photographerSearch,
               locationSearch: input.locationSearch,
+              folder: input.folder,
             },
             false,
+            { includePrivate: true },
           )
           return count
         } catch (error) {
@@ -265,6 +378,55 @@ export const galleryRouter = router({
             cause: error,
           })
         }
+      }),
+  }),
+
+  /**
+   * Gallery albums (#2263), one level per conference. The conference always
+   * comes from `resolveConferenceId()`; a folder id is client input and is
+   * proven to be this conference's before use.
+   */
+  folders: router({
+    /** Albums in creation order with counts; a previous edition is read-only. */
+    list: adminProcedure
+      .input(galleryFolderListSchema)
+      .query(async ({ input }) => {
+        const scope = await resolveGalleryReadScope(input.edition)
+        return listGalleryFolders(scope.conferenceId)
+      }),
+
+    create: adminProcedure
+      .input(galleryFolderCreateSchema)
+      .mutation(async ({ input }) => {
+        const conferenceId = await resolveConferenceId()
+        return createGalleryFolder(conferenceId, input)
+      }),
+
+    /** A visibility change applies to every photo in the album at once. */
+    update: adminProcedure
+      .input(galleryFolderUpdateSchema)
+      .mutation(async ({ input }) => {
+        const { conferenceId } = await requireFolderInConference(input.id)
+        await updateGalleryFolder(input.id, conferenceId, {
+          name: input.name,
+          visibility: input.visibility,
+        })
+        return { success: true }
+      }),
+
+    /** Refused with CONFLICT while the album holds any photo. */
+    delete: adminProcedure
+      .input(galleryFolderDeleteSchema)
+      .mutation(async ({ input }) => {
+        const { conferenceId } = await requireFolderInConference(input.id)
+        const result = await deleteGalleryFolder(input.id, conferenceId)
+        if (result === 'not-empty') {
+          throw new TRPCError({
+            code: 'CONFLICT',
+            message: 'Move or delete the photos in this album first',
+          })
+        }
+        return { success: true }
       }),
   }),
 

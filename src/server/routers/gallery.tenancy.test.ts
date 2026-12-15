@@ -238,6 +238,7 @@ describe('gallery reads from a previous edition of the same organization (#1191)
     expect(getGalleryImageCountMock).toHaveBeenCalledWith(
       expect.objectContaining({ conferenceId: 'conf-2025', orgId: ORG_ID }),
       false,
+      { includePrivate: true },
     )
   })
 

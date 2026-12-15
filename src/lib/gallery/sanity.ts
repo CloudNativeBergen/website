@@ -19,6 +19,7 @@ import type {
   Uploadable,
 } from './types'
 import { SPEAKER_IMAGE_URL } from '@/lib/speaker/image-groq'
+import { PUBLIC_PHOTO } from './public-photo'
 
 /**
  * Wrapper function for API parity - accepts file and data separately
@@ -51,6 +52,7 @@ export async function createGalleryImage(
       featured = false,
       speakers = [],
       imageAlt,
+      folder,
     } = input
 
     if (!photographer || !date || !location || !conference) {
@@ -108,6 +110,7 @@ export async function createGalleryImage(
       date,
       location,
       conference: createReference(conference),
+      ...(folder ? { folder: createReference(folder) } : {}),
       featured,
       speakers: Array.from(new Set(speakers))
         .filter(Boolean)
@@ -183,6 +186,9 @@ export async function updateGalleryImage(
     if (patch.conference !== undefined)
       updatePatch.conference = createReference(patch.conference)
     if (patch.featured !== undefined) updatePatch.featured = patch.featured
+    // `null` files the photo as unfiled (public); the router proved the folder
+    // is this conference's before calling.
+    if (patch.folder) updatePatch.folder = createReference(patch.folder)
     if (patch.speakers !== undefined) {
       const requestedSpeakers = Array.from(new Set(patch.speakers)).filter(
         Boolean,
@@ -250,6 +256,7 @@ export async function updateGalleryImage(
       .patch(id)
       .ifRevisionId(_rev)
       .set(updatePatch)
+      .unset(patch.folder === null ? ['folder'] : [])
       .commit()
 
     const image = await getGalleryImage(updated._id, conferenceId)
@@ -335,6 +342,8 @@ export async function getGalleryImage(
         date,
         location,
         featured,
+        "folder": folder->{_id, name, visibility},
+        "hasFolder": defined(folder),
         conference->{
           _id,
           title,
@@ -414,6 +423,15 @@ function galleryScopeClause(
 }
 
 /**
+ * FAIL CLOSED (#2263): a read is public-only unless the caller opts in with
+ * `includePrivate: true` (admin surfaces only). Public-only adds
+ * {@link PUBLIC_PHOTO}, which hides photos in `speakers` and `tagged` albums.
+ */
+function visibilityClause(options?: { includePrivate?: boolean }): string {
+  return options?.includePrivate === true ? '' : `&& ${PUBLIC_PHOTO}`
+}
+
+/**
  * Count gallery images within ONE tenant scope.
  *
  * TENANT SCOPING (#616): a {@link GalleryScope} is REQUIRED and its predicate is
@@ -423,6 +441,7 @@ function galleryScopeClause(
 export async function getGalleryImageCount(
   filter: GalleryImageFilter & GalleryScope,
   useCache = true,
+  options?: { includePrivate?: boolean },
 ): Promise<number> {
   const scope = galleryScopeClause(filter)
   if (!scope) {
@@ -431,6 +450,7 @@ export async function getGalleryImageCount(
     )
     return 0
   }
+  const visibility = visibilityClause(options)
   try {
     // groq-global-scoped: `scope.clause` is galleryScopeClause() — always exactly
     // `conference._ref == $conferenceId`, `conference->organization._ref ==
@@ -445,6 +465,8 @@ export async function getGalleryImageCount(
         && (!defined($dateTo) || date <= $dateTo)
         && (!defined($photographerSearch) || photographer match $photographerSearch)
         && (!defined($locationSearch) || location match $locationSearch)
+        && (!defined($folder) || ($folder == "none" && !defined(folder)) || folder._ref == $folder)
+        ${visibility}
       ])
     `
 
@@ -460,10 +482,15 @@ export async function getGalleryImageCount(
       locationSearch: filter?.locationSearch
         ? `*${filter.locationSearch}*`
         : null,
+      folder: filter?.folder ?? null,
     }
 
     const client = useCache ? clientReadCached : clientReadUncached
-    return (await client.fetch(query, queryParams)) || 0
+    // noStale: a refill after expireGalleryCaches must not re-cache a stale
+    // APICDN answer that still lists a now-private photo.
+    return (
+      (await client.fetch(query, queryParams, { cacheMode: 'noStale' })) || 0
+    )
   } catch (error) {
     logger.error('Error fetching gallery image count', {
       error: error instanceof Error ? error.message : 'Unknown error',
@@ -494,7 +521,7 @@ export async function getGalleryImageCount(
  */
 export async function getGalleryImages(
   filter: GalleryImageFilter & GalleryScope,
-  options?: { useCache?: boolean },
+  options?: { useCache?: boolean; includePrivate?: boolean },
 ): Promise<GalleryImageWithSpeakers[]> {
   const scope = galleryScopeClause(filter)
   if (!scope) {
@@ -503,6 +530,7 @@ export async function getGalleryImages(
     )
     return []
   }
+  const visibility = visibilityClause(options)
   try {
     const limit = filter?.limit || 100
     const offset = filter?.offset || 0
@@ -521,6 +549,8 @@ export async function getGalleryImages(
         && (!defined($dateTo) || date <= $dateTo)
         && (!defined($photographerSearch) || photographer match $photographerSearch)
         && (!defined($locationSearch) || location match $locationSearch)
+        && (!defined($folder) || ($folder == "none" && !defined(folder)) || folder._ref == $folder)
+        ${visibility}
       ] | order(date asc) [$offset...$end] {
         _id,
         _rev,
@@ -533,6 +563,8 @@ export async function getGalleryImages(
         date,
         location,
         featured,
+        "folder": folder->{_id, name, visibility},
+        "hasFolder": defined(folder),
         conference->{
           _id,
           title,
@@ -562,11 +594,14 @@ export async function getGalleryImages(
       locationSearch: filter?.locationSearch
         ? `*${filter.locationSearch}*`
         : null,
+      folder: filter?.folder ?? null,
     }
 
     const client = useCache ? clientReadCached : clientReadUncached
     const images =
-      (await client.fetch<GalleryImageWithSpeakers[]>(query, queryParams)) || []
+      (await client.fetch<GalleryImageWithSpeakers[]>(query, queryParams, {
+        cacheMode: 'noStale',
+      })) || []
     if (images.length === 0) return []
     const confCache = new Map<string, GalleryImageWithSpeakers['conference']>()
     for (const img of images) {
@@ -617,6 +652,7 @@ export async function getFeaturedGalleryImages(
   conferenceId: string,
   options?: { useCache?: boolean },
 ): Promise<GalleryImageWithSpeakers[]> {
+  // Always public-only (#2263): a featured photo in a private album is hidden.
   return getGalleryImages(
     {
       featured: true,

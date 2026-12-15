@@ -67,6 +67,10 @@ const gallery = vi.hoisted(() => ({
   getGalleryImageTenant: vi.fn(),
   getGalleryImage: vi.fn(),
   getPreviousEditions: vi.fn(),
+  isAssetInPrivateAlbum: vi.fn(async () => false),
+}))
+vi.mock('@/lib/gallery/folders', () => ({
+  isAssetInPrivateAlbum: gallery.isAssetInPrivateAlbum,
 }))
 vi.mock('@/lib/gallery/sanity', () => ({
   getGalleryImageTenant: gallery.getGalleryImageTenant,
@@ -1484,6 +1488,27 @@ describe('social.addPostAttachmentFromGallery', () => {
     expect(options).not.toHaveProperty('heldBy')
   })
 
+  it.each(['speakers', 'tagged'])(
+    'refuses a gallery photo in a %s album (#2263)',
+    async (visibility) => {
+      gallery.getGalleryImageTenant.mockResolvedValue({
+        conferenceId: CONF_A,
+        orgId: ORG_A,
+      })
+      gallery.getGalleryImage.mockResolvedValue({
+        ...GALLERY_IMAGE,
+        folder: { _id: 'f-1', name: 'Dinner', visibility },
+      })
+      await expect(
+        social().addPostAttachmentFromGallery({
+          postId: 'post-ours',
+          imageId: 'img-2025',
+        }),
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+      expect(h.addSocialPostAttachment).not.toHaveBeenCalled()
+    },
+  )
+
   it("attaches the CURRENT edition's picture compare-and-set on ITS revision", async () => {
     gallery.getGalleryImageTenant.mockResolvedValue({
       conferenceId: CONF_A,
@@ -1624,6 +1649,19 @@ describe('social.addPostAttachmentFromGallery', () => {
 })
 
 describe('social.addPostAttachment', () => {
+  it('refuses an asset held by a photo in a non-public album (#2263)', async () => {
+    gallery.isAssetInPrivateAlbum.mockResolvedValueOnce(true)
+    await expect(
+      social().addPostAttachment({
+        postId: 'post-ours',
+        assetId: ASSET_ID,
+        alt: 'x',
+      }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    expect(gallery.isAssetInPrivateAlbum).toHaveBeenCalledWith(ASSET_ID, ORG_A)
+    expect(h.addSocialPostAttachment).not.toHaveBeenCalled()
+  })
+
   it('appends an image asset with alt text to our post', async () => {
     const result = await social().addPostAttachment({
       postId: 'post-ours',

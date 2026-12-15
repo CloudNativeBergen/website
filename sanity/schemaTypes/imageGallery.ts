@@ -106,6 +106,14 @@ export default defineType({
           document.untaggedSpeakers.length === 0),
     }),
     defineField({
+      name: 'folder',
+      title: 'Album',
+      type: 'reference',
+      to: [{ type: 'galleryFolder' }],
+      description:
+        'Optional album. Its visibility decides who sees this photo; no album means public.',
+    }),
+    defineField({
       name: 'conference',
       title: 'Conference',
       type: 'reference',

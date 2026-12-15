@@ -95,3 +95,36 @@ describe('gallery tag persistence — one notification per tagged speaker', () =
     }
   })
 })
+
+describe('gallery tag persistence — private albums link to the dashboard (#2263)', () => {
+  const withFolder = (visibility: string | null) => {
+    const event = makeEvent(['sp-1'])
+    ;(event.image as { folder?: unknown }).folder = visibility
+      ? { _id: 'f-1', name: 'Album', visibility }
+      : null
+    return event
+  }
+
+  it.each(['speakers', 'tagged'])(
+    'a photo in a %s album links to /cfp/list, never the public gallery',
+    async (visibility) => {
+      await handleGalleryTagPersistNotification(withFolder(visibility))
+      expect(lastItems()[0].link).toBe('/cfp/list')
+    },
+  )
+
+  it.each(['public', null])(
+    'a public or unfiled photo (%s) keeps the public gallery link',
+    async (visibility) => {
+      await handleGalleryTagPersistNotification(withFolder(visibility))
+      expect(lastItems()[0].link).toBe('/#gallery?img=img-1')
+    },
+  )
+
+  it('a dangling album reference links to /cfp/list (fail closed)', async () => {
+    const event = withFolder(null)
+    ;(event.image as { hasFolder?: boolean }).hasFolder = true
+    await handleGalleryTagPersistNotification(event)
+    expect(lastItems()[0].link).toBe('/cfp/list')
+  })
+})

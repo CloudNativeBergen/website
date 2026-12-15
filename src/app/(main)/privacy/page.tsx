@@ -744,6 +744,11 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
                               • Untagging history (speakers who removed
                               themselves from photos)
                             </li>
+                            <li>
+                              • Some photos are shared only with speakers, or
+                              only with the person shown, and never on the
+                              public site
+                            </li>
                           </ul>
                         </div>
                         <div>

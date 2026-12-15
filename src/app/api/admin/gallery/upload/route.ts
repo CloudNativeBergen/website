@@ -8,6 +8,7 @@ import { isOrganizerForCurrentOrg } from '@/lib/authz/organizer'
 import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
 import { getCurrentDateTime } from '@/lib/time'
 import { requireSpeakersInCurrentOrg } from '@/server/tenancy'
+import { getGalleryFolderTenant } from '@/lib/gallery/folders'
 
 interface UploadResult {
   success: boolean
@@ -88,6 +89,20 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // ALBUM (#2263): client input. A foreign and a missing album get the same
+    // 404, checked before any file is stored; never falls back to unfiled.
+    let folder: string | undefined
+    if (metadata.folder !== undefined && metadata.folder !== null) {
+      const tenant =
+        typeof metadata.folder === 'string' && metadata.folder
+          ? await getGalleryFolderTenant(metadata.folder)
+          : null
+      if (!tenant?.conferenceId || tenant.conferenceId !== conference._id) {
+        return NextResponse.json({ error: 'Album not found' }, { status: 404 })
+      }
+      folder = metadata.folder as string
+    }
+
     const results: UploadResult[] = []
 
     for (const file of files) {
@@ -150,6 +165,7 @@ export async function POST(request: NextRequest) {
           featured: metadata.featured || false,
           speakers: metadata.speakers || [],
           imageAlt: metadata.imageAlt || fileName,
+          folder,
         })
 
         const res = await createGalleryImage({

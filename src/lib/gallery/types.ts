@@ -1,3 +1,4 @@
+import type { GalleryFolderVisibility } from './public-photo'
 import type { Readable } from 'stream'
 
 export type Uploadable = File | Blob | Buffer | Readable
@@ -11,6 +12,8 @@ export interface CreateGalleryImageInput {
   featured?: boolean
   speakers?: string[]
   imageAlt?: string
+  /** A `galleryFolder` id the caller proved is this conference's. */
+  folder?: string
 }
 
 export interface UpdateGalleryImageInput {
@@ -22,6 +25,8 @@ export interface UpdateGalleryImageInput {
   featured?: boolean
   speakers?: string[]
   imageAlt?: string
+  /** A folder id the caller proved is this conference's; `null` = unfiled. */
+  folder?: string | null
   notifySpeakers?: boolean
   hotspot?: {
     x: number
@@ -77,6 +82,12 @@ export interface SpeakerReference {
   image?: string
 }
 
+export interface GalleryFolderReference {
+  _id: string
+  name: string
+  visibility: GalleryFolderVisibility
+}
+
 export interface ConferenceReference {
   _id: string
   title: string
@@ -90,6 +101,10 @@ export interface GalleryImageWithSpeakers extends Omit<
 > {
   speakers: SpeakerReference[]
   conference?: ConferenceReference
+  /** The album, or `null` when unfiled (public). */
+  folder?: GalleryFolderReference | null
+  /** True when the photo has a folder reference, even a dangling one. */
+  hasFolder?: boolean
   /**
    * Convenience property that mirrors image.alt for easier access.
    * This is a read-only projection from the GROQ query.
@@ -113,4 +128,6 @@ export interface GalleryImageFilter {
   dateTo?: string
   photographerSearch?: string
   locationSearch?: string
+  /** A folder id, or `'none'` for unfiled photos. */
+  folder?: string
 }
