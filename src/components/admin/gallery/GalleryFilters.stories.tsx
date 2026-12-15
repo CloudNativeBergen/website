@@ -4,6 +4,7 @@ import { fn, expect, userEvent, within } from 'storybook/test'
 import { http, HttpResponse } from 'msw'
 import { GalleryFilters, type GalleryFilterValues } from './GalleryFilters'
 import type { GalleryEditions } from '@/lib/gallery/editions'
+import { ALBUMS } from './albumFixtures'
 
 /**
  * The admin gallery's filter bar with the EDITION filter (#1191): the current
@@ -33,9 +34,13 @@ function Harness({
   initial,
   editions,
   onChange,
+  albums,
+  readOnly,
 }: {
   initial: GalleryFilterValues
   editions?: GalleryEditions
+  albums?: Parameters<typeof GalleryFilters>[0]['albums']
+  readOnly?: boolean
   /** Spy on every filter change the component emits. */
   onChange?: (filters: GalleryFilterValues) => void
 }) {
@@ -54,6 +59,9 @@ function Harness({
       filters={filters}
       editions={editions}
       onFiltersChange={handleChange}
+      albums={albums}
+      onManageAlbums={readOnly ? undefined : fn()}
+      readOnly={readOnly}
     />
   )
 }
@@ -239,5 +247,47 @@ export const PreviousEditionSelectedMobile: Story = {
     await expect(visible[0].getBoundingClientRect().right).toBeLessThanOrEqual(
       window.innerWidth,
     )
+  },
+}
+
+const WITH_ALBUMS = { folders: ALBUMS, unfiledCount: 120 }
+
+/** Album chips (#2265) under the bar; a chip writes `?album=` to the URL. */
+export const WithAlbums: Story = {
+  args: { initial: {}, editions: EDITIONS, albums: WITH_ALBUMS },
+  play: async ({ canvasElement, parameters }) => {
+    const canvas = within(canvasElement)
+    await userEvent.click(canvas.getByRole('button', { name: /^Day 1,/ }))
+    await expect(parameters.nextjs.navigation.push).toHaveBeenLastCalledWith(
+      '/?album=f-day1',
+    )
+  },
+}
+
+export const WithAlbumsMobileDark: Story = {
+  args: WithAlbums.args,
+  parameters: {
+    theme: 'dark',
+    viewport: { defaultViewport: 'mobile1' },
+    nextjs: {
+      appDirectory: true,
+      navigation: { push: fn(), query: { album: 'f-dinner' } },
+    },
+  },
+}
+
+/** `?album=` that is not an album of this edition. */
+export const AlbumNotFound: Story = {
+  args: WithAlbums.args,
+  parameters: {
+    nextjs: {
+      appDirectory: true,
+      navigation: { push: fn(), query: { album: 'f-from-2025' } },
+    },
+  },
+  play: async ({ canvasElement }) => {
+    await expect(
+      await within(canvasElement).findByText(/Album not found/),
+    ).toBeVisible()
   },
 }

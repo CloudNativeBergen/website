@@ -1,19 +1,13 @@
-/**
- * Album (gallery folder) shapes for the admin UI (#2265). Local copies of the
- * `gallery.folders.list` output in #2267: swap for the router types once that
- * PR is on main.
- */
-export type AlbumVisibility = 'public' | 'speakers' | 'tagged'
+import type { GalleryFolder } from '@/lib/gallery/folders'
+import type { GalleryFolderVisibility } from '@/lib/gallery/public-photo'
+import type { GalleryFolderReference } from '@/lib/gallery/types'
 
-export interface GalleryAlbum {
-  _id: string
-  name: string
-  visibility: AlbumVisibility
-  photoCount: number
-}
-
+/** Album (gallery folder) shapes for the admin UI (#2265), from #2267. */
+export type AlbumVisibility = GalleryFolderVisibility
+/** One `gallery.folders.list` entry. */
+export type GalleryAlbum = GalleryFolder
 /** The album a photo is in, as `gallery.admin.list` returns it; `null` = unfiled. */
-export type PhotoAlbumRef = Pick<GalleryAlbum, '_id' | 'name' | 'visibility'>
+export type PhotoAlbumRef = GalleryFolderReference
 
 /** `?album=none` and the upload select's value for "no album". */
 export const UNFILED = 'none'

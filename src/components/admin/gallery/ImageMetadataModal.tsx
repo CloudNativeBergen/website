@@ -27,6 +27,7 @@ import {
   updateTimeInISO,
 } from '@/lib/time'
 import { ModalShell } from '@/components/ModalShell'
+import { UNFILED_LABEL, VISIBILITY_LABEL } from './albums'
 
 interface ImageMetadataModalProps {
   image?: GalleryImageWithSpeakers
@@ -343,6 +344,22 @@ export function ImageMetadataModal({
               hotspot={hotspot}
               onChange={(newHotspot) => setHotspot(newHotspot)}
             />
+          )}
+
+          {!isBulkMode && singleImage && (
+            <p className="text-sm text-gray-700 dark:text-gray-300">
+              <span className="font-medium text-gray-900 dark:text-white">
+                Album:
+              </span>{' '}
+              {singleImage.folder
+                ? `${singleImage.folder.name} (${VISIBILITY_LABEL[singleImage.folder.visibility]})`
+                : singleImage.hasFolder
+                  ? 'Album not found (not public)'
+                  : UNFILED_LABEL}{' '}
+              <span className="text-gray-500 dark:text-gray-400">
+                · Change it with &quot;Move to album…&quot;
+              </span>
+            </p>
           )}
 
           {!isBulkMode && (

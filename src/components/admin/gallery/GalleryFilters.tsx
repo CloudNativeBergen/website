@@ -17,6 +17,8 @@ import { AdminFilterBar } from '@/components/admin/AdminFilterBar'
 import clsx from 'clsx'
 import { EditionSelect } from './EditionSelect'
 import type { GalleryEditions } from '@/lib/gallery/editions'
+import { AlbumChips } from './AlbumChips'
+import type { GalleryAlbum } from './albums'
 
 export interface GalleryFilterValues {
   /** A previous edition's id (#1191); `undefined` is the current edition. */
@@ -27,6 +29,8 @@ export interface GalleryFilterValues {
   dateTo?: string
   photographerSearch?: string
   locationSearch?: string
+  /** `?album=`: an album id of the shown edition, or `'none'` = unfiled. */
+  album?: string
 }
 
 interface GalleryFiltersProps {
@@ -42,6 +46,11 @@ interface GalleryFiltersProps {
    * Absent or single-edition: no edition control is shown.
    */
   editions?: GalleryEditions
+  /** `gallery.folders.list` for the shown edition; no chip row without it. */
+  albums?: { folders: GalleryAlbum[]; unfiledCount: number }
+  /** Opens "Manage albums" (hidden when `readOnly`). */
+  onManageAlbums?: () => void
+  readOnly?: boolean
 }
 
 /** Whether any filter is set (`''` counts as unset). */
@@ -52,6 +61,9 @@ export function GalleryFilters({
   filters,
   onFiltersChange,
   editions,
+  albums,
+  onManageAlbums,
+  readOnly,
 }: GalleryFiltersProps) {
   const router = useRouter()
   const pathname = usePathname()
@@ -88,6 +100,7 @@ export function GalleryFilters({
     const dateTo = searchParams.get('dateTo')
     const photographer = searchParams.get('photographer')
     const location = searchParams.get('location')
+    const album = searchParams.get('album')
 
     const urlFilters = {
       edition: edition || undefined,
@@ -98,6 +111,7 @@ export function GalleryFilters({
       dateTo: dateTo || undefined,
       photographerSearch: photographer || undefined,
       locationSearch: location || undefined,
+      album: album || undefined,
     }
 
     const urlHasFilters = hasGalleryFilters(urlFilters)
@@ -140,6 +154,9 @@ export function GalleryFilters({
       if (newFilters.locationSearch) {
         params.set('location', newFilters.locationSearch)
       }
+      if (newFilters.album) {
+        params.set('album', newFilters.album)
+      }
 
       const queryString = params.toString()
       router.push(queryString ? `${pathname}?${queryString}` : pathname)
@@ -155,7 +172,8 @@ export function GalleryFilters({
   )
 
   const handleEditionChange = (edition: string | undefined) => {
-    const newFilters = { ...filters, edition }
+    // Albums belong to one edition: an album id never carries over.
+    const newFilters = { ...filters, edition, album: undefined }
     onFiltersChange(newFilters)
     updateURL(newFilters)
   }
@@ -200,6 +218,7 @@ export function GalleryFilters({
       dateTo: undefined,
       photographerSearch: undefined,
       locationSearch: undefined,
+      album: undefined,
     }
     onFiltersChange(newFilters)
     updateURL(newFilters)
@@ -212,7 +231,8 @@ export function GalleryFilters({
     filters.dateFrom !== undefined ||
     filters.dateTo !== undefined ||
     filters.photographerSearch !== undefined ||
-    filters.locationSearch !== undefined
+    filters.locationSearch !== undefined ||
+    filters.album !== undefined
 
   // `''` and `undefined` are the same "no filter": comparing them as different
   // made these effects fire on mount and wipe every deep-linked filter (#1191).
@@ -248,6 +268,7 @@ export function GalleryFilters({
     filters.dateTo,
     filters.photographerSearch,
     filters.locationSearch,
+    filters.album,
   ].filter((value) => value !== undefined && value !== '').length
 
   const renderControls = (idPrefix: string, stacked: boolean) => {
@@ -464,6 +485,22 @@ export function GalleryFilters({
           </div>
         }
       />
+      {albums && (
+        <div className="mt-3 border-t border-gray-100 pt-3 dark:border-gray-800">
+          <AlbumChips
+            albums={albums.folders}
+            unfiledCount={albums.unfiledCount}
+            value={filters.album}
+            onChange={(album) => {
+              const newFilters = { ...filters, album }
+              onFiltersChange(newFilters)
+              updateURL(newFilters)
+            }}
+            onManage={onManageAlbums}
+            readOnly={readOnly}
+          />
+        </div>
+      )}
     </div>
   )
 }

@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect, useRef } from 'react'
 import clsx from 'clsx'
 import {
   ExclamationTriangleIcon,
@@ -116,6 +117,14 @@ export function AlbumChips({
   readOnly = false,
 }: AlbumChipsProps) {
   const total = unfiledCount + albums.reduce((n, a) => n + a.photoCount, 0)
+  const row = useRef<HTMLDivElement>(null)
+  // On a phone the row scrolls sideways: keep a deep-linked chip in view.
+  // Not scrollIntoView, which also scrolls the page.
+  useEffect(() => {
+    const el = row.current
+    const chip = el?.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (el && chip) el.scrollLeft = chip.offsetLeft - el.offsetLeft - 4
+  }, [value])
   const notFound =
     value !== undefined &&
     value !== UNFILED &&
@@ -125,6 +134,7 @@ export function AlbumChips({
     <div className="space-y-2">
       <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:gap-2">
         <div
+          ref={row}
           role="group"
           aria-label="Albums"
           className="-mx-1 flex min-w-0 flex-1 gap-2 overflow-x-auto px-1 py-1 sm:flex-wrap sm:overflow-visible"
@@ -172,7 +182,7 @@ export function AlbumChips({
             className="size-5 shrink-0"
             aria-hidden="true"
           />
-          <span className="flex-1">
+          <span className="min-w-48 flex-1">
             Album not found. It may have been deleted or belong to another
             edition.
           </span>

@@ -17,7 +17,6 @@ import { ModalShell } from '@/components/ModalShell'
 import { VisibilityIcon } from './AlbumChips'
 import {
   type GalleryAlbum,
-  type PhotoAlbumRef,
   UNFILED,
   UNFILED_LABEL,
   VISIBILITY_AUDIENCE,
@@ -27,11 +26,8 @@ import {
   photos,
 } from './albums'
 
-/** A grid photo; `folder` arrives with the albums API (#2267). */
-type GridImage = GalleryImageWithSpeakers & { folder?: PhotoAlbumRef | null }
-
 interface ImageGridProps {
-  images: GridImage[]
+  images: GalleryImageWithSpeakers[]
   onImageUpdate: (image: GalleryImageWithSpeakers) => void
   onImageDelete: (imageId: string) => void
   onToggleFeatured: (imageId: string, featured: boolean) => Promise<void>
