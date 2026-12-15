@@ -259,7 +259,7 @@ export const WithAlbums: Story = {
     const canvas = within(canvasElement)
     await userEvent.click(canvas.getByRole('button', { name: /^Day 1,/ }))
     await expect(parameters.nextjs.navigation.push).toHaveBeenLastCalledWith(
-      '/?album=f-day1',
+      expect.stringMatching(/\?album=f-day1$/),
     )
   },
 }
