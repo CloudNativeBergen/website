@@ -15,6 +15,12 @@ import {
   updateTimeInISO,
   exifDateTimeToISO,
 } from '@/lib/time'
+import {
+  type GalleryAlbum,
+  UNFILED,
+  UNFILED_LABEL,
+  VISIBILITY_LABEL,
+} from './albums'
 
 /**
  * ImageUploadZone Component
@@ -53,11 +59,30 @@ interface ImageUploadZoneProps {
     conference?: string
     featured?: boolean
   }
+  /**
+   * The edition's albums (#2265). Absent: no album select, uploads unfiled as
+   * before. Present: one album choice covers the whole batch.
+   */
+  folders?: GalleryAlbum[]
+  /** The active chip (`?album=`): prefills the select. */
+  folder?: string
+}
+
+/**
+ * The select's starting value. A chip is an explicit choice. Without one, any
+ * non-public album means no preselection: a wrong default would publish
+ * private photos or hide public ones.
+ */
+export function initialAlbum(folders: GalleryAlbum[], chip?: string): string {
+  if (chip !== undefined) return chip
+  return folders.some((f) => f.visibility !== 'public') ? '' : UNFILED
 }
 
 export function ImageUploadZone({
   onUploadComplete,
   defaultMetadata = {},
+  folders,
+  folder,
 }: ImageUploadZoneProps) {
   const { showNotification } = useNotification()
   const [files, setFiles] = useState<UploadFile[]>([])
@@ -68,6 +93,27 @@ export function ImageUploadZone({
     location: defaultMetadata.location || '',
     featured: defaultMetadata.featured || false,
   })
+  const [album, setAlbum] = useState(() =>
+    folders ? initialAlbum(folders, folder) : UNFILED,
+  )
+  // Until the organizer picks an album, the default follows the chip AND the
+  // album list: a private album created later must clear an "Unfiled" default.
+  const [touched, setTouched] = useState(false)
+  const [prev, setPrev] = useState({ folder, folders })
+  if (prev.folder !== folder || prev.folders !== folders) {
+    const chipChanged = prev.folder !== folder
+    setPrev({ folder, folders })
+    if (chipChanged) setTouched(false)
+    if (folders && (chipChanged || !touched))
+      setAlbum(initialAlbum(folders, folder))
+  }
+  const albumNotFound =
+    !!folders &&
+    album !== '' &&
+    album !== UNFILED &&
+    !folders.some((f) => f._id === album)
+  // Never falls back to unfiled: no choice or an unknown album blocks upload.
+  const albumBlocked = !!folders && (album === '' || albumNotFound)
   const uploadAbortController = useRef<AbortController | null>(null)
 
   const resizeImage = useCallback(async (file: File): Promise<File> => {
@@ -303,6 +349,14 @@ export function ImageUploadZone({
       return
     }
 
+    if (albumBlocked) {
+      showNotification({
+        title: albumNotFound ? 'Album not found' : 'Choose an album first',
+        type: 'error',
+      })
+      return
+    }
+
     if (!metadata.photographer || !metadata.location) {
       showNotification({
         title: 'Photographer and location are required',
@@ -328,6 +382,7 @@ export function ImageUploadZone({
         const fileMetadata = {
           ...metadata,
           date: metadata.date || file.extractedDate || getCurrentDateTime(),
+          ...(folders && album !== UNFILED ? { folder: album } : {}),
         }
 
         formData.append('files', file.file)
@@ -629,6 +684,40 @@ export function ImageUploadZone({
             className="block h-9 w-full rounded-md border-0 px-3 text-sm text-gray-900 ring-1 ring-gray-300 ring-inset placeholder:text-gray-400 focus:ring-2 focus:ring-indigo-600 focus:ring-inset dark:bg-white/5 dark:text-white dark:scheme-dark dark:ring-white/10 dark:placeholder:text-gray-500 dark:focus:ring-indigo-500"
           />
         </div>
+        {folders && (
+          <div className="min-w-[200px] flex-1">
+            <label
+              htmlFor="upload-album"
+              className="mb-1 block text-sm font-medium text-gray-900 dark:text-white"
+            >
+              Album <span className="text-red-500">*</span>
+            </label>
+            <select
+              id="upload-album"
+              value={albumNotFound ? '' : album}
+              onChange={(e) => {
+                setTouched(true)
+                setAlbum(e.target.value)
+              }}
+              disabled={isUploading}
+              required
+              aria-invalid={albumBlocked}
+              className="block h-9 w-full rounded-md border-0 px-3 text-sm text-gray-900 ring-1 ring-gray-300 ring-inset focus:ring-2 focus:ring-indigo-600 focus:ring-inset disabled:opacity-50 dark:bg-white/5 dark:text-white dark:ring-white/10 dark:focus:ring-indigo-500"
+            >
+              <option value="" disabled>
+                Choose an album…
+              </option>
+              <option value={UNFILED}>{UNFILED_LABEL}</option>
+              {folders.map((f) => (
+                <option key={f._id} value={f._id}>
+                  {f.visibility === 'public'
+                    ? f.name
+                    : `${f.name} (${VISIBILITY_LABEL[f.visibility]})`}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="flex h-9 items-center">
           <label className="flex cursor-pointer items-center">
             <input
@@ -665,6 +754,12 @@ export function ImageUploadZone({
           PNG, JPG, GIF up to {GALLERY_CONSTANTS.UPLOAD.MAX_FILE_SIZE_MB}MB each
         </p>
       </div>
+
+      {albumNotFound && (
+        <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+          Album not found. Choose another album before uploading.
+        </p>
+      )}
 
       {files.length > 0 && (
         <div className="space-y-4">
@@ -714,8 +809,17 @@ export function ImageUploadZone({
             ))}
           </div>
 
+          {albumBlocked && !albumNotFound && (
+            <p className="text-sm text-gray-600 dark:text-gray-400">
+              Choose an album to upload these photos.
+            </p>
+          )}
           <div className="flex gap-2">
-            <AdminButton size="md" onClick={uploadFiles} disabled={isUploading}>
+            <AdminButton
+              size="md"
+              onClick={uploadFiles}
+              disabled={isUploading || albumBlocked}
+            >
               {isUploading ? 'Uploading...' : `Upload ${files.length} Image(s)`}
             </AdminButton>
             {isUploading && (

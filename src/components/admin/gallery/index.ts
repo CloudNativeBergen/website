@@ -6,3 +6,4 @@ export {
   hasGalleryFilters,
   type GalleryFilterValues,
 } from './GalleryFilters'
+export { ManageAlbumsDialog } from './ManageAlbumsDialog'

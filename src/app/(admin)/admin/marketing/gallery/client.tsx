@@ -8,11 +8,14 @@ import {
   ImageGrid,
   ImageMetadataModal,
   GalleryFilters,
+  ManageAlbumsDialog,
   hasGalleryFilters,
   type GalleryFilterValues,
 } from '@/components/admin/gallery'
+import { UNFILED, photos } from '@/components/admin/gallery/albums'
 import { PhotoIcon, ClockIcon } from '@heroicons/react/24/outline'
 import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
+import { waitForUpload } from './waitForUpload'
 
 function GalleryPageContent() {
   const { showNotification } = useNotification()
@@ -24,6 +27,7 @@ function GalleryPageContent() {
   const [selectedImages, setSelectedImages] = useState<string[]>([])
   const [currentPage, setCurrentPage] = useState(1)
   const [isWaitingForUpload, setIsWaitingForUpload] = useState(false)
+  const [manageAlbumsOpen, setManageAlbumsOpen] = useState(false)
   const itemsPerPage = 50
 
   // The editions this organizer may browse (#1191); the server lists them.
@@ -38,10 +42,23 @@ function GalleryPageContent() {
   )
 
   const {
+    data: albums,
+    error: albumsError,
+    refetch: refetchAlbums,
+  } = api.gallery.folders.list.useQuery({
+    edition: filters.edition,
+  })
+  // `?album=` is client input: until the album list confirms it belongs to the
+  // edition shown, nothing is listed for it and upload stays blocked.
+  const albumKnown =
+    filters.album === undefined ||
+    filters.album === UNFILED ||
+    !!albums?.folders.some((f) => f._id === filters.album)
+
+  const {
     data: images,
     isLoading,
     error: listError,
-    refetch: refetchImages,
   } = api.gallery.admin.list.useQuery(
     {
       edition: filters.edition,
@@ -51,31 +68,87 @@ function GalleryPageContent() {
       dateTo: filters.dateTo,
       photographerSearch: filters.photographerSearch,
       locationSearch: filters.locationSearch,
+      folder: filters.album,
       limit: itemsPerPage,
       offset: (currentPage - 1) * itemsPerPage,
     },
     {
+      enabled: albumKnown,
       staleTime: 0,
       refetchOnMount: true,
       refetchOnWindowFocus: false,
     },
   )
 
-  const { data: filteredCount } = api.gallery.admin.count.useQuery({
-    edition: filters.edition,
-    featured: filters.featured,
-    speakerId: filters.speakerId,
-    dateFrom: filters.dateFrom,
-    dateTo: filters.dateTo,
-    photographerSearch: filters.photographerSearch,
-    locationSearch: filters.locationSearch,
+  const { data: filteredCount } = api.gallery.admin.count.useQuery(
+    {
+      edition: filters.edition,
+      featured: filters.featured,
+      speakerId: filters.speakerId,
+      dateFrom: filters.dateFrom,
+      dateTo: filters.dateTo,
+      photographerSearch: filters.photographerSearch,
+      locationSearch: filters.locationSearch,
+      folder: filters.album,
+    },
+    { enabled: albumKnown },
+  )
+
+  const invalidateGallery = useCallback(() => {
+    utils.gallery.admin.list.invalidate()
+    utils.gallery.admin.count.invalidate()
+    utils.gallery.folders.list.invalidate()
+  }, [utils])
+  const onError = (fallback: string) => (error: { message: string }) =>
+    showNotification({ title: error.message || fallback, type: 'error' })
+
+  const createFolder = api.gallery.folders.create.useMutation({
+    onSuccess: () => {
+      showNotification({ title: 'Album created', type: 'success' })
+      invalidateGallery()
+    },
+    onError: onError('Failed to create album'),
+  })
+  const updateFolder = api.gallery.folders.update.useMutation({
+    onSuccess: () => {
+      showNotification({ title: 'Album updated', type: 'success' })
+      invalidateGallery()
+    },
+    onError: onError('Failed to update album'),
+  })
+  const deleteFolder = api.gallery.folders.delete.useMutation({
+    onSuccess: () => {
+      showNotification({ title: 'Album deleted', type: 'success' })
+      invalidateGallery()
+    },
+    onError: onError('Failed to delete album'),
+  })
+  const moveMutation = api.gallery.admin.move.useMutation({
+    onSuccess: ({ moved }) => {
+      showNotification({ title: `Moved ${photos(moved)}`, type: 'success' })
+      invalidateGallery()
+    },
+    onError: onError('Failed to move photos'),
+  })
+  const featureBulkMutation = api.gallery.admin.setFeaturedBulk.useMutation({
+    onSuccess: ({ updated, skipped }, { featured }) => {
+      showNotification({
+        title: `${featured ? 'Featured' : 'Unfeatured'} ${photos(updated)}`,
+        message:
+          skipped > 0
+            ? `${photos(skipped)} skipped: photos in a non-public album cannot be featured.`
+            : undefined,
+        type: skipped > 0 ? 'warning' : 'success',
+      })
+      invalidateGallery()
+    },
+    onError: onError('Failed to update featured status'),
   })
 
   const deleteMutation = api.gallery.admin.delete.useMutation({
     onSuccess: () => {
       showNotification({ title: 'Image deleted successfully', type: 'success' })
-      utils.gallery.admin.list.invalidate()
-      utils.gallery.admin.count.invalidate()
+      invalidateGallery()
     },
     onError: (error) => {
       showNotification({
@@ -102,27 +175,19 @@ function GalleryPageContent() {
   const handleUploadComplete = useCallback(
     async (uploadedCount: number) => {
       setIsWaitingForUpload(true)
-      const startCount = images?.length ?? 0
-
-      let attempts = 0
-      const maxAttempts = 10
-
-      while (attempts < maxAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, 500))
-        await utils.gallery.admin.list.invalidate()
-        await utils.gallery.admin.count.invalidate()
-        const result = await refetchImages()
-
-        const newCount = result.data?.length ?? 0
-        if (newCount >= startCount + uploadedCount) {
-          break
-        }
-        attempts++
-      }
-
+      // The edition's total across all albums, not the active filter: the
+      // upload may go to another album than the chip shows.
+      const editionTotal = (a?: typeof albums) =>
+        a ? a.unfiledCount + a.folders.reduce((n, f) => n + f.photoCount, 0) : 0
+      await waitForUpload({
+        startTotal: editionTotal(albums),
+        uploaded: uploadedCount,
+        fetchTotal: async () => editionTotal((await refetchAlbums()).data),
+      })
+      invalidateGallery()
       setIsWaitingForUpload(false)
     },
-    [utils, refetchImages, images],
+    [albums, refetchAlbums, invalidateGallery],
   )
 
   const handleFiltersChange = useCallback((newFilters: GalleryFilterValues) => {
@@ -177,7 +242,12 @@ function GalleryPageContent() {
   const filteredTotal = filteredCount || 0
   const totalPages = Math.ceil(filteredTotal / itemsPerPage)
 
+  // A move or delete can shrink the last page away: land on the new last one.
+  if (totalPages > 0 && currentPage > totalPages) setCurrentPage(totalPages)
+
   const handlePageChange = (page: number) => {
+    // Bulk actions act on the shown page only (#2270 review).
+    setSelectedImages([])
     setCurrentPage(page)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -206,14 +276,29 @@ function GalleryPageContent() {
         </div>
       ) : (
         <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-900 dark:ring-1 dark:ring-gray-800">
-          <ImageUploadZone
-            onUploadComplete={handleUploadComplete}
-            defaultMetadata={{
-              photographer: '',
-              location: '',
-              featured: false,
-            }}
-          />
+          {/* Mounted only once albums are known: the album select picks its
+              default on mount, and a default made without them is unfiled. */}
+          {albumsError ? (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+              Albums could not be loaded, so upload is unavailable.{' '}
+              {albumsError.message}
+            </p>
+          ) : albums ? (
+            <ImageUploadZone
+              onUploadComplete={handleUploadComplete}
+              defaultMetadata={{
+                photographer: '',
+                location: '',
+                featured: false,
+              }}
+              folders={albums.folders}
+              folder={filters.album}
+            />
+          ) : (
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              Loading albums…
+            </p>
+          )}
         </div>
       )}
 
@@ -221,7 +306,22 @@ function GalleryPageContent() {
         filters={filters}
         editions={editions}
         onFiltersChange={handleFiltersChange}
+        albums={albums}
+        onManageAlbums={() => setManageAlbumsOpen(true)}
+        readOnly={readOnly}
       />
+
+      {albums && (
+        <ManageAlbumsDialog
+          isOpen={manageAlbumsOpen}
+          onClose={() => setManageAlbumsOpen(false)}
+          albums={albums.folders}
+          onCreate={(input) => createFolder.mutate(input)}
+          onUpdate={(input) => updateFolder.mutate(input)}
+          onDelete={(id) => deleteFolder.mutate({ id })}
+          readOnly={readOnly}
+        />
+      )}
 
       <div className="rounded-lg bg-white p-6 shadow dark:bg-gray-900 dark:ring-1 dark:ring-gray-800">
         {listError ? (
@@ -233,12 +333,21 @@ function GalleryPageContent() {
               ? 'That edition is not one this organization can browse.'
               : listError.message || 'Failed to load images'}
           </div>
-        ) : isLoading || isWaitingForUpload ? (
+        ) : filters.album && albumsError ? (
+          <div
+            role="alert"
+            className="flex h-64 items-center justify-center text-sm text-red-700 dark:text-red-400"
+          >
+            Albums could not be loaded. {albumsError.message}
+          </div>
+        ) : isLoading || isWaitingForUpload || (filters.album && !albums) ? (
           <div className="flex h-64 items-center justify-center">
             <div className="text-gray-500 dark:text-gray-400">
               {isWaitingForUpload
                 ? 'Processing uploaded images...'
-                : 'Loading images...'}
+                : filters.album && !albums
+                  ? 'Loading albums…'
+                  : 'Loading images...'}
             </div>
           </div>
         ) : images && images.length > 0 ? (
@@ -250,6 +359,11 @@ function GalleryPageContent() {
             selectedImages={selectedImages}
             onSelectionChange={setSelectedImages}
             onBulkTag={handleBulkTag}
+            folders={albums?.folders}
+            onBulkMove={(ids, folder) => moveMutation.mutate({ ids, folder })}
+            onBulkFeature={(ids, featured) =>
+              featureBulkMutation.mutate({ ids, featured })
+            }
             readOnly={readOnly}
           />
         ) : (

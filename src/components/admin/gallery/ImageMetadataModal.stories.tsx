@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { fn } from 'storybook/test'
+import { expect, fn, within } from 'storybook/test'
 import { http, HttpResponse } from 'msw'
 import { ImageMetadataModal } from './ImageMetadataModal'
 import { NotificationProvider } from '../NotificationProvider'
@@ -121,4 +121,26 @@ export const BulkEdit: Story = {
 export const Mobile: Story = {
   args: { images: bulkImages },
   parameters: { viewport: { defaultViewport: 'mobile1' } },
+}
+
+/** A photo in a private album (#2265): the album is shown, not edited here. */
+export const InPrivateAlbumMobileDark: Story = {
+  args: {
+    image: {
+      ...singleImage,
+      folder: {
+        _id: 'f-dinner',
+        name: 'Speaker dinner',
+        visibility: 'speakers',
+      },
+      hasFolder: true,
+    },
+  },
+  parameters: { viewport: { defaultViewport: 'mobile1' } },
+  globals: { theme: 'dark' },
+  play: async () => {
+    await expect(
+      await within(document.body).findByText('Speaker dinner (Speakers)'),
+    ).toBeInTheDocument()
+  },
 }
