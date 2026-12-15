@@ -32,7 +32,10 @@ export function SpeakerAlbums({
 
   // An album emptied by untagging answers NOT_FOUND: show it as empty.
   const emptied =
-    !!album && query.isError && query.error.data?.code === 'NOT_FOUND'
+    !!album &&
+    query.isError &&
+    !query.isFetchNextPageError &&
+    query.error.data?.code === 'NOT_FOUND'
 
   const photos =
     album && emptied

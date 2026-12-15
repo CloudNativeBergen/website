@@ -142,4 +142,23 @@ describe('SpeakerAlbums', () => {
     expect(screen.getByText(/Could not load your photos/)).toBeTruthy()
     expect(screen.queryByText('No photos here any more.')).toBeNull()
   })
+
+  it('a NOT_FOUND on the next page keeps the loaded photos', () => {
+    useInfiniteQuery.mockReturnValue({
+      data: { pages: [{ images: [photo], nextCursor: 1 }] },
+      hasNextPage: true,
+      isFetchingNextPage: false,
+      isFetchNextPageError: true,
+      isError: true,
+      error: { message: 'Album not found', data: { code: 'NOT_FOUND' } },
+      fetchNextPage: vi.fn(),
+      refetch: vi.fn(),
+    })
+    render(
+      <SpeakerAlbums edition="conf-1" albums={[album]} conferenceName="CND" />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Day 1/ }))
+    expect(screen.queryByText('No photos here any more.')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+  })
 })
