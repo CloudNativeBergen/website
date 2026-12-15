@@ -3,7 +3,7 @@ import { getAuthSession } from '@/lib/auth'
 import { redirect } from 'next/navigation'
 import { headers } from 'next/headers'
 import { getMyProposals } from '@/lib/proposal/server'
-import { getGalleryImages } from '@/lib/gallery/sanity'
+import { getSpeakerDashboardPhotos } from '@/lib/gallery/folders'
 import { readSpeakerTalkPhotos } from '@/lib/photo-wall/wall-page'
 import { getWorkshopSignupStatisticsBySpeaker } from '@/lib/workshop/sanity'
 import { getTravelSupport } from '@/lib/travel-support/sanity'
@@ -149,7 +149,7 @@ export default async function SpeakerDashboard() {
     try {
       const [
         { proposals, proposalsError },
-        galleryImages,
+        { albums, ownPhotoCount },
         workshopStats,
         { travelSupport },
         badges,
@@ -160,13 +160,7 @@ export default async function SpeakerDashboard() {
           speakerId,
           includeSchedule: true,
         }),
-        getGalleryImages(
-          {
-            speakerId,
-            conferenceId: conference._id,
-          },
-          { useCache: true },
-        ),
+        getSpeakerDashboardPhotos(speakerId, conference._id),
         getWorkshopSignupStatisticsBySpeaker(speakerId, conference._id).catch(
           () => [],
         ),
@@ -264,7 +258,8 @@ export default async function SpeakerDashboard() {
           conference._id === currentConference?._id
             ? ''
             : findOutboundOrigin(conference),
-        galleryImages,
+        albums,
+        ownPhotoCount,
         workshopStats,
         travelSupport,
         badges: badges || [],
@@ -282,7 +277,8 @@ export default async function SpeakerDashboard() {
         conference,
         proposals: [],
         proposalsFailed: true,
-        galleryImages: [],
+        albums: [],
+        ownPhotoCount: 0,
         workshopStats: [],
         travelSupport: null,
         badges: [],
@@ -300,7 +296,7 @@ export default async function SpeakerDashboard() {
   const activeConferencesRaw = conferencesWithData.filter(
     (c) =>
       c.proposals.length > 0 ||
-      c.galleryImages.length > 0 ||
+      c.ownPhotoCount > 0 ||
       c.workshopStats.length > 0 ||
       c.travelSupport !== null ||
       c.badges.length > 0 ||

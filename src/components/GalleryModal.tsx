@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import { formatDate } from '@/lib/time'
 import {
   Dialog,
@@ -14,6 +14,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   UserMinusIcon,
+  ArrowDownTrayIcon,
 } from '@heroicons/react/24/outline'
 import { useSession } from 'next-auth/react'
 import { useImageCarousel } from '@/hooks/useImageCarousel'
@@ -29,6 +30,28 @@ interface GalleryModalProps {
   images: GalleryImageWithSpeakers[]
   initialIndex?: number
   onImageUpdated?: () => void
+  /** Album visibility; `tagged` gets the stronger "Remove Me" warning. */
+  albumVisibility?: 'public' | 'speakers' | 'tagged'
+  /** Total photos in the album when only a page is loaded. */
+  totalCount?: number
+  hasMore?: boolean
+  isLoadingMore?: boolean
+  /** The last next-page request failed; the tile retries it. */
+  loadMoreFailed?: boolean
+  onLoadMore?: () => void
+}
+
+/**
+ * Full-size original (the asset url, no crop or resize), served as an
+ * attachment with the asset's own extension.
+ */
+export function downloadHref(img: GalleryImageWithSpeakers): string {
+  if (img.imageUrl?.startsWith('https://')) {
+    const ext = new URL(img.imageUrl).pathname.match(/\.(\w+)$/)?.[1] ?? 'jpg'
+    return `${img.imageUrl}?dl=${encodeURIComponent(`photo-${img._id}.${ext}`)}`
+  }
+  // Same data-URI guard as the rendered image.
+  return galleryImageSrc(img, { width: 1920 })
 }
 
 export function GalleryModal({
@@ -37,9 +60,25 @@ export function GalleryModal({
   images,
   initialIndex = 0,
   onImageUpdated,
+  albumVisibility,
+  totalCount,
+  hasMore = false,
+  isLoadingMore = false,
+  loadMoreFailed = false,
+  onLoadMore,
 }: GalleryModalProps) {
   const { data: session } = useSession()
   const [untagError, setUntagError] = useState<string | null>(null)
+  const [confirmingUntag, setConfirmingUntag] = useState(false)
+  const removeMeRef = useRef<HTMLButtonElement>(null)
+  const refocusRemoveMe = useRef(false)
+  // Cancel returns focus to "Remove Me" (it unmounts while confirming).
+  useEffect(() => {
+    if (!confirmingUntag && refocusRemoveMe.current) {
+      refocusRemoveMe.current = false
+      removeMeRef.current?.focus()
+    }
+  }, [confirmingUntag])
   const [localImages, setLocalImages] = useState(images)
   const {
     currentIndex,
@@ -93,9 +132,32 @@ export function GalleryModal({
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setUntagError(null)
+    setConfirmingUntag(false)
     untagMutation.reset()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- untagMutation is stable from tRPC
   }, [currentIndex])
+
+  // Reaching the last loaded photo fetches the next page, once per page.
+  const requestedAtLength = useRef(-1)
+  useEffect(() => {
+    if (
+      isOpen &&
+      hasMore &&
+      !isLoadingMore &&
+      currentIndex === localImages.length - 1 &&
+      requestedAtLength.current !== localImages.length
+    ) {
+      requestedAtLength.current = localImages.length
+      onLoadMore?.()
+    }
+  }, [
+    isOpen,
+    hasMore,
+    isLoadingMore,
+    currentIndex,
+    localImages.length,
+    onLoadMore,
+  ])
 
   if (!localImages || localImages.length === 0) {
     return null
@@ -111,6 +173,7 @@ export function GalleryModal({
     if (!currentImage || !currentSpeakerId || untagMutation.isPending) return
 
     setUntagError(null)
+    setConfirmingUntag(false)
     try {
       await untagMutation.mutateAsync({ imageId: currentImage._id })
     } catch {
@@ -149,7 +212,8 @@ export function GalleryModal({
                     <div className="flex items-center space-x-4">
                       <DialogTitle className="font-space-grotesk text-lg font-semibold text-white">
                         <span className="sr-only">Photo gallery, image </span>
-                        {currentIndex + 1} of {localImages.length}
+                        {currentIndex + 1} of{' '}
+                        {Math.max(totalCount ?? 0, localImages.length)}
                       </DialogTitle>
                       {currentImage?.location && (
                         <span className="hidden text-sm text-gray-300/90 sm:block">
@@ -157,14 +221,30 @@ export function GalleryModal({
                         </span>
                       )}
                     </div>
-                    <button
-                      type="button"
-                      aria-label="Close photo gallery"
-                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-gray-400 hover:bg-gray-800 hover:text-white focus:ring-2 focus:ring-white focus:outline-none"
-                      onClick={onClose}
-                    >
-                      <XMarkIcon className="h-6 w-6" aria-hidden="true" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      {currentImage && downloadHref(currentImage) && (
+                        <a
+                          href={downloadHref(currentImage)}
+                          download
+                          aria-label="Download full-size photo"
+                          title="Download full-size photo"
+                          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-gray-400 hover:bg-gray-800 hover:text-white focus:ring-2 focus:ring-white focus:outline-none"
+                        >
+                          <ArrowDownTrayIcon
+                            className="h-6 w-6"
+                            aria-hidden="true"
+                          />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        aria-label="Close photo gallery"
+                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-gray-400 hover:bg-gray-800 hover:text-white focus:ring-2 focus:ring-white focus:outline-none"
+                        onClick={onClose}
+                      >
+                        <XMarkIcon className="h-6 w-6" aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
 
                   <div className="relative flex-1 overflow-hidden">
@@ -278,11 +358,13 @@ export function GalleryModal({
                           ) : (
                             <div />
                           )}
-                          {isCurrentSpeakerTagged && (
+                          {isCurrentSpeakerTagged && !confirmingUntag && (
                             <button
-                              onClick={handleUntagSelf}
+                              ref={removeMeRef}
+                              type="button"
+                              onClick={() => setConfirmingUntag(true)}
                               disabled={untagMutation.isPending}
-                              className="flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-red-600/80 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+                              className="flex shrink-0 cursor-pointer items-center gap-2 rounded-md bg-red-600/80 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-600 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
                               title="Remove yourself from this photo"
                             >
                               <UserMinusIcon className="h-4 w-4" />
@@ -292,6 +374,45 @@ export function GalleryModal({
                             </button>
                           )}
                         </div>
+                        {isCurrentSpeakerTagged && confirmingUntag && (
+                          <div
+                            role="alertdialog"
+                            aria-labelledby="untag-confirm-text"
+                            className="flex flex-col gap-3 rounded-md border border-red-500/40 bg-red-950/60 p-3 sm:flex-row sm:items-center sm:justify-between"
+                          >
+                            <p
+                              id="untag-confirm-text"
+                              className="text-sm text-white"
+                            >
+                              {albumVisibility === 'tagged'
+                                ? 'Remove yourself from this photo? It disappears from your view and you cannot be re-tagged in it.'
+                                : 'Remove yourself from this photo? Your name will no longer be shown on it.'}
+                            </p>
+                            <div className="flex shrink-0 gap-2">
+                              <button
+                                type="button"
+                                autoFocus
+                                onClick={() => {
+                                  refocusRemoveMe.current = true
+                                  setConfirmingUntag(false)
+                                }}
+                                className="rounded-md px-3 py-1.5 text-xs font-medium text-gray-200 hover:bg-gray-800 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleUntagSelf}
+                                disabled={untagMutation.isPending}
+                                className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none disabled:opacity-50"
+                              >
+                                {untagMutation.isPending
+                                  ? 'Removing...'
+                                  : 'Yes, remove me'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
                         {untagError && (
                           <p className="text-xs text-red-400">{untagError}</p>
                         )}
@@ -341,6 +462,25 @@ export function GalleryModal({
                               )}
                             </button>
                           ))}
+                          {hasMore && onLoadMore && (
+                            <button
+                              type="button"
+                              onClick={onLoadMore}
+                              disabled={isLoadingMore}
+                              title={
+                                loadMoreFailed
+                                  ? 'Could not load your photos.'
+                                  : undefined
+                              }
+                              className="flex h-16 w-24 shrink-0 items-center justify-center rounded border border-gray-700 text-xs font-medium text-gray-200 hover:bg-gray-800 focus-visible:ring-2 focus-visible:ring-white focus-visible:outline-none disabled:opacity-50"
+                            >
+                              {isLoadingMore
+                                ? 'Loading…'
+                                : loadMoreFailed
+                                  ? 'Try again'
+                                  : 'Load more'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>

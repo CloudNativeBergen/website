@@ -1,7 +1,7 @@
 import type { ThankYouTalk } from '@/lib/speaker/dashboardBriefing'
 import type { Conference } from '@/lib/conference/types'
 import type { ProposalExisting } from '@/lib/proposal/types'
-import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
+import type { SpeakerAlbum } from '@/lib/gallery/folders'
 import type { WorkshopStats } from '@/components/cfp/WorkshopStatistics'
 import type { TravelSupportWithExpenses } from '@/lib/travel-support/types'
 import type { BadgeRecord } from '@/lib/badge/types'
@@ -59,7 +59,10 @@ export type CfpDashboardConference = Pick<
 export interface ConferenceWithSpeakerData {
   conference: CfpDashboardConference
   proposals: ProposalExisting[]
-  galleryImages: GalleryImageWithSpeakers[]
+  /** Albums the speaker may see in this edition (#2266). */
+  albums: SpeakerAlbum[]
+  /** Photos the speaker is tagged in and may see. */
+  ownPhotoCount: number
   workshopStats: WorkshopStats[]
   travelSupport: TravelSupportWithExpenses | null
   badges: BadgeRecord[]

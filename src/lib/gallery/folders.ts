@@ -243,8 +243,11 @@ export interface SpeakerAlbum {
 export async function getSpeakerAlbums(
   speakerId: string,
   conferenceId: string,
+  /** From `isAcceptedSpeaker` for the same pair, to read it once per page. */
+  accepted?: boolean,
 ): Promise<SpeakerAlbum[]> {
-  const isAccepted = await isAcceptedSpeaker(speakerId, conferenceId)
+  const isAccepted =
+    accepted ?? (await isAcceptedSpeaker(speakerId, conferenceId))
   // groq-global-scoped: an open root filter carrying `conference._ref ==
   // $conferenceId`; closed by each use below. SPEAKER_VISIBLE is a constant.
   const visible = `*[_type == "imageGallery" && conference._ref == $conferenceId && ${SPEAKER_VISIBLE}`
@@ -257,11 +260,11 @@ export async function getSpeakerAlbums(
       "folders": *[_type == "galleryFolder" && conference._ref == $conferenceId] | order(_createdAt asc) {
         _id, name, visibility,
         "photoCount": count(${visible} && folder._ref == ^._id]),
-        "cover": ${visible} && folder._ref == ^._id] | order(date asc)[0]{ ${ALBUM_PHOTO_FIELDS} }
+        "cover": ${visible} && folder._ref == ^._id] | order(date asc, _id asc)[0]{ ${ALBUM_PHOTO_FIELDS} }
       },
       "unfiled": {
         "photoCount": count(${visible} && !defined(folder)]),
-        "cover": ${visible} && !defined(folder)] | order(date asc)[0]{ ${ALBUM_PHOTO_FIELDS} }
+        "cover": ${visible} && !defined(folder)] | order(date asc, _id asc)[0]{ ${ALBUM_PHOTO_FIELDS} }
       }
     }`,
     { conferenceId, speakerId, isAccepted },
@@ -296,7 +299,7 @@ export async function getSpeakerAlbumPhotos(
       // SPEAKER_VISIBLE and ALBUM_PHOTO_FIELDS are constants.
       `*[_type == "imageGallery" && conference._ref == $conferenceId && ${SPEAKER_VISIBLE}
         && (($album == "none" && !defined(folder)) || folder._ref == $album)
-      ] | order(date asc) [$offset...$end] { ${ALBUM_PHOTO_FIELDS} }`,
+      ] | order(date asc, _id asc) [$offset...$end] { ${ALBUM_PHOTO_FIELDS} }`,
       {
         conferenceId,
         speakerId,
@@ -308,6 +311,73 @@ export async function getSpeakerAlbumPhotos(
       { cache: 'no-store' },
     )) ?? []
   )
+}
+
+/**
+ * How many photos the speaker is tagged in and may see in one conference (the
+ * dashboard header count). Same visibility rule as the albums.
+ */
+export async function countSpeakerOwnPhotos(
+  speakerId: string,
+  conferenceId: string,
+  /** From `isAcceptedSpeaker` for the same pair, to read it once per page. */
+  accepted?: boolean,
+): Promise<number> {
+  const isAccepted =
+    accepted ?? (await isAcceptedSpeaker(speakerId, conferenceId))
+  return (
+    (await clientReadUncached.fetch<number>(
+      // groq-global-scoped: `conference._ref == $conferenceId` is literal here;
+      // SPEAKER_VISIBLE is a constant.
+      `count(*[_type == "imageGallery" && conference._ref == $conferenceId && $speakerId in speakers[]._ref && ${SPEAKER_VISIBLE}])`,
+      { conferenceId, speakerId, isAccepted },
+      { cache: 'no-store' },
+    )) ?? 0
+  )
+}
+
+/**
+ * The dashboard's albums and header count for one edition, with ONE
+ * accepted-status read. A failed read hides the photos, never the edition.
+ */
+export async function getSpeakerDashboardPhotos(
+  speakerId: string,
+  conferenceId: string,
+): Promise<{ albums: SpeakerAlbum[]; ownPhotoCount: number }> {
+  try {
+    const accepted = await isAcceptedSpeaker(speakerId, conferenceId)
+    const [albums, ownPhotoCount] = await Promise.all([
+      getSpeakerAlbums(speakerId, conferenceId, accepted),
+      countSpeakerOwnPhotos(speakerId, conferenceId, accepted),
+    ])
+    return { albums, ownPhotoCount }
+  } catch (error) {
+    console.error(`Could not read albums for ${conferenceId}`, error)
+    return { albums: [], ownPhotoCount: 0 }
+  }
+}
+
+/**
+ * Whether `edition` is one of the speaker's editions in the organization: the
+ * request's own edition, or one where a talk, photo, badge or travel support
+ * names them (the same set `/cfp/list` lists). `edition` is client input.
+ */
+export async function isSpeakerEdition(
+  speakerId: string,
+  edition: string,
+  orgId: string,
+  currentConferenceId: string,
+): Promise<boolean> {
+  const n = await clientReadUncached.fetch<number>(
+    // groq-global-scoped: `organization._ref == $orgId` is literal.
+    groq`count(*[_type == "conference" && _id == $edition && organization._ref == $orgId && (
+      _id == $currentConferenceId ||
+      count(*[_type in ["talk", "imageGallery", "travelSupport", "speakerBadge"] && conference->organization._ref == $orgId && conference._ref == ^._id && references($speakerId)]) > 0
+    )])`,
+    { speakerId, edition, orgId, currentConferenceId },
+    { cache: 'no-store' },
+  )
+  return n === 1
 }
 
 /**

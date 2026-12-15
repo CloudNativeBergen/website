@@ -122,3 +122,15 @@ export const galleryImageFeatureBulkSchema = z.object({
   ids: imageIds,
   featured: z.boolean(),
 })
+
+/**
+ * One page of a speaker dashboard album. `edition` is checked on the server
+ * against the speaker's own editions; `album` is a folder id or `'none'`.
+ * `cursor` is the offset (tRPC `useInfiniteQuery` fills it in).
+ */
+export const speakerAlbumPhotosSchema = z.object({
+  edition: folderId,
+  album: folderId,
+  cursor: z.number().int().min(0).default(0),
+  limit: z.number().int().min(1).max(100).default(48),
+})

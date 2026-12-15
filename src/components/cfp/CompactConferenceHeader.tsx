@@ -18,7 +18,7 @@ interface CompactConferenceHeaderProps {
 export function CompactConferenceHeader({
   data,
 }: CompactConferenceHeaderProps) {
-  const { conference, proposals, galleryImages, workshopStats, isOver } = data
+  const { conference, proposals, ownPhotoCount, workshopStats, isOver } = data
   const hasSubmittedTalk = proposals.some((p) => p.status === 'submitted')
   const cfpNote = isOver
     ? null
@@ -86,10 +86,10 @@ export function CompactConferenceHeader({
             <span className="font-medium">{workshopStats.length}</span>
           </div>
         )}
-        {galleryImages.length > 0 && (
+        {ownPhotoCount > 0 && (
           <div className="flex items-center gap-1 text-xs text-gray-600 dark:text-gray-400">
             <PhotoIcon className="h-4 w-4" />
-            <span className="font-medium">{galleryImages.length}</span>
+            <span className="font-medium">{ownPhotoCount}</span>
           </div>
         )}
       </div>

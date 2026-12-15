@@ -10,6 +10,7 @@ function createChainableBuilder() {
     'fit',
     'quality',
     'auto',
+    'forceDownload',
   ]
   for (const method of chainMethods) {
     builder[method] = vi.fn(() => builder)
