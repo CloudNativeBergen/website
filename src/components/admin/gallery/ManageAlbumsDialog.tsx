@@ -245,7 +245,7 @@ export function ManageAlbumsDialog({
         title={`Make "${pending?.album.name}" ${pending ? VISIBILITY_LABEL[pending.visibility] : ''}?`}
         message={
           pending
-            ? `${photos(pending.album.photoCount)} become visible to ${VISIBILITY_AUDIENCE[pending.visibility]}.`
+            ? `${photos(pending.album.photoCount)} ${pending.album.photoCount === 1 ? 'becomes' : 'become'} visible to ${VISIBILITY_AUDIENCE[pending.visibility]}.`
             : ''
         }
         confirmButtonText="Change visibility"

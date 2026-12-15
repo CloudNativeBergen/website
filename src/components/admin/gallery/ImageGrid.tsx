@@ -66,10 +66,13 @@ export function ImageGrid({
   const [moveOpen, setMoveOpen] = useState(false)
   const [moveTarget, setMoveTarget] = useState('')
   const [featureConfirm, setFeatureConfirm] = useState<boolean | null>(null)
+  // Bulk move/feature act on exactly the photos the warnings were computed
+  // from: selected AND shown. An id from another page is never sent.
   const selected = images.filter((img) => selectedImages.includes(img._id))
+  const selectedIds = selected.map((img) => img._id)
   const allFeatured = selected.every((img) => img.featured)
   const nonPublicSelected = selected.filter(
-    (img) => photoVisibility(img.folder) !== 'public',
+    (img) => photoVisibility(img) !== 'public',
   ).length
   const targetVisibility =
     moveTarget === UNFILED
@@ -77,7 +80,7 @@ export function ImageGrid({
       : folders?.find((f) => f._id === moveTarget)?.visibility
   const opening = targetVisibility
     ? selected.filter((img) =>
-        isMoreOpen(photoVisibility(img.folder), targetVisibility),
+        isMoreOpen(photoVisibility(img), targetVisibility),
       )
     : []
   const openingFeatured = opening.filter((img) => img.featured).length
@@ -261,20 +264,20 @@ export function ImageGrid({
             )}
 
             <div className="absolute top-2 right-2 z-10 flex items-center gap-1">
-              {photoVisibility(image.folder) !== 'public' && (
+              {photoVisibility(image) !== 'public' && (
                 <span className="rounded-full bg-gray-900/75 p-1 text-white">
                   <VisibilityIcon
-                    visibility={photoVisibility(image.folder)}
+                    visibility={photoVisibility(image)}
                     className="size-4"
                   />
                 </span>
               )}
               {image.featured &&
-                (photoVisibility(image.folder) === 'public' ? (
+                (photoVisibility(image) === 'public' ? (
                   <StarIconSolid className="h-6 w-6 text-yellow-400 drop-shadow-md" />
                 ) : (
                   <span
-                    title={`Not shown publicly: album is ${VISIBILITY_LABEL[photoVisibility(image.folder)]}`}
+                    title={`Not shown publicly: album is ${VISIBILITY_LABEL[photoVisibility(image)]}`}
                   >
                     <StarIconSolid
                       className="h-6 w-6 text-gray-400 drop-shadow-md"
@@ -282,7 +285,7 @@ export function ImageGrid({
                     />
                     <span className="sr-only">
                       Featured, but not shown publicly: album is{' '}
-                      {VISIBILITY_LABEL[photoVisibility(image.folder)]}
+                      {VISIBILITY_LABEL[photoVisibility(image)]}
                     </span>
                   </span>
                 ))}
@@ -413,7 +416,7 @@ export function ImageGrid({
         isOpen={featureConfirm !== null}
         onClose={() => setFeatureConfirm(null)}
         onConfirm={() => {
-          onBulkFeature?.(selectedImages, !!featureConfirm)
+          onBulkFeature?.(selectedIds, !!featureConfirm)
           setFeatureConfirm(null)
           onSelectionChange([])
         }}
@@ -468,7 +471,8 @@ export function ImageGrid({
               role="alert"
               className="mt-3 rounded-md bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
             >
-              {photos(opening.length)} become visible to{' '}
+              {photos(opening.length)}{' '}
+              {opening.length === 1 ? 'becomes' : 'become'} visible to{' '}
               {VISIBILITY_AUDIENCE[targetVisibility]}.
               {targetVisibility === 'public' &&
                 openingFeatured > 0 &&
@@ -488,7 +492,7 @@ export function ImageGrid({
               disabled={!targetVisibility}
               onClick={() => {
                 onBulkMove(
-                  selectedImages,
+                  selectedIds,
                   moveTarget === UNFILED ? null : moveTarget,
                 )
                 setMoveOpen(false)

@@ -42,8 +42,11 @@ const RANK: Record<AlbumVisibility, number> = {
 export const isMoreOpen = (from: AlbumVisibility, to: AlbumVisibility) =>
   RANK[to] > RANK[from]
 
-export const photoVisibility = (
-  folder?: PhotoAlbumRef | null,
-): AlbumVisibility => folder?.visibility ?? 'public'
+/** A dangling album reference (`hasFolder` without `folder`) is not public. */
+export const photoVisibility = (photo: {
+  folder?: PhotoAlbumRef | null
+  hasFolder?: boolean
+}): AlbumVisibility =>
+  photo.folder?.visibility ?? (photo.hasFolder ? 'tagged' : 'public')
 
 export const photos = (n: number) => `${n} ${n === 1 ? 'photo' : 'photos'}`

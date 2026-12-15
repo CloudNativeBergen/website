@@ -21,6 +21,9 @@ vi.mock('next/navigation', () => ({
 
 const m = vi.hoisted(() => ({
   listOpts: [] as { enabled?: boolean }[],
+  listInputs: [] as { offset?: number }[],
+  count: undefined as number | undefined,
+  albumsError: undefined as unknown,
   albums: undefined as unknown,
   move: vi.fn(),
   featureBulk: vi.fn(),
@@ -64,8 +67,12 @@ vi.mock('@/lib/trpc/client', () => {
             }),
           },
           list: {
-            useQuery: (_input: unknown, opts: { enabled?: boolean }) => {
+            useQuery: (
+              input: { offset?: number },
+              opts: { enabled?: boolean },
+            ) => {
               m.listOpts.push(opts)
+              m.listInputs.push(input)
               return {
                 data: opts.enabled === false ? undefined : m.images,
                 isLoading: false,
@@ -74,7 +81,10 @@ vi.mock('@/lib/trpc/client', () => {
             },
           },
           count: {
-            useQuery: () => ({ data: m.images.length, refetch: vi.fn() }),
+            useQuery: () => ({
+              data: m.count ?? m.images.length,
+              refetch: vi.fn(),
+            }),
           },
           delete: mutation(),
           toggleFeatured: mutation(),
@@ -83,7 +93,13 @@ vi.mock('@/lib/trpc/client', () => {
           setFeaturedBulk: mutation((...a) => m.featureBulk(...a)),
         },
         folders: {
-          list: { useQuery: () => ({ data: m.albums }) },
+          list: {
+            useQuery: () => ({
+              data: m.albumsError ? undefined : m.albums,
+              error: m.albumsError,
+              refetch: vi.fn(),
+            }),
+          },
           create: mutation(),
           update: mutation(),
           delete: mutation(),
@@ -144,6 +160,9 @@ beforeEach(() => {
   nav.params = new URLSearchParams()
   nav.push.mockClear()
   m.listOpts.length = 0
+  m.listInputs.length = 0
+  m.count = undefined
+  m.albumsError = undefined
   m.albums = ALBUMS
   m.move.mockReset()
   m.featureBulk.mockReset()
@@ -218,5 +237,46 @@ describe('gallery admin albums (#2265)', () => {
       ids: ['p1', 'p2'],
       folder: 'f-day1',
     })
+  })
+
+  it('a failed album list says so and keeps upload closed', () => {
+    m.albumsError = { message: 'boom' }
+    nav.params = new URLSearchParams('album=f-day1')
+    renderPage()
+    expect(screen.queryByText('Loading albums…')).toBeNull()
+    expect(screen.getByText(/upload is unavailable/)).toBeTruthy()
+    expect(screen.queryByLabelText('Upload images')).toBeNull()
+    expect(screen.getByText(/Albums could not be loaded\. boom/)).toBeTruthy()
+  })
+
+  it('an album filter waits for the album list with a spinner, not an empty state', () => {
+    m.albums = undefined
+    nav.params = new URLSearchParams('album=f-day1')
+    renderPage()
+    expect(screen.queryByText('No matching images')).toBeNull()
+    expect(screen.getByText('Loading albums...')).toBeTruthy()
+  })
+
+  it('a page change drops the selection', () => {
+    m.count = 120
+    renderPage()
+    fireEvent.click(screen.getByLabelText('Select Photo p1'))
+    expect(screen.getByText('1 selected on this page')).toBeTruthy()
+    fireEvent.click(screen.getAllByText('Next')[0])
+    expect(screen.queryByText('1 selected on this page')).toBeNull()
+  })
+
+  it('a shrunken result set lands on the new last page', () => {
+    m.count = 120
+    const { rerender } = renderPage()
+    fireEvent.click(screen.getByRole('button', { name: '3' }))
+    expect(m.listInputs.at(-1)?.offset).toBe(100)
+    m.count = 50
+    rerender(
+      <NotificationProvider>
+        <GalleryPageClient />
+      </NotificationProvider>,
+    )
+    expect(m.listInputs.at(-1)?.offset).toBe(0)
   })
 })

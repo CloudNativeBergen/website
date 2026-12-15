@@ -96,10 +96,16 @@ export function ImageUploadZone({
   const [album, setAlbum] = useState(() =>
     folders ? initialAlbum(folders, folder) : UNFILED,
   )
-  const [prevChip, setPrevChip] = useState(folder)
-  if (prevChip !== folder) {
-    setPrevChip(folder)
-    if (folders) setAlbum(initialAlbum(folders, folder))
+  // Until the organizer picks an album, the default follows the chip AND the
+  // album list: a private album created later must clear an "Unfiled" default.
+  const [touched, setTouched] = useState(false)
+  const [prev, setPrev] = useState({ folder, folders })
+  if (prev.folder !== folder || prev.folders !== folders) {
+    const chipChanged = prev.folder !== folder
+    setPrev({ folder, folders })
+    if (chipChanged) setTouched(false)
+    if (folders && (chipChanged || !touched))
+      setAlbum(initialAlbum(folders, folder))
   }
   const albumNotFound =
     !!folders &&
@@ -689,7 +695,10 @@ export function ImageUploadZone({
             <select
               id="upload-album"
               value={albumNotFound ? '' : album}
-              onChange={(e) => setAlbum(e.target.value)}
+              onChange={(e) => {
+                setTouched(true)
+                setAlbum(e.target.value)
+              }}
               disabled={isUploading}
               required
               aria-invalid={albumBlocked}

@@ -41,7 +41,11 @@ function GalleryPageContent() {
     (edition) => edition._id === filters.edition,
   )
 
-  const { data: albums } = api.gallery.folders.list.useQuery({
+  const {
+    data: albums,
+    error: albumsError,
+    refetch: refetchAlbums,
+  } = api.gallery.folders.list.useQuery({
     edition: filters.edition,
   })
   // `?album=` is client input: until the album list confirms it belongs to the
@@ -55,7 +59,6 @@ function GalleryPageContent() {
     data: images,
     isLoading,
     error: listError,
-    refetch: refetchImages,
   } = api.gallery.admin.list.useQuery(
     {
       edition: filters.edition,
@@ -77,20 +80,19 @@ function GalleryPageContent() {
     },
   )
 
-  const { data: filteredCount, refetch: refetchCount } =
-    api.gallery.admin.count.useQuery(
-      {
-        edition: filters.edition,
-        featured: filters.featured,
-        speakerId: filters.speakerId,
-        dateFrom: filters.dateFrom,
-        dateTo: filters.dateTo,
-        photographerSearch: filters.photographerSearch,
-        locationSearch: filters.locationSearch,
-        folder: filters.album,
-      },
-      { enabled: albumKnown },
-    )
+  const { data: filteredCount } = api.gallery.admin.count.useQuery(
+    {
+      edition: filters.edition,
+      featured: filters.featured,
+      speakerId: filters.speakerId,
+      dateFrom: filters.dateFrom,
+      dateTo: filters.dateTo,
+      photographerSearch: filters.photographerSearch,
+      locationSearch: filters.locationSearch,
+      folder: filters.album,
+    },
+    { enabled: albumKnown },
+  )
 
   const invalidateGallery = useCallback(() => {
     utils.gallery.admin.list.invalidate()
@@ -146,8 +148,7 @@ function GalleryPageContent() {
   const deleteMutation = api.gallery.admin.delete.useMutation({
     onSuccess: () => {
       showNotification({ title: 'Image deleted successfully', type: 'success' })
-      utils.gallery.admin.list.invalidate()
-      utils.gallery.admin.count.invalidate()
+      invalidateGallery()
     },
     onError: (error) => {
       showNotification({
@@ -174,20 +175,19 @@ function GalleryPageContent() {
   const handleUploadComplete = useCallback(
     async (uploadedCount: number) => {
       setIsWaitingForUpload(true)
+      // The edition's total across all albums, not the active filter: the
+      // upload may go to another album than the chip shows.
+      const editionTotal = (a?: typeof albums) =>
+        a ? a.unfiledCount + a.folders.reduce((n, f) => n + f.photoCount, 0) : 0
       await waitForUpload({
-        startTotal: filteredCount ?? 0,
+        startTotal: editionTotal(albums),
         uploaded: uploadedCount,
-        fetchTotal: async () => {
-          await utils.gallery.admin.list.invalidate()
-          await utils.gallery.admin.count.invalidate()
-          await utils.gallery.folders.list.invalidate()
-          await refetchImages()
-          return (await refetchCount()).data ?? 0
-        },
+        fetchTotal: async () => editionTotal((await refetchAlbums()).data),
       })
+      invalidateGallery()
       setIsWaitingForUpload(false)
     },
-    [utils, refetchImages, refetchCount, filteredCount],
+    [albums, refetchAlbums, invalidateGallery],
   )
 
   const handleFiltersChange = useCallback((newFilters: GalleryFilterValues) => {
@@ -242,7 +242,12 @@ function GalleryPageContent() {
   const filteredTotal = filteredCount || 0
   const totalPages = Math.ceil(filteredTotal / itemsPerPage)
 
+  // A move or delete can shrink the last page away: land on the new last one.
+  if (totalPages > 0 && currentPage > totalPages) setCurrentPage(totalPages)
+
   const handlePageChange = (page: number) => {
+    // Bulk actions act on the shown page only (#2270 review).
+    setSelectedImages([])
     setCurrentPage(page)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -273,7 +278,12 @@ function GalleryPageContent() {
         <div className="rounded-lg bg-white p-4 shadow dark:bg-gray-900 dark:ring-1 dark:ring-gray-800">
           {/* Mounted only once albums are known: the album select picks its
               default on mount, and a default made without them is unfiled. */}
-          {albums ? (
+          {albumsError ? (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+              Albums could not be loaded, so upload is unavailable.{' '}
+              {albumsError.message}
+            </p>
+          ) : albums ? (
             <ImageUploadZone
               onUploadComplete={handleUploadComplete}
               defaultMetadata={{
@@ -323,12 +333,21 @@ function GalleryPageContent() {
               ? 'That edition is not one this organization can browse.'
               : listError.message || 'Failed to load images'}
           </div>
-        ) : isLoading || isWaitingForUpload ? (
+        ) : filters.album && albumsError ? (
+          <div
+            role="alert"
+            className="flex h-64 items-center justify-center text-sm text-red-700 dark:text-red-400"
+          >
+            Albums could not be loaded. {albumsError.message}
+          </div>
+        ) : isLoading || isWaitingForUpload || (filters.album && !albums) ? (
           <div className="flex h-64 items-center justify-center">
             <div className="text-gray-500 dark:text-gray-400">
               {isWaitingForUpload
                 ? 'Processing uploaded images...'
-                : 'Loading images...'}
+                : filters.album && !albums
+                  ? 'Loading albums...'
+                  : 'Loading images...'}
             </div>
           </div>
         ) : images && images.length > 0 ? (
