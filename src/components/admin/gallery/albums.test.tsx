@@ -37,7 +37,7 @@ describe('upload album default', () => {
   const zone = (folders: typeof ALBUMS) => (
     <NotificationProvider>
       <ImageUploadZone
-        onUploadComplete={() => {}}
+        onUploadComplete={async () => {}}
         defaultMetadata={{ photographer: '', location: '', featured: false }}
         folders={folders}
       />
