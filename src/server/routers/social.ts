@@ -4,6 +4,7 @@ import {
   notFoundMessage,
   requireDocumentInCurrentConference,
   requireDocumentInCurrentOrg,
+  requireCurrentOrgId,
   requireGalleryImageReadable,
 } from '@/server/tenancy'
 import { getGalleryImage } from '@/lib/gallery/sanity'
@@ -698,7 +699,9 @@ export const socialRouter = router({
         input.postId,
         'socialPost',
       )
-      if (await isAssetInPrivateAlbum(input.assetId, conferenceId)) {
+      if (
+        await isAssetInPrivateAlbum(input.assetId, await requireCurrentOrgId())
+      ) {
         throw new TRPCError({ code: 'BAD_REQUEST', message: PRIVATE_PHOTO })
       }
       const added = await addSocialPostAttachment(input.postId, conferenceId, {

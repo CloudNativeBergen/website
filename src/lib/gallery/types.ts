@@ -103,6 +103,8 @@ export interface GalleryImageWithSpeakers extends Omit<
   conference?: ConferenceReference
   /** The album, or `null` when unfiled (public). */
   folder?: GalleryFolderReference | null
+  /** True when the photo has a folder reference, even a dangling one. */
+  hasFolder?: boolean
   /**
    * Convenience property that mirrors image.alt for easier access.
    * This is a read-only projection from the GROQ query.

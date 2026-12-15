@@ -1225,6 +1225,9 @@ export async function getPublicSpeaker(
         "galleryImages": ${PUBLIC_SPEAKER_GALLERY}
       }`,
       { speakerSlug, conferenceId },
+      // noStale: the gallery must not refill from a stale APICDN entry after
+      // a photo became private (#2263).
+      { cacheMode: 'noStale' },
     )
   } catch (error) {
     err = error as Error

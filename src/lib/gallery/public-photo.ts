@@ -19,7 +19,11 @@ export type GalleryFolderVisibility =
 
 /** The same rule as {@link PUBLIC_PHOTO}, for a photo already read. */
 export function isPublicPhoto(image: {
+  hasFolder?: boolean
   folder?: { visibility?: string | null } | null
 }): boolean {
-  return !image.folder || image.folder.visibility === 'public'
+  // A dangling reference projects `folder: null` but `hasFolder: true`: not
+  // public (fail closed), the same as PUBLIC_PHOTO.
+  const filed = image.hasFolder ?? image.folder != null
+  return !filed || image.folder?.visibility === 'public'
 }

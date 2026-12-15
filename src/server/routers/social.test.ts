@@ -1658,7 +1658,7 @@ describe('social.addPostAttachment', () => {
         alt: 'x',
       }),
     ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
-    expect(gallery.isAssetInPrivateAlbum).toHaveBeenCalledWith(ASSET_ID, CONF_A)
+    expect(gallery.isAssetInPrivateAlbum).toHaveBeenCalledWith(ASSET_ID, ORG_A)
     expect(h.addSocialPostAttachment).not.toHaveBeenCalled()
   })
 

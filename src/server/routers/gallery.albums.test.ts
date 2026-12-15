@@ -190,6 +190,38 @@ describe('setFeaturedBulk', () => {
   })
 })
 
+describe('toggleFeatured', () => {
+  it('refuses featuring a photo in a non-public album', async () => {
+    await expect(
+      caller().admin.toggleFeatured({ id: 'img-private', featured: true }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    expect(updateGalleryImageMock).not.toHaveBeenCalled()
+  })
+
+  it('features a public photo and unfeatures any photo', async () => {
+    await caller().admin.toggleFeatured({ id: 'img-1', featured: true })
+    await caller().admin.toggleFeatured({ id: 'img-private', featured: false })
+    expect(updateGalleryImageMock).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('draft ids are refused', () => {
+  it('folder and photo ids starting with drafts. are BAD_REQUEST', async () => {
+    await expect(
+      caller().admin.move({ ids: ['drafts.img-1'], folder: null }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    await expect(
+      caller().admin.move({ ids: ['img-1'], folder: 'drafts.f-1' }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    await expect(
+      caller().admin.update({ id: 'drafts.img-1', photographer: 'x' }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    expect(f.getGalleryFolderTenant).not.toHaveBeenCalled()
+    expect(f.readGalleryImagesInConference).not.toHaveBeenCalled()
+    expect(getGalleryImageTenantMock).not.toHaveBeenCalled()
+  })
+})
+
 describe('folders', () => {
   it('delete of a non-empty album is CONFLICT', async () => {
     f.deleteGalleryFolder.mockResolvedValue('not-empty')

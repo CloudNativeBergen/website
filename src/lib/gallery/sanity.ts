@@ -343,6 +343,7 @@ export async function getGalleryImage(
         location,
         featured,
         "folder": folder->{_id, name, visibility},
+        "hasFolder": defined(folder),
         conference->{
           _id,
           title,
@@ -485,7 +486,11 @@ export async function getGalleryImageCount(
     }
 
     const client = useCache ? clientReadCached : clientReadUncached
-    return (await client.fetch(query, queryParams)) || 0
+    // noStale: a refill after expireGalleryCaches must not re-cache a stale
+    // APICDN answer that still lists a now-private photo.
+    return (
+      (await client.fetch(query, queryParams, { cacheMode: 'noStale' })) || 0
+    )
   } catch (error) {
     logger.error('Error fetching gallery image count', {
       error: error instanceof Error ? error.message : 'Unknown error',
@@ -559,6 +564,7 @@ export async function getGalleryImages(
         location,
         featured,
         "folder": folder->{_id, name, visibility},
+        "hasFolder": defined(folder),
         conference->{
           _id,
           title,
@@ -593,7 +599,9 @@ export async function getGalleryImages(
 
     const client = useCache ? clientReadCached : clientReadUncached
     const images =
-      (await client.fetch<GalleryImageWithSpeakers[]>(query, queryParams)) || []
+      (await client.fetch<GalleryImageWithSpeakers[]>(query, queryParams, {
+        cacheMode: 'noStale',
+      })) || []
     if (images.length === 0) return []
     const confCache = new Map<string, GalleryImageWithSpeakers['conference']>()
     for (const img of images) {

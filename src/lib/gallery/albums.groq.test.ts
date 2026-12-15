@@ -17,9 +17,19 @@ vi.mock('next/cache', () => ({
 const h = vi.hoisted(() => ({
   dataset: [] as Record<string, unknown>[],
   deleteMock: vi.fn(),
+  failTalks: false,
+  options: [] as unknown[],
 }))
 
-async function run(query: string, params: Record<string, unknown> = {}) {
+async function run(
+  query: string,
+  params: Record<string, unknown> = {},
+  options?: unknown,
+) {
+  h.options.push(options)
+  if (h.failTalks && query.includes('_type == "talk"')) {
+    throw new Error('Sanity unavailable')
+  }
   // groq-js refuses parametrised slices; inline the page params.
   const runnable = query.replace(
     '[$offset...$end]',
@@ -52,6 +62,7 @@ import {
   isAssetInPrivateAlbum,
 } from './folders'
 import { PUBLIC_SPEAKER_GALLERY } from '@/lib/proposal/public-groq'
+import { isPublicPhoto } from './public-photo'
 
 const ref = (id: string) => ({ _type: 'reference', _ref: id })
 const C = 'conf-1'
@@ -72,8 +83,12 @@ function img(id: string, folder: string | null, speakers: string[]) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  h.failTalks = false
+  h.options = []
   h.dataset = [
-    { _id: C, _type: 'conference' },
+    { _id: C, _type: 'conference', organization: ref('org-A') },
+    { _id: 'conf-0', _type: 'conference', organization: ref('org-A') },
+    { _id: 'conf-B', _type: 'conference', organization: ref('org-B') },
     { _id: 'sp-a', _type: 'speaker' },
     { _id: 'sp-b', _type: 'speaker' },
     { _id: 'sp-c', _type: 'speaker' },
@@ -273,9 +288,106 @@ describe('deleteGalleryFolder (PRD test 5)', () => {
 
 describe('social attach check (PRD test 6)', () => {
   it('an asset in a non-public album is private; a public one is not', async () => {
-    expect(await isAssetInPrivateAlbum('asset-img-spk', C)).toBe(true)
-    expect(await isAssetInPrivateAlbum('asset-img-tag-a', C)).toBe(true)
-    expect(await isAssetInPrivateAlbum('asset-img-pub', C)).toBe(false)
-    expect(await isAssetInPrivateAlbum('asset-img-unfiled', C)).toBe(false)
+    expect(await isAssetInPrivateAlbum('asset-img-spk', 'org-A')).toBe(true)
+    expect(await isAssetInPrivateAlbum('asset-img-tag-a', 'org-A')).toBe(true)
+    expect(await isAssetInPrivateAlbum('asset-img-pub', 'org-A')).toBe(false)
+    expect(await isAssetInPrivateAlbum('asset-img-unfiled', 'org-A')).toBe(
+      false,
+    )
+  })
+
+  it('a private photo of a PREVIOUS edition of the org counts; another org does not', async () => {
+    h.dataset.push(
+      {
+        _id: 'f-old',
+        _type: 'galleryFolder',
+        conference: ref('conf-0'),
+        visibility: 'speakers',
+      },
+      { ...img('img-old', 'f-old', []), conference: ref('conf-0') },
+      {
+        _id: 'f-b',
+        _type: 'galleryFolder',
+        conference: ref('conf-B'),
+        visibility: 'speakers',
+      },
+      { ...img('img-b', 'f-b', []), conference: ref('conf-B') },
+    )
+    expect(await isAssetInPrivateAlbum('asset-img-old', 'org-A')).toBe(true)
+    expect(await isAssetInPrivateAlbum('asset-img-b', 'org-A')).toBe(false)
+  })
+})
+
+describe('fail closed on odd data', () => {
+  it('a dangling album reference is not public', async () => {
+    h.dataset.push(img('img-dangling', 'f-gone', ['sp-a']))
+    expect(ids(await getGalleryImages({ conferenceId: C }))).toEqual(PUBLIC_IDS)
+    const [row] = await getGalleryImages(
+      { conferenceId: C, folder: 'f-gone' },
+      { includePrivate: true },
+    )
+    expect(row.folder).toBeNull()
+    expect(row.hasFolder).toBe(true)
+    expect(isPublicPhoto(row)).toBe(false)
+    expect(await isAssetInPrivateAlbum('asset-img-dangling', 'org-A')).toBe(
+      true,
+    )
+  })
+
+  it('an unknown visibility value is hidden from public and from accepted speakers', async () => {
+    h.dataset.push(
+      {
+        _id: 'f-odd',
+        _type: 'galleryFolder',
+        _createdAt: '2026-01-04T00:00:00Z',
+        name: 'odd',
+        conference: ref(C),
+        visibility: 'secret',
+      },
+      img('img-odd', 'f-odd', ['sp-a']),
+    )
+    expect(ids(await getGalleryImages({ conferenceId: C }))).toEqual(PUBLIC_IDS)
+    expect((await getSpeakerAlbums('sp-a', C)).map((a) => a._id)).not.toContain(
+      'f-odd',
+    )
+  })
+
+  it('a speaker accepted only in ANOTHER conference sees public only here', async () => {
+    h.dataset.push({
+      _id: 't4',
+      _type: 'talk',
+      conference: ref('conf-0'),
+      status: 'confirmed',
+      speakers: [ref('sp-c')],
+    })
+    expect(
+      (await getSpeakerAlbums('sp-c', C)).map((a) => a._id).sort(),
+    ).toEqual(['f-pub', 'none'])
+  })
+
+  it('a failed accepted-status read counts as NOT accepted', async () => {
+    h.failTalks = true
+    expect(
+      (await getSpeakerAlbums('sp-a', C)).map((a) => a._id).sort(),
+    ).toEqual(['f-pub', 'none'])
+    expect(
+      ids(
+        await getSpeakerAlbumPhotos('sp-a', C, 'f-tag', {
+          offset: 0,
+          limit: 50,
+        }),
+      ),
+    ).toEqual([])
+  })
+})
+
+describe('public reads refill without stale APICDN answers', () => {
+  it('list and count ask for noStale', async () => {
+    await getGalleryImages({ conferenceId: C })
+    await getGalleryImageCount({ conferenceId: C })
+    expect(h.options).toEqual([
+      { cacheMode: 'noStale' },
+      { cacheMode: 'noStale' },
+    ])
   })
 })

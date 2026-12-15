@@ -120,4 +120,11 @@ describe('gallery tag persistence — private albums link to the dashboard (#226
       expect(lastItems()[0].link).toBe('/#gallery?img=img-1')
     },
   )
+
+  it('a dangling album reference links to /cfp/list (fail closed)', async () => {
+    const event = withFolder(null)
+    ;(event.image as { hasFolder?: boolean }).hasFolder = true
+    await handleGalleryTagPersistNotification(event)
+    expect(lastItems()[0].link).toBe('/cfp/list')
+  })
 })

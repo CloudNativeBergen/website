@@ -255,6 +255,19 @@ export const galleryRouter = router({
           const { conferenceId, _rev } = await requireImageInConference(
             input.id,
           )
+          // Same rule as setFeaturedBulk: a non-public photo is never featured.
+          if (input.featured) {
+            const [photo] = await readGalleryImagesInConference(
+              [input.id],
+              conferenceId,
+            )
+            if (!photo?.isPublic) {
+              throw new TRPCError({
+                code: 'BAD_REQUEST',
+                message: 'Photos in a non-public album cannot be featured',
+              })
+            }
+          }
           const res = await updateGalleryImage(
             input.id,
             { featured: input.featured },

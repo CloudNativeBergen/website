@@ -1,9 +1,15 @@
 import { z } from 'zod'
 import { GALLERY_FOLDER_VISIBILITIES } from '@/lib/gallery/public-photo'
 
-const folderId = z.string().min(1).max(200)
+const notDraft = (id: string) => !id.startsWith('drafts.')
+const folderId = z
+  .string()
+  .min(1)
+  .max(200)
+  .refine(notDraft, 'Draft ids are not accepted')
+const photoId = z.string().min(1).refine(notDraft, 'Draft ids are not accepted')
 const visibility = z.enum(GALLERY_FOLDER_VISIBILITIES)
-const imageIds = z.array(z.string().min(1)).min(1).max(100)
+const imageIds = z.array(photoId).min(1).max(100)
 
 export const galleryImageCreateSchema = z.object({
   photographer: z.string().min(1, 'Photographer name is required'),
@@ -17,7 +23,7 @@ export const galleryImageCreateSchema = z.object({
 })
 
 export const galleryImageUpdateSchema = z.object({
-  id: z.string().min(1, 'Image ID is required'),
+  id: photoId,
   photographer: z.string().min(1).optional(),
   date: z
     .string()
@@ -80,7 +86,7 @@ export const galleryImageDeleteSchema = z.object({
 })
 
 export const galleryImageToggleFeaturedSchema = z.object({
-  id: z.string().min(1, 'Image ID is required'),
+  id: photoId,
   featured: z.boolean(),
 })
 

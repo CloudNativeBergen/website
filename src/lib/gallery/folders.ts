@@ -187,7 +187,8 @@ export async function setGalleryImagesFeatured(
  */
 export function expireGalleryCaches(conferenceId: string): void {
   // expire: 0, not 'default': a stale-while-revalidate page would keep
-  // serving a photo that just became private.
+  // serving a photo that just became private. The refill reads with
+  // `cacheMode: 'noStale'`, so APICDN does not hand back the old list either.
   revalidateTag(conferenceTag(conferenceId), { expire: 0 })
   revalidateTag('content:speaker-detail', { expire: 0 })
 }
@@ -222,6 +223,7 @@ const ALBUM_PHOTO_FIELDS = `_id, _rev, _createdAt, _updatedAt,
   "imageAlt": image.alt,
   photographer, date, location, featured,
   "folder": folder->{_id, name, visibility},
+  "hasFolder": defined(folder),
   speakers[]->{ _id, name, "slug": slug.current, "image": ${SPEAKER_IMAGE_URL} }`
 
 /** One album card on the speaker dashboard. `_id` `'none'` is unfiled. */
@@ -309,19 +311,19 @@ export async function getSpeakerAlbumPhotos(
 }
 
 /**
- * Whether a photo of this conference in a non-public album holds the asset.
+ * Whether a photo of any edition of this organization in a non-public album holds the asset.
  * Social attach refuses such an asset (#2263). A failed read refuses too.
  */
 export async function isAssetInPrivateAlbum(
   assetId: string,
-  conferenceId: string,
+  orgId: string,
 ): Promise<boolean> {
   try {
     const n = await clientReadUncached.fetch<number>(
       // groq-global-scoped: `conference._ref == $conferenceId` is literal; the
       // interpolation is the PUBLIC_PHOTO constant.
-      groq`count(*[_type == "imageGallery" && conference._ref == $conferenceId && image.asset._ref == $assetId && !${PUBLIC_PHOTO}])`,
-      { assetId, conferenceId },
+      groq`count(*[_type == "imageGallery" && conference->organization._ref == $orgId && image.asset._ref == $assetId && !${PUBLIC_PHOTO}])`,
+      { assetId, orgId },
       { cache: 'no-store' },
     )
     return n !== 0
