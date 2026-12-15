@@ -31,4 +31,15 @@ describe('mediaCheckFor (#2273): fail closed', () => {
       held: true,
     })
   })
+  it('a failed refetch over a clean answer hands over no photo', () => {
+    expect(
+      mediaCheckFor({
+        ...answer('awaiting-manual', null),
+        error: new Error('x'),
+      } as unknown as Parameters<typeof mediaCheckFor>[0]),
+    ).toEqual({ unavailable: true })
+  })
+  it('an answer for a post no longer handed over ran no check', () => {
+    expect(mediaCheckFor(answer('scheduled'))).toEqual({ checking: true })
+  })
 })

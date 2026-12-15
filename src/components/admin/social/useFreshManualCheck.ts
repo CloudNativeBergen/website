@@ -92,10 +92,15 @@ export function mediaCheckFor(
   >,
 ): ManualPostViewProps['mediaCheck'] {
   if (check.isFetching) return { checking: true }
+  // A failed refetch keeps the earlier answer in `data`: the error wins.
+  if (check.error) return { unavailable: true }
   const data = check.data
-  if (!data) return check.error ? { unavailable: true } : { checking: true }
+  if (!data) return { checking: true }
   const v = data.variant
-  if (v.status !== 'awaiting-manual' && v.status !== 'failed') return null
+  // The post moved on: this answer ran no album check, so nothing goes
+  // until the caller's own read of the post catches up.
+  if (v.status !== 'awaiting-manual' && v.status !== 'failed')
+    return { checking: true }
   // An answer without the check (an older server) hands over nothing.
   return data.mediaCheck === undefined ? { unavailable: true } : data.mediaCheck
 }
