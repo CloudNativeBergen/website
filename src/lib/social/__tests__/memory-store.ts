@@ -146,6 +146,20 @@ export class MemoryVariantStore implements SocialVariantStore {
     return { due, stale, submitted }
   }
 
+  /** Asset ids a non-public gallery album holds, NOW (#2268). */
+  privateAssets: string[] = []
+  /** Makes that read throw. */
+  privateAssetsError: Error | null = null
+
+  async privateAlbumAssets(
+    _orgId: string | null,
+    _conferenceId: string,
+    assetIds: readonly string[],
+  ) {
+    if (this.privateAssetsError) throw this.privateAssetsError
+    return new Set(assetIds.filter((id) => this.privateAssets.includes(id)))
+  }
+
   async optedOutBlueskyHandles() {
     if (this.optedOutHandlesError) throw this.optedOutHandlesError
     return new Set(this.optedOutHandles)

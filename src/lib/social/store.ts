@@ -131,6 +131,17 @@ export interface SocialVariantStore {
    */
   optedOutBlueskyHandles(conferenceId: string): Promise<ReadonlySet<string>>
   /**
+   * Which of these image assets a photo in a NON-public gallery album holds,
+   * in any edition of the organization, NOW (#2268): read right before the
+   * external call, only for a variant carrying attachments. A dangling album
+   * reference counts as non-public. Throws on a failed read (a transient).
+   */
+  privateAlbumAssets(
+    orgId: string | null,
+    conferenceId: string,
+    assetIds: readonly string[],
+  ): Promise<ReadonlySet<string>>
+  /**
    * Compare-and-set `scheduled → publishing` on the variant's revision. Returns
    * the claimed variant (fresh `_rev`) or `null` when another tick won the race
    * or the document moved on.

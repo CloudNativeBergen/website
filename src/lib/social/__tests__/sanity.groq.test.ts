@@ -1742,3 +1742,77 @@ it('persists the failure event attempt key unchanged for notification identity',
     { _key: 'specific-failure', at: NOW.toISOString(), outcome: 'rejected' },
   ])
 })
+
+describe('privateAlbumAssets — the publish-time album re-check (#2268)', () => {
+  const A = 'image-aaa-10x10-png'
+  const photo = (id: string, conf: string, folder?: string) => ({
+    _id: id,
+    _type: 'imageGallery',
+    conference: { _ref: conf },
+    image: { asset: { _ref: A } },
+    ...(folder ? { folder: { _ref: folder } } : {}),
+  })
+  const base = [
+    { _id: 'c-1', _type: 'conference', organization: { _ref: 'org-1' } },
+    { _id: 'c-old', _type: 'conference', organization: { _ref: 'org-1' } },
+    { _id: 'c-x', _type: 'conference', organization: { _ref: 'org-2' } },
+    { _id: 'f-pub', _type: 'galleryFolder', visibility: 'public' },
+    { _id: 'f-spk', _type: 'galleryFolder', visibility: 'speakers' },
+  ]
+  const held = (dataset: Record<string, unknown>[]) => {
+    h.dataset = [...base, ...dataset]
+    return sanitySocialVariantStore.privateAlbumAssets('org-1', 'c-1', [A])
+  }
+
+  it('a photo moved into a non-public album holds the asset', async () => {
+    expect([...(await held([photo('p', 'c-1', 'f-spk')]))]).toEqual([A])
+  })
+
+  it('a dangling album reference is not public', async () => {
+    expect([...(await held([photo('p', 'c-1', 'f-gone')]))]).toEqual([A])
+  })
+
+  it("another edition's private photo of the same asset holds it", async () => {
+    expect([
+      ...(await held([photo('p', 'c-1'), photo('q', 'c-old', 'f-spk')])),
+    ]).toEqual([A])
+  })
+
+  it('a conference without an organization still checks its own photos', async () => {
+    h.dataset = [
+      { _id: 'c-solo', _type: 'conference' },
+      { _id: 'f-spk', _type: 'galleryFolder', visibility: 'speakers' },
+      photo('p', 'c-solo', 'f-spk'),
+    ]
+    const set = await sanitySocialVariantStore.privateAlbumAssets(
+      null,
+      'c-solo',
+      [A],
+    )
+    expect([...set]).toEqual([A])
+  })
+
+  it('without an organization, another org-less conference is not matched', async () => {
+    h.dataset = [
+      { _id: 'c-solo', _type: 'conference' },
+      { _id: 'c-other', _type: 'conference' },
+      { _id: 'f-spk', _type: 'galleryFolder', visibility: 'speakers' },
+      photo('q', 'c-other', 'f-spk'),
+    ]
+    const set = await sanitySocialVariantStore.privateAlbumAssets(
+      null,
+      'c-solo',
+      [A],
+    )
+    expect(set.size).toBe(0)
+  })
+
+  it('a public or unfiled photo, or another organization, holds nothing', async () => {
+    const set = await held([
+      photo('p', 'c-1', 'f-pub'),
+      photo('q', 'c-old'),
+      photo('r', 'c-x', 'f-spk'),
+    ])
+    expect(set.size).toBe(0)
+  })
+})
