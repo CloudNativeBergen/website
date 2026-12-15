@@ -112,4 +112,34 @@ describe('SpeakerAlbums', () => {
     expect(screen.queryByText(/Could not load your photos/)).toBeNull()
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
   })
+
+  it('an album emptied by untagging shows an empty message, not a load error', () => {
+    useInfiniteQuery.mockReturnValue({
+      data: undefined,
+      isError: true,
+      error: { message: 'Album not found', data: { code: 'NOT_FOUND' } },
+      refetch: vi.fn(),
+    })
+    render(
+      <SpeakerAlbums edition="conf-1" albums={[album]} conferenceName="CND" />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Day 1/ }))
+    expect(screen.getByText('No photos here any more.')).toBeTruthy()
+    expect(screen.queryByText(/Could not load your photos/)).toBeNull()
+  })
+
+  it('any other first-page error still shows the load error', () => {
+    useInfiniteQuery.mockReturnValue({
+      data: undefined,
+      isError: true,
+      error: { message: 'boom', data: { code: 'INTERNAL_SERVER_ERROR' } },
+      refetch: vi.fn(),
+    })
+    render(
+      <SpeakerAlbums edition="conf-1" albums={[album]} conferenceName="CND" />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /Day 1/ }))
+    expect(screen.getByText(/Could not load your photos/)).toBeTruthy()
+    expect(screen.queryByText('No photos here any more.')).toBeNull()
+  })
 })

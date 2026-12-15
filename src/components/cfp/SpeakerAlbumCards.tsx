@@ -73,6 +73,14 @@ export function SpeakerAlbumCards({
           </div>
         </div>
       )}
+      {openPhotos && openPhotos.images.length === 0 && (
+        <p
+          role="status"
+          className="mb-3 text-sm text-gray-500 dark:text-gray-400"
+        >
+          No photos here any more.
+        </p>
+      )}
       <h4 className="mb-2 text-sm font-semibold text-gray-700 dark:text-gray-300">
         Photos
       </h4>

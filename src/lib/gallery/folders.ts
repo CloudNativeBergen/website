@@ -238,7 +238,8 @@ export interface SpeakerAlbum {
 /**
  * The albums a speaker may see in one conference, in creation order, then
  * unfiled. Only albums with at least one visible photo. `isAccepted` is
- * computed here, never taken from the caller.
+ * computed server-side. The optional `accepted` only passes on a value the
+ * caller already got from `isAcceptedSpeaker`; never wire it to client input.
  */
 export async function getSpeakerAlbums(
   speakerId: string,
