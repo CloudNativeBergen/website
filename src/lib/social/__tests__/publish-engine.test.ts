@@ -3,6 +3,7 @@ import {
   MAX_CONFIRMS_PER_TICK,
   MAX_PER_CONFERENCE_PER_TICK,
   pickFairly,
+  PRIVATE_ALBUM_REFUSAL,
   PUBLISH_RESERVE_MS,
   runPublishTick,
   type VariantFailureEvent,
@@ -1174,6 +1175,89 @@ describe('runPublishTick — media threading (#1005)', () => {
     expect(doc.status).toBe('failed')
     expect(doc.attempts[0]).toMatchObject({ outcome: 'rejected' })
     expect(doc.attempts[0].error).toContain('gone')
+  })
+})
+
+describe('runPublishTick — a gallery photo turned non-public (#2268)', () => {
+  const asset = 'image-0123456789abcdef0123456789abcdef01234567-1200x800-png'
+  const setup = () =>
+    new MemoryVariantStore(
+      [
+        makeVariant({
+          attachments: [{ source: 'img-1', crop: null, altOverride: null }],
+        }),
+      ],
+      {
+        'post-1': [
+          {
+            _key: 'img-1',
+            assetId: asset,
+            width: 1200,
+            height: 800,
+            hotspot: null,
+            crop: null,
+            alt: 'Keynote',
+          },
+        ],
+      },
+    )
+
+  it('refuses the post with the reason, never publishes without the image, never retries', async () => {
+    const store = setup()
+    store.privateAssets = [asset]
+    const adapter = fakeAdapter({ ok: true, externalId: 'x' })
+    const onFailed = vi.fn()
+
+    const summary = await runPublishTick({
+      store,
+      resolveAdapter: async () => adapter,
+      now: NOW,
+      onFailed,
+    })
+
+    expect(summary).toMatchObject({ failed: 1, published: 0, requeued: 0 })
+    expect(adapter.publish).not.toHaveBeenCalled()
+    const doc = store.get('variant-1')
+    expect(doc.status).toBe('failed')
+    expect(doc.attempts[0]).toMatchObject({
+      outcome: 'rejected',
+      error: PRIVATE_ALBUM_REFUSAL,
+    })
+    expect(onFailed).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses the manual hand-over too', async () => {
+    const store = setup()
+    store.privateAssets = [asset]
+    await runPublishTick({ store, resolveAdapter: noAdapter, now: NOW })
+    expect(store.get('variant-1').status).toBe('failed')
+  })
+
+  it('a failed album read is a transient re-queue, not a refusal', async () => {
+    const store = setup()
+    store.privateAssetsError = new Error('Sanity is down')
+    const adapter = fakeAdapter({ ok: true, externalId: 'x' })
+    const summary = await runPublishTick({
+      store,
+      resolveAdapter: async () => adapter,
+      now: NOW,
+    })
+    expect(summary).toMatchObject({ requeued: 1, published: 0 })
+    expect(adapter.publish).not.toHaveBeenCalled()
+  })
+
+  it('a photo still public publishes with its image', async () => {
+    const store = setup()
+    const adapter = fakeAdapter({ ok: true, externalId: 'x' })
+    const summary = await runPublishTick({
+      store,
+      resolveAdapter: async () => adapter,
+      now: NOW,
+    })
+    expect(summary).toMatchObject({ published: 1 })
+    expect(adapter.publish).toHaveBeenCalledWith(
+      expect.objectContaining({ media: [expect.anything()] }),
+    )
   })
 })
 

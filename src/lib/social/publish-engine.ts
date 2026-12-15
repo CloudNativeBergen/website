@@ -199,6 +199,10 @@ export const CONFIRM_READ_TIMEOUT_MS = 5_000
 export const MAX_CONFIRMS_PER_TICK = 5
 
 export const DEFAULT_TICK_LIMIT = 50
+
+/** The organizer-facing reason a post with a now-private gallery photo is refused (#2268). */
+export const PRIVATE_ALBUM_REFUSAL =
+  'media: a gallery photo on this post is now in an album that is not public; move it to a public album or remove it from the post, then schedule again.'
 /**
  * Fairness across tenants: the due scan is global, so one conference with a
  * deep backlog (or a hostile organizer scheduling a thousand posts in 2020)
@@ -660,6 +664,44 @@ async function dispatch(
       onFailed,
     )
     return null
+  }
+
+  // A gallery photo whose album turned non-public after attach (#2268, owner
+  // decision 2026-12-15): refuse the post, never drop the image. Checked on
+  // BOTH paths — a manual hand-over would put it on a public channel too.
+  const assetIds = [
+    ...new Set(
+      claimed.attachments.flatMap((a) => {
+        const p = claimed.postAttachments.find((x) => x._key === a.source)
+        return p ? [p.assetId] : []
+      }),
+    ),
+  ]
+  if (assetIds.length > 0) {
+    let outcome: PublishOutcome | null = null
+    try {
+      const held = await withTimeout(
+        store.privateAlbumAssets(claimed.orgId, claimed.conferenceId, assetIds),
+        TAG_RECHECK_TIMEOUT_MS,
+        `Album re-check took longer than ${TAG_RECHECK_TIMEOUT_MS} ms`,
+      )
+      if (held.size > 0)
+        outcome = {
+          ok: false,
+          kind: 'rejected',
+          message: PRIVATE_ALBUM_REFUSAL,
+        }
+    } catch (error) {
+      outcome = {
+        ok: false,
+        kind: 'transient',
+        message: `Could not re-check gallery albums: ${error instanceof Error ? error.message : String(error)}`,
+      }
+    }
+    if (outcome) {
+      await settle(claimed, outcome, store, now, summary, onFailed)
+      return null
+    }
   }
 
   if (!adapter) {
