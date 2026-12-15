@@ -8,7 +8,7 @@ import type { ConferenceWithSpeakerData } from '@/lib/dashboard/types'
 import type { Speaker } from '@/lib/speaker/types'
 import { CompactConferenceHeader } from './CompactConferenceHeader'
 import { CompactProposalList } from './CompactProposalList'
-import { CompactPhotoStrip } from './CompactPhotoStrip'
+import { SpeakerAlbums } from './SpeakerAlbums'
 import { SpeakerTalkPhotoList } from '@/components/photo-wall/talk/SpeakerTalkPhotos'
 import { DashboardTalkPhotosOptOutSwitch } from '@/components/photo-wall/talk/TalkPhotosOptOutSwitch'
 import { CompactWorkshopStats } from './CompactWorkshopStats'
@@ -33,7 +33,7 @@ export function CompactConferenceCard({
   const [isExpanded, setIsExpanded] = useState(defaultExpanded)
   const panelId = useId()
   const domain = data.conference.domains?.[0]
-  const { proposals, galleryImages, workshopStats, travelSupport, badges } =
+  const { proposals, albums, workshopStats, travelSupport, badges } =
     data
 
   // Unread-message badges (V2b): ONE bounded `message.unreadByProposalIds` query
@@ -48,7 +48,7 @@ export function CompactConferenceCard({
 
   const hasContent =
     proposals.length > 0 ||
-    galleryImages.length > 0 ||
+    albums.length > 0 ||
     workshopStats.length > 0 ||
     travelSupport !== null ||
     badges.length > 0 ||
@@ -156,9 +156,10 @@ export function CompactConferenceCard({
             </div>
           )}
 
-          {galleryImages.length > 0 && (
-            <CompactPhotoStrip
-              images={galleryImages}
+          {albums.length > 0 && (
+            <SpeakerAlbums
+              edition={data.conference._id}
+              albums={albums}
               conferenceName={data.conference.title}
             />
           )}

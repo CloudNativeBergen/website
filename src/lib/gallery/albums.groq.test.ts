@@ -60,6 +60,8 @@ import {
   getSpeakerAlbumPhotos,
   getSpeakerAlbums,
   isAssetInPrivateAlbum,
+  isSpeakerEdition,
+  countSpeakerOwnPhotos,
 } from './folders'
 import { PUBLIC_SPEAKER_GALLERY } from '@/lib/proposal/public-groq'
 import { isPublicPhoto } from './public-photo'
@@ -389,5 +391,23 @@ describe('public reads refill without stale APICDN answers', () => {
       { cacheMode: 'noStale' },
       { cacheMode: 'noStale' },
     ])
+  })
+})
+
+describe('speaker dashboard edition and header count (#2266)', () => {
+  it('an edition is the speaker’s only within the org and with activity (or current)', async () => {
+    // sp-a has a talk in conf-1; nothing in conf-0; conf-B is another org.
+    expect(await isSpeakerEdition('sp-a', C, 'org-A', 'conf-0')).toBe(true)
+    expect(await isSpeakerEdition('sp-a', 'conf-0', 'org-A', C)).toBe(false)
+    expect(await isSpeakerEdition('sp-a', 'conf-0', 'org-A', 'conf-0')).toBe(true)
+    expect(await isSpeakerEdition('sp-a', 'conf-B', 'org-A', 'conf-B')).toBe(false)
+    expect(await isSpeakerEdition('sp-a', 'nope', 'org-A', C)).toBe(false)
+  })
+
+  it('counts only the speaker’s own visible photos', async () => {
+    // sp-a (accepted): unfiled, pub, spk, tag-a; never tag-b.
+    expect(await countSpeakerOwnPhotos('sp-a', C)).toBe(4)
+    // sp-c (not accepted): only the public unfiled photo.
+    expect(await countSpeakerOwnPhotos('sp-c', C)).toBe(1)
   })
 })

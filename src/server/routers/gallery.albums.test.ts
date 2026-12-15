@@ -35,6 +35,8 @@ const f = {
   moveGalleryImages: vi.fn() as LooseAsyncMock,
   setGalleryImagesFeatured: vi.fn() as LooseAsyncMock,
   expireGalleryCaches: vi.fn() as LooseAsyncMock,
+  isSpeakerEdition: vi.fn() as LooseAsyncMock,
+  getSpeakerAlbumPhotos: vi.fn() as LooseAsyncMock,
 }
 vi.mock('@/lib/gallery/folders', () => ({
   getGalleryFolderTenant: (...a: unknown[]) => f.getGalleryFolderTenant(...a),
@@ -48,6 +50,8 @@ vi.mock('@/lib/gallery/folders', () => ({
   setGalleryImagesFeatured: (...a: unknown[]) =>
     f.setGalleryImagesFeatured(...a),
   expireGalleryCaches: (...a: unknown[]) => f.expireGalleryCaches(...a),
+  isSpeakerEdition: (...a: unknown[]) => f.isSpeakerEdition(...a),
+  getSpeakerAlbumPhotos: (...a: unknown[]) => f.getSpeakerAlbumPhotos(...a),
 }))
 
 vi.mock('@/lib/gallery/editions', () => ({
@@ -94,6 +98,8 @@ beforeEach(() => {
   f.deleteGalleryFolder.mockResolvedValue('deleted')
   f.createGalleryFolder.mockResolvedValue({ _id: 'folder-new' })
   f.listGalleryFolders.mockResolvedValue({ folders: [], unfiledCount: 0 })
+  f.isSpeakerEdition.mockResolvedValue(true)
+  f.getSpeakerAlbumPhotos.mockResolvedValue([])
 })
 
 describe('a foreign album is refused like a missing one, before any fetch', () => {
@@ -266,5 +272,94 @@ describe('admin reads opt in to private photos', () => {
       false,
       { includePrivate: true },
     )
+  })
+})
+
+describe('speakerAlbumPhotos (#2266): edition and album checked before any photo read', () => {
+  const page = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ _id: `img-${i}` }))
+
+  it('checks the edition against the session speaker, org and current conference', async () => {
+    await caller().speakerAlbumPhotos({ edition: 'conf-0', album: 'none' })
+    expect(f.isSpeakerEdition).toHaveBeenCalledWith(
+      'sp-1',
+      'conf-0',
+      ORG_ID,
+      CONFERENCE_ID,
+    )
+    expect(f.getSpeakerAlbumPhotos).toHaveBeenCalledWith(
+      'sp-1',
+      'conf-0',
+      'none',
+      { offset: 0, limit: 49 },
+    )
+  })
+
+  it('a foreign or unknown edition: NOT_FOUND "Album not found", photos never read', async () => {
+    f.isSpeakerEdition.mockResolvedValue(false)
+    await expect(
+      caller().speakerAlbumPhotos({ edition: 'conf-B', album: 'none' }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'Album not found' })
+    expect(f.getSpeakerAlbumPhotos).not.toHaveBeenCalled()
+  })
+
+  for (const [label, tenant] of [
+    ['another conference’s', FOREIGN_FOLDER],
+    ['a missing (dangling)', null],
+    ['a conference-less', { conferenceId: null, visibility: 'public' }],
+  ] as const) {
+    it(`${label} album: the same NOT_FOUND, photos never read`, async () => {
+      f.getGalleryFolderTenant.mockResolvedValue(tenant)
+      await expect(
+        caller().speakerAlbumPhotos({ edition: CONFERENCE_ID, album: 'f-x' }),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'Album not found' })
+      expect(f.getSpeakerAlbumPhotos).not.toHaveBeenCalled()
+    })
+  }
+
+  it('an album of the current edition, read for ANOTHER own edition, is refused', async () => {
+    f.getGalleryFolderTenant.mockResolvedValue(OWN_FOLDER)
+    await expect(
+      caller().speakerAlbumPhotos({ edition: 'conf-0', album: 'f-x' }),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    expect(f.getSpeakerAlbumPhotos).not.toHaveBeenCalled()
+  })
+
+  it('pages past 100: cursor is the offset, nextCursor while more remain', async () => {
+    f.getSpeakerAlbumPhotos.mockResolvedValue(page(101))
+    const first = await caller().speakerAlbumPhotos({
+      edition: CONFERENCE_ID,
+      album: 'f-x',
+      cursor: 100,
+      limit: 100,
+    })
+    expect(f.getSpeakerAlbumPhotos).toHaveBeenCalledWith(
+      'sp-1',
+      CONFERENCE_ID,
+      'f-x',
+      { offset: 100, limit: 101 },
+    )
+    expect(first.images).toHaveLength(100)
+    expect(first.nextCursor).toBe(200)
+
+    f.getSpeakerAlbumPhotos.mockResolvedValue(page(3))
+    const last = await caller().speakerAlbumPhotos({
+      edition: CONFERENCE_ID,
+      album: 'f-x',
+      cursor: 200,
+      limit: 100,
+    })
+    expect(last.images).toHaveLength(3)
+    expect(last.nextCursor).toBeNull()
+  })
+
+  it('refuses a page size above 100', async () => {
+    await expect(
+      caller().speakerAlbumPhotos({
+        edition: CONFERENCE_ID,
+        album: 'none',
+        limit: 101,
+      }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
   })
 })

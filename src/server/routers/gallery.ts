@@ -22,12 +22,15 @@ import {
   galleryFolderDeleteSchema,
   galleryImageMoveSchema,
   galleryImageFeatureBulkSchema,
+  speakerAlbumPhotosSchema,
 } from '@/server/schemas/gallery'
 import {
   createGalleryFolder,
   deleteGalleryFolder,
   expireGalleryCaches,
   getGalleryFolderTenant,
+  getSpeakerAlbumPhotos,
+  isSpeakerEdition,
   listGalleryFolders,
   moveGalleryImages,
   readGalleryImagesInConference,
@@ -429,6 +432,51 @@ export const galleryRouter = router({
         return { success: true }
       }),
   }),
+
+  /**
+   * One page of an album on the speaker dashboard (#2266). The edition is
+   * client input and must be one of the speaker's own editions in this org;
+   * the album must be that edition's. Both are checked BEFORE any photo is
+   * read, and every refusal is the same NOT_FOUND (no existence oracle).
+   */
+  speakerAlbumPhotos: protectedProcedure
+    .input(speakerAlbumPhotosSchema)
+    .query(async ({ ctx, input }) => {
+      const notFound = () =>
+        new TRPCError({ code: 'NOT_FOUND', message: 'Album not found' })
+      const speakerId = ctx.speaker._id
+      const [orgId, currentConferenceId] = await Promise.all([
+        requireCurrentOrgId(),
+        resolveConferenceId(),
+      ])
+      if (
+        !(await isSpeakerEdition(
+          speakerId,
+          input.edition,
+          orgId,
+          currentConferenceId,
+        ))
+      ) {
+        throw notFound()
+      }
+      if (input.album !== 'none') {
+        const tenant = await getGalleryFolderTenant(input.album)
+        if (!tenant?.conferenceId || tenant.conferenceId !== input.edition) {
+          throw notFound()
+        }
+      }
+      const rows = await getSpeakerAlbumPhotos(
+        speakerId,
+        input.edition,
+        input.album,
+        { offset: input.cursor, limit: input.limit + 1 },
+      )
+      return {
+        images: rows.slice(0, input.limit),
+        nextCursor:
+          rows.length > input.limit ? input.cursor + input.limit : null,
+      }
+    }),
 
   untagSelf: protectedProcedure
     .input(galleryImageUntagSelfSchema)

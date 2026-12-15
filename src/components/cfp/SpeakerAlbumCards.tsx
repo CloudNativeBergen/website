@@ -5,15 +5,7 @@ import { PhotoIcon } from '@heroicons/react/24/outline'
 import { GalleryModal } from '@/components/GalleryModal'
 import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
 import { galleryImageSrc } from '@/lib/sanity/client'
-
-/** Mirrors `SpeakerAlbum` from `getSpeakerAlbums` (#2267). `_id` `'none'` is unfiled. */
-export interface SpeakerAlbumCard {
-  _id: string
-  name: string | null
-  visibility: 'public' | 'speakers' | 'tagged'
-  photoCount: number
-  cover: GalleryImageWithSpeakers | null
-}
+import type { SpeakerAlbum } from '@/lib/gallery/folders'
 
 /** The loaded pages of one album. */
 export interface SpeakerAlbumPhotos {
@@ -23,7 +15,7 @@ export interface SpeakerAlbumPhotos {
 }
 
 interface SpeakerAlbumCardsProps {
-  albums: SpeakerAlbumCard[]
+  albums: SpeakerAlbum[]
   conferenceName: string
   /** Photos of each opened album, keyed by album id. */
   photos: Record<string, SpeakerAlbumPhotos | undefined>

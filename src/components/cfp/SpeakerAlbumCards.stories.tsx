@@ -4,10 +4,10 @@ import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 import {
   SpeakerAlbumCards,
-  type SpeakerAlbumCard,
   type SpeakerAlbumPhotos,
 } from './SpeakerAlbumCards'
 import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
+import type { SpeakerAlbum } from '@/lib/gallery/folders'
 
 function photo(n: number, tagged = false): GalleryImageWithSpeakers {
   return {
@@ -38,7 +38,7 @@ function photo(n: number, tagged = false): GalleryImageWithSpeakers {
   } as GalleryImageWithSpeakers
 }
 
-const albums: SpeakerAlbumCard[] = [
+const albums: SpeakerAlbum[] = [
   {
     _id: 'day1',
     name: 'Day 1',

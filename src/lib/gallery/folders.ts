@@ -311,6 +311,49 @@ export async function getSpeakerAlbumPhotos(
 }
 
 /**
+ * How many photos the speaker is tagged in and may see in one conference (the
+ * dashboard header count). Same visibility rule as the albums.
+ */
+export async function countSpeakerOwnPhotos(
+  speakerId: string,
+  conferenceId: string,
+): Promise<number> {
+  const isAccepted = await isAcceptedSpeaker(speakerId, conferenceId)
+  return (
+    (await clientReadUncached.fetch<number>(
+      // groq-global-scoped: `conference._ref == $conferenceId` is literal here;
+      // SPEAKER_VISIBLE is a constant.
+      `count(*[_type == "imageGallery" && conference._ref == $conferenceId && $speakerId in speakers[]._ref && ${SPEAKER_VISIBLE}])`,
+      { conferenceId, speakerId, isAccepted },
+      { cache: 'no-store' },
+    )) ?? 0
+  )
+}
+
+/**
+ * Whether `edition` is one of the speaker's editions in the organization: the
+ * request's own edition, or one where a talk, photo, badge or travel support
+ * names them (the same set `/cfp/list` lists). `edition` is client input.
+ */
+export async function isSpeakerEdition(
+  speakerId: string,
+  edition: string,
+  orgId: string,
+  currentConferenceId: string,
+): Promise<boolean> {
+  const n = await clientReadUncached.fetch<number>(
+    // groq-global-scoped: `organization._ref == $orgId` is literal.
+    groq`count(*[_type == "conference" && _id == $edition && organization._ref == $orgId && (
+      _id == $currentConferenceId ||
+      count(*[_type in ["talk", "imageGallery", "travelSupport", "speakerBadge"] && conference._ref == ^._id && references($speakerId)]) > 0
+    )])`,
+    { speakerId, edition, orgId, currentConferenceId },
+    { cache: 'no-store' },
+  )
+  return n === 1
+}
+
+/**
  * Whether a photo of any edition of this organization in a non-public album holds the asset.
  * Social attach refuses such an asset (#2263). A failed read refuses too.
  */
