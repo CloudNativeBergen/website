@@ -27,7 +27,7 @@ import { postUrlExample, postUrlIssue } from '@/lib/social/provider/manual'
 import { shortLinkPattern } from '@/lib/social/publish-link'
 import { renditionDownloadUrl, renditionRect } from '@/lib/social/rendition'
 import {
-  PRIVATE_ALBUM_REFUSAL,
+  PRIVATE_ALBUM_HANDOVER,
   SOCIAL_PLATFORM_LABELS,
   type SocialPostAttachment,
   type SocialPostVariant,
@@ -75,9 +75,10 @@ export interface ManualPostViewProps {
   /**
    * This opening's private-album check of the photos (#2273). Anything but
    * null hands over no photo: `held` shows the refusal, `unavailable` an
-   * error, `checking` nothing yet. Absent or null: the photos may go.
+   * error, `checking` nothing yet. Only null lets the photos go; a caller
+   * that passes nothing (an untyped one) gets them held.
    */
-  mediaCheck?:
+  mediaCheck:
     { held: true } | ManualCheckUnavailable | ManualCheckPending | null
   /** Runs the tag check again after it could not run (round 4, T2). */
   onRetryCheck?: () => void
@@ -127,7 +128,7 @@ export function ManualPostView({
   platformZone = null,
   tagByHand: tagByHandProp = [],
   manualBody = null,
-  mediaCheck = null,
+  mediaCheck: mediaCheckProp,
   onRetryCheck,
   galleryMedia,
 }: ManualPostViewProps) {
@@ -139,6 +140,8 @@ export function ManualPostView({
   const aspect = constraints?.imageAspectRatio ?? null
   const byKey = new Map(postAttachments.map((a) => [a._key, a]))
   const done = variant.status === 'published'
+  const mediaCheck =
+    mediaCheckProp === undefined ? { held: true as const } : mediaCheckProp
   // FAIL CLOSED (#2273): a photo goes out only on this opening's clean check.
   const photosHeld = !done && mediaCheck !== null
   const allImages = variant.attachments.flatMap((a, index) => {
@@ -385,7 +388,7 @@ export function ManualPostView({
             role="alert"
             className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-900 dark:bg-red-900/20 dark:text-red-300"
           >
-            {PRIVATE_ALBUM_REFUSAL}
+            {PRIVATE_ALBUM_HANDOVER}
           </p>
         )}
 

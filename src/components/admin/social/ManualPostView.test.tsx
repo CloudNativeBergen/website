@@ -45,6 +45,7 @@ describe('ManualPostView — the tag check is announced start to finish', () => 
         postedLink={null}
         postAttachments={[]}
         onMarkPosted={vi.fn()}
+        mediaCheck={null}
         manualBody={manualBody}
       />
     )
@@ -82,6 +83,7 @@ describe('ManualPostView — the link a reader sees is the short link (short-lin
         postedLink={SHORT}
         postAttachments={[]}
         onMarkPosted={vi.fn()}
+        mediaCheck={null}
       />,
     )
 
@@ -155,6 +157,7 @@ describe('ManualPostView — GIFs and videos from the gallery (#1167)', () => {
         postedLink={null}
         postAttachments={[]}
         onMarkPosted={vi.fn()}
+        mediaCheck={null}
         galleryMedia={galleryMedia}
       />,
     )
@@ -214,6 +217,7 @@ describe('ManualPostView — while the gallery is read (#1167)', () => {
         postedLink={null}
         postAttachments={[]}
         onMarkPosted={vi.fn()}
+        mediaCheck={null}
         galleryMedia="loading"
       />,
     )
@@ -254,7 +258,7 @@ describe('ManualPostView — the photos re-checked as the view opens (#2273)', (
     show({ held: true })
     expect(screen.queryByAltText('Keynote crowd')).toBeNull()
     expect(screen.getByRole('alert').textContent).toBe(
-      'A photo on this post is in a private album. Move it to a public album or remove it, then schedule again.',
+      'A photo on this post is in a private album. Move it to a public album to post it.',
     )
   })
 
@@ -268,6 +272,11 @@ describe('ManualPostView — the photos re-checked as the view opens (#2273)', (
 
   it('no photo while the check runs', () => {
     show({ checking: true })
+    expect(screen.queryByAltText('Keynote crowd')).toBeNull()
+  })
+
+  it('a caller that passes no check gets the photos held', () => {
+    show(undefined as unknown as null)
     expect(screen.queryByAltText('Keynote crowd')).toBeNull()
   })
 

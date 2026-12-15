@@ -82,6 +82,7 @@ const meta = {
     postedLink: SHORT,
     postAttachments: IMAGES,
     imageSrc,
+    mediaCheck: null,
     onMarkPosted: fn(),
   },
   decorators: [

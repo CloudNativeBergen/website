@@ -1002,6 +1002,49 @@ describe('Task editor manual post view — a fresh check on every opening (revie
     )
   }
 
+  it('a LinkedIn photo now in a private album is not handed over (#2273)', async () => {
+    const page = setup()
+    const IMAGE = {
+      _key: 'att-1',
+      assetId: 'image-abc-2000x1000-jpg',
+      width: 2000,
+      height: 1000,
+      hotspot: null,
+      crop: null,
+      alt: 'Keynote crowd',
+    }
+    const linkedin = {
+      ...variant,
+      platform: 'linkedin' as const,
+      body: 'Tickets are live',
+      attachments: [{ source: 'att-1', crop: null, altOverride: null }],
+    }
+    const read = {
+      variant: linkedin,
+      post: { attachments: [IMAGE], defaultScheduledAt: null },
+      conferenceDomains: [],
+      postedLink: null,
+    }
+    const task = manualTask()
+    mocks.data = {
+      ...task,
+      task: { ...task.task, channel: 'linkedin' },
+      variant: read,
+    } as TaskEditorData
+    mocks.fetchEditor.mockResolvedValueOnce({
+      ...read,
+      mediaCheck: { held: true },
+    })
+    render(page())
+    expect(
+      await screen.findByText(
+        'A photo on this post is in a private album. Move it to a public album to post it.',
+      ),
+    ).toBeTruthy()
+    expect(mocks.fetchEditor).toHaveBeenCalledTimes(1)
+    expect(screen.queryByAltText('Keynote crowd')).toBeNull()
+  })
+
   it('reopening the page within the 60 s cache never shows the body checked for an earlier opening', async () => {
     const page = setup()
     mocks.fetchEditor.mockResolvedValueOnce(check(null))

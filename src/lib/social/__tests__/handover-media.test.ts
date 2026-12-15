@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { withMediaCheck } from '../handover-media'
+import { TAG_RECHECK_TIMEOUT_MS } from '../publish-engine'
 import type { SocialVariantEditorData } from '../types'
 
 const ASSET = 'image-abc-2000x1000-jpg'
@@ -56,6 +57,19 @@ describe('withMediaCheck (#2273)', () => {
     })
     const out = await withMediaCheck(data('failed'), 'org', 'conf', s)
     expect(out.mediaCheck).toEqual({ unavailable: true })
+  })
+
+  it('a read that hangs past the bound hands over no photo', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const s = store(() => new Promise(() => {}))
+      const out = withMediaCheck(data('awaiting-manual'), 'org', 'conf', s)
+      await vi.advanceTimersByTimeAsync(TAG_RECHECK_TIMEOUT_MS)
+      expect((await out).mediaCheck).toEqual({ unavailable: true })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('photos still public may go', async () => {

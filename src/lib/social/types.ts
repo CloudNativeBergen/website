@@ -312,3 +312,7 @@ export interface SocialPostVariantListItem extends SocialPostVariant {
  */
 export const PRIVATE_ALBUM_REFUSAL =
   'A photo on this post is in a private album. Move it to a public album or remove it, then schedule again.'
+
+/** The same refusal as the copy-ready view words it (#2273, owner copy). */
+export const PRIVATE_ALBUM_HANDOVER =
+  'A photo on this post is in a private album. Move it to a public album to post it.'

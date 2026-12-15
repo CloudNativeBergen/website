@@ -1,4 +1,6 @@
+import { TAG_RECHECK_TIMEOUT_MS } from './publish-engine'
 import type { SocialVariantStore } from './store'
+import { withTimeout } from './with-timeout'
 import type { SocialVariantEditorData } from './types'
 
 /**
@@ -25,7 +27,12 @@ export async function withMediaCheck<T extends SocialVariantEditorData>(
   ]
   if (assetIds.length === 0) return { ...data, mediaCheck: null }
   try {
-    const held = await store.privateAlbumAssets(orgId, conferenceId, assetIds)
+    // The tick's bound: a hung read must not hold the view open (or let it go).
+    const held = await withTimeout(
+      store.privateAlbumAssets(orgId, conferenceId, assetIds),
+      TAG_RECHECK_TIMEOUT_MS,
+      `Album re-check took longer than ${TAG_RECHECK_TIMEOUT_MS} ms`,
+    )
     return { ...data, mediaCheck: held.size > 0 ? { held: true } : null }
   } catch (error) {
     console.error(`[social] hand-over album check failed for ${v._id}:`, error)
