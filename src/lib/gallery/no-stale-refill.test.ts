@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 const { fetchMock } = vi.hoisted(() => ({
-  fetchMock: vi.fn(async (..._a: unknown[]) => null),
+  fetchMock: vi.fn<(...args: unknown[]) => Promise<null>>(async () => null),
 }))
 vi.mock('@/lib/sanity/client', () => ({
   clientReadCached: { fetch: fetchMock },
