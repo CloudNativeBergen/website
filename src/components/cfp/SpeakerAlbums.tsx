@@ -30,17 +30,26 @@ export function SpeakerAlbums({
     },
   )
 
+  // An album emptied by untagging answers NOT_FOUND: show it as empty.
+  const emptied =
+    !!album &&
+    query.isError &&
+    !query.isFetchNextPageError &&
+    query.error.data?.code === 'NOT_FOUND'
+
   const photos =
-    album && query.data
-      ? {
-          [album]: {
-            images: query.data.pages.flatMap((p) => p.images),
-            hasMore: !!query.hasNextPage,
-            isLoadingMore: query.isFetchingNextPage,
-            loadMoreFailed: query.isFetchNextPageError,
-          },
-        }
-      : {}
+    album && emptied
+      ? { [album]: { images: [], hasMore: false } }
+      : album && query.data
+        ? {
+            [album]: {
+              images: query.data.pages.flatMap((p) => p.images),
+              hasMore: !!query.hasNextPage,
+              isLoadingMore: query.isFetchingNextPage,
+              loadMoreFailed: query.isFetchNextPageError,
+            },
+          }
+        : {}
 
   return (
     <SpeakerAlbumCards
@@ -56,7 +65,9 @@ export function SpeakerAlbums({
       }}
       // Only a failed FIRST page is shown on the grid; a failed next page
       // shows in the open album, which keeps its loaded photos.
-      error={query.isError && !query.data ? query.error.message : null}
+      error={
+        query.isError && !query.data && !emptied ? query.error.message : null
+      }
       onRetry={() => void query.refetch()}
     />
   )

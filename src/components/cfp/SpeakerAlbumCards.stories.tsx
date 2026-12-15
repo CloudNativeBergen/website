@@ -203,3 +203,26 @@ export const LoadError: Story = {
     </div>
   ),
 }
+
+/** An album emptied by untagging: an empty message, not a load error. */
+export const AlbumEmptied: Story = {
+  render: (args) => (
+    <div className="max-w-2xl p-4">
+      <SpeakerAlbumCards
+        {...args}
+        photos={{ day1: { images: [], hasMore: false } }}
+      />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await userEvent.click(c.getByRole('button', { name: /Day 1/ }))
+    await expect(c.getByText('No photos in this album.')).toBeInTheDocument()
+  },
+}
+
+export const AlbumEmptiedMobileDark: Story = {
+  ...AlbumEmptied,
+  globals: { theme: 'dark' },
+  parameters: { viewport: { defaultViewport: 'mobile1' } },
+}

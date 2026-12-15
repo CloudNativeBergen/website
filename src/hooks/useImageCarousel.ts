@@ -163,7 +163,7 @@ export function useImageCarousel({
   // Jump to initialIndex only when IT changes; a longer list (next page
   // loaded) must keep the photo being viewed.
   useEffect(() => {
-    const clampedIndex = Math.min(Math.max(0, initialIndex), totalImages - 1)
+    const clampedIndex = Math.max(0, Math.min(initialIndex, totalImages - 1))
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setCurrentIndex(clampedIndex)
     onIndexChange?.(clampedIndex)
@@ -185,16 +185,6 @@ export function useImageCarousel({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setIsAutoPlaying(enableAutoPlay)
   }, [enableAutoPlay])
-
-  // Clamp currentIndex when totalImages changes
-  useEffect(() => {
-    if (currentIndex >= totalImages && totalImages > 0) {
-      const newIndex = totalImages - 1
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setCurrentIndex(newIndex)
-      onIndexChange?.(newIndex)
-    }
-  }, [totalImages, currentIndex, onIndexChange])
 
   useEffect(() => {
     if (isAutoPlaying && totalImages > 1) {
