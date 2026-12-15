@@ -320,8 +320,8 @@ export async function isAssetInPrivateAlbum(
 ): Promise<boolean> {
   try {
     const n = await clientReadUncached.fetch<number>(
-      // groq-global-scoped: `conference._ref == $conferenceId` is literal; the
-      // interpolation is the PUBLIC_PHOTO constant.
+      // groq-global-scoped: `conference->organization._ref == $orgId` is
+      // literal; the interpolation is the PUBLIC_PHOTO constant.
       groq`count(*[_type == "imageGallery" && conference->organization._ref == $orgId && image.asset._ref == $assetId && !${PUBLIC_PHOTO}])`,
       { assetId, orgId },
       { cache: 'no-store' },

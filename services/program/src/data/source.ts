@@ -374,10 +374,13 @@ export class SanityProgramSource implements ProgramSource {
   }
 
   async speakerBySlug(t: Tenant, slug: string) {
-    const r = await this.sanity.fetch<Row | null>(SPEAKER_BY_SLUG, {
-      ...t,
-      slug,
-    })
+    // noStale: the site re-caches this for hours ('use cache: remote'), so a
+    // stale APICDN answer would keep a now-private gallery photo listed.
+    const r = await this.sanity.fetch<Row | null>(
+      SPEAKER_BY_SLUG,
+      { ...t, slug },
+      { cacheMode: 'noStale' },
+    )
     return r ? toSpeaker(r) : null
   }
 }
