@@ -155,7 +155,9 @@ export const MoveToAlbum: Story = {
     await expect(body.getByRole('alert')).toHaveTextContent(
       '2 photos become visible to everyone on the public site. 1 of them is featured and will appear on the homepage.',
     )
-    await userEvent.click(body.getByRole('button', { name: 'Move and publish' }))
+    await userEvent.click(
+      body.getByRole('button', { name: 'Move and publish' }),
+    )
     await expect(args.onBulkMove).toHaveBeenCalledWith(
       ['img-1', 'img-2', 'img-3'],
       null,
