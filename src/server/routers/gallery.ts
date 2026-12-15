@@ -461,7 +461,7 @@ export const galleryRouter = router({
       }
       if (input.album !== 'none') {
         const tenant = await getGalleryFolderTenant(input.album)
-        if (!tenant?.conferenceId || tenant.conferenceId !== input.edition) {
+        if (tenant?.conferenceId !== input.edition) {
           throw notFound()
         }
       }

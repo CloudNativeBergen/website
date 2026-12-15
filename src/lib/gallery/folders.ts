@@ -345,7 +345,7 @@ export async function isSpeakerEdition(
     // groq-global-scoped: `organization._ref == $orgId` is literal.
     groq`count(*[_type == "conference" && _id == $edition && organization._ref == $orgId && (
       _id == $currentConferenceId ||
-      count(*[_type in ["talk", "imageGallery", "travelSupport", "speakerBadge"] && conference._ref == ^._id && references($speakerId)]) > 0
+      count(*[_type in ["talk", "imageGallery", "travelSupport", "speakerBadge"] && conference->organization._ref == $orgId && conference._ref == ^._id && references($speakerId)]) > 0
     )])`,
     { speakerId, edition, orgId, currentConferenceId },
     { cache: 'no-store' },

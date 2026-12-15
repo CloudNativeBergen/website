@@ -33,8 +33,7 @@ export function CompactConferenceCard({
   const [isExpanded, setIsExpanded] = useState(defaultExpanded)
   const panelId = useId()
   const domain = data.conference.domains?.[0]
-  const { proposals, albums, workshopStats, travelSupport, badges } =
-    data
+  const { proposals, albums, workshopStats, travelSupport, badges } = data
 
   // Unread-message badges (V2b): ONE bounded `message.unreadByProposalIds` query
   // per card that has proposals, reusing the caller's existing notification

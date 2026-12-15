@@ -2,10 +2,7 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { http, HttpResponse } from 'msw'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
-import {
-  SpeakerAlbumCards,
-  type SpeakerAlbumPhotos,
-} from './SpeakerAlbumCards'
+import { SpeakerAlbumCards, type SpeakerAlbumPhotos } from './SpeakerAlbumCards'
 import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
 import type { SpeakerAlbum } from '@/lib/gallery/folders'
 
