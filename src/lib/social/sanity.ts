@@ -469,7 +469,7 @@ export const sanitySocialVariantStore: SocialVariantStore = {
     const rows = await clientWrite.fetch<string[] | null>(
       // groq-global-scoped: every photo is scoped to the variant's organization
       // (or its own conference); the interpolation is the PUBLIC_PHOTO constant.
-      groq`*[_type == "imageGallery" && (conference->organization._ref == $orgId || conference._ref == $conferenceId) && image.asset._ref in $assetIds && !${PUBLIC_PHOTO} && !(_id in path("drafts.**")) && !(_id in path("versions.**"))].image.asset._ref`,
+      groq`*[_type == "imageGallery" && (($orgId != null && conference->organization._ref == $orgId) || conference._ref == $conferenceId) && image.asset._ref in $assetIds && !${PUBLIC_PHOTO} && !(_id in path("drafts.**")) && !(_id in path("versions.**"))].image.asset._ref`,
       { orgId, conferenceId, assetIds: [...assetIds] },
       { cache: 'no-store' },
     )

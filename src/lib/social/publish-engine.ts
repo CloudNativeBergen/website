@@ -202,7 +202,7 @@ export const DEFAULT_TICK_LIMIT = 50
 
 /** The organizer-facing reason a post with a now-private gallery photo is refused (#2268). */
 export const PRIVATE_ALBUM_REFUSAL =
-  'media: a gallery photo on this post is now in an album that is not public; move it to a public album or remove it from the post, then schedule again.'
+  'A photo on this post is in a private album. Move it to a public album or remove it, then schedule again.'
 /**
  * Fairness across tenants: the due scan is global, so one conference with a
  * deep backlog (or a hostile organizer scheduling a thousand posts in 2020)
@@ -677,30 +677,23 @@ async function dispatch(
       }),
     ),
   ]
-  if (assetIds.length > 0) {
-    let outcome: PublishOutcome | null = null
+  const albumCheck = async (): Promise<PublishOutcome | null> => {
+    if (assetIds.length === 0) return null
     try {
       const held = await withTimeout(
         store.privateAlbumAssets(claimed.orgId, claimed.conferenceId, assetIds),
         TAG_RECHECK_TIMEOUT_MS,
         `Album re-check took longer than ${TAG_RECHECK_TIMEOUT_MS} ms`,
       )
-      if (held.size > 0)
-        outcome = {
-          ok: false,
-          kind: 'rejected',
-          message: PRIVATE_ALBUM_REFUSAL,
-        }
+      return held.size > 0
+        ? { ok: false, kind: 'rejected', message: PRIVATE_ALBUM_REFUSAL }
+        : null
     } catch (error) {
-      outcome = {
+      return {
         ok: false,
         kind: 'transient',
         message: `Could not re-check gallery albums: ${error instanceof Error ? error.message : String(error)}`,
       }
-    }
-    if (outcome) {
-      await settle(claimed, outcome, store, now, summary, onFailed)
-      return null
     }
   }
 
@@ -718,6 +711,11 @@ async function dispatch(
     // Deliberately THIS rule and no other: re-running the whole validator
     // would fail a hand-over over an image deleted from the post since
     // scheduling, which the copy-ready view has always shown as a banner.
+    const refusal = await albumCheck()
+    if (refusal) {
+      await settle(claimed, refusal, store, now, summary, onFailed)
+      return null
+    }
     const constraints = getPlatformConstraints(claimed.platform)
     const issues = constraints
       ? firstCommentIssues(constraints, claimed.body, claimed.conferenceDomains)
@@ -769,6 +767,9 @@ async function dispatch(
   // tick's one read may be most of a minute old by the time this variant's
   // turn comes. BEFORE the platform call, so a failed read is a safe
   // transient — never a post that might tag someone who said no.
+  // Started now so it runs alongside the tag re-check, right before the
+  // external call: the smallest window for an album to turn private (#2268).
+  const albumPending = albumCheck()
   let recorded = claimed.recordedTags
   const speakerIds = [
     ...new Set(
@@ -815,6 +816,11 @@ async function dispatch(
       )
       return null
     }
+  }
+  const albumRefusal = await albumPending
+  if (albumRefusal) {
+    await settle(claimed, albumRefusal, store, now, summary, onFailed)
+    return null
   }
   const tags = recorded
     ? withholdOptedOutTags({ body: claimed.body, recorded })

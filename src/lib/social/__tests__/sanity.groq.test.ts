@@ -1778,6 +1778,35 @@ describe('privateAlbumAssets — the publish-time album re-check (#2268)', () =>
     ]).toEqual([A])
   })
 
+  it('a conference without an organization still checks its own photos', async () => {
+    h.dataset = [
+      { _id: 'c-solo', _type: 'conference' },
+      { _id: 'f-spk', _type: 'galleryFolder', visibility: 'speakers' },
+      photo('p', 'c-solo', 'f-spk'),
+    ]
+    const set = await sanitySocialVariantStore.privateAlbumAssets(
+      null,
+      'c-solo',
+      [A],
+    )
+    expect([...set]).toEqual([A])
+  })
+
+  it('without an organization, another org-less conference is not matched', async () => {
+    h.dataset = [
+      { _id: 'c-solo', _type: 'conference' },
+      { _id: 'c-other', _type: 'conference' },
+      { _id: 'f-spk', _type: 'galleryFolder', visibility: 'speakers' },
+      photo('q', 'c-other', 'f-spk'),
+    ]
+    const set = await sanitySocialVariantStore.privateAlbumAssets(
+      null,
+      'c-solo',
+      [A],
+    )
+    expect(set.size).toBe(0)
+  })
+
   it('a public or unfiled photo, or another organization, holds nothing', async () => {
     const set = await held([
       photo('p', 'c-1', 'f-pub'),

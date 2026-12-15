@@ -1226,6 +1226,21 @@ describe('runPublishTick — a gallery photo turned non-public (#2268)', () => {
     expect(onFailed).toHaveBeenCalledTimes(1)
   })
 
+  it('sees an album that turned private while the adapter was resolving', async () => {
+    const store = setup()
+    const adapter = fakeAdapter({ ok: true, externalId: 'x' })
+    await runPublishTick({
+      store,
+      resolveAdapter: async () => {
+        store.privateAssets = [asset]
+        return adapter
+      },
+      now: NOW,
+    })
+    expect(adapter.publish).not.toHaveBeenCalled()
+    expect(store.get('variant-1').status).toBe('failed')
+  })
+
   it('refuses the manual hand-over too', async () => {
     const store = setup()
     store.privateAssets = [asset]
