@@ -61,6 +61,8 @@ export function manualBodyFor(
   moved: boolean
 } {
   if (check.isFetching) return { manualBody: { checking: true }, moved: false }
+  // A failed refetch keeps the earlier answer in `data`: the error wins.
+  if (check.error) return { manualBody: { unavailable: true }, moved: false }
   const data = check.data
   if (!data)
     return {

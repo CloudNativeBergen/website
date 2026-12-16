@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mediaCheckFor } from './useFreshManualCheck'
+import { manualBodyFor, mediaCheckFor } from './useFreshManualCheck'
 
 const answer = (status: string, mediaCheck?: unknown) =>
   ({
@@ -41,5 +41,20 @@ describe('mediaCheckFor (#2273): fail closed', () => {
   })
   it('an answer for a post no longer handed over ran no check', () => {
     expect(mediaCheckFor(answer('scheduled'))).toEqual({ checking: true })
+  })
+})
+
+describe('manualBodyFor (#2278): fail closed', () => {
+  it('a failed refetch over a checked body offers no text', () => {
+    expect(
+      manualBodyFor({
+        data: {
+          variant: { status: 'awaiting-manual', platform: 'bluesky' },
+          manualBody: { body: 'old' },
+        },
+        error: new Error('x'),
+        isFetching: false,
+      } as unknown as Parameters<typeof manualBodyFor>[0]),
+    ).toEqual({ manualBody: { unavailable: true }, moved: false })
   })
 })
