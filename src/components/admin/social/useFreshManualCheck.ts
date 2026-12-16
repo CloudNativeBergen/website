@@ -31,7 +31,9 @@ export function useFreshManualCheck(variantId: string | null) {
       enabled: variantId !== null,
       staleTime: 0,
       gcTime: 0,
-      refetchOnWindowFocus: false,
+      // A view left open must not keep an old answer: an album can turn
+      // private meanwhile (#2278). A refetch shows "checking" until it lands.
+      refetchOnWindowFocus: 'always',
     },
   )
 }
