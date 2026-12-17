@@ -12,7 +12,10 @@ vi.mock('next-auth/react', () => ({
 }))
 
 const refresh = vi.fn()
-vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh }) }))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh }),
+  useSearchParams: () => new URLSearchParams(),
+}))
 
 const invalidate = vi.fn()
 const useInfiniteQuery = vi.fn()
