@@ -65,6 +65,7 @@ export const galleryImageFilterSchema = z.object({
   edition: z.string().min(1).max(200).optional(),
   featured: z.boolean().optional(),
   speakerId: z.string().optional(),
+  untagged: z.boolean().optional(),
   dateFrom: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be in YYYY-MM-DD format')
@@ -121,6 +122,14 @@ export const galleryImageMoveSchema = z.object({
 export const galleryImageFeatureBulkSchema = z.object({
   ids: imageIds,
   featured: z.boolean(),
+})
+
+export const galleryImageTagBulkSchema = z.object({
+  ids: imageIds,
+  speakers: z.array(z.string().min(1)).default([]),
+  photographer: z.string().min(1).optional(),
+  location: z.string().min(1).optional(),
+  notifySpeakers: z.boolean().optional().default(false),
 })
 
 /**

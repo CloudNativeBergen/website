@@ -13,8 +13,16 @@ import {
   type GalleryFilterValues,
 } from '@/components/admin/gallery'
 import { UNFILED, photos } from '@/components/admin/gallery/albums'
-import { PhotoIcon, ClockIcon } from '@heroicons/react/24/outline'
-import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
+import {
+  PhotoIcon,
+  ClockIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+} from '@heroicons/react/24/outline'
+import type {
+  GalleryImageWithSpeakers,
+  SpeakerReference,
+} from '@/lib/gallery/types'
 import { waitForUpload } from './waitForUpload'
 
 function GalleryPageContent() {
@@ -28,6 +36,7 @@ function GalleryPageContent() {
   const [currentPage, setCurrentPage] = useState(1)
   const [isWaitingForUpload, setIsWaitingForUpload] = useState(false)
   const [manageAlbumsOpen, setManageAlbumsOpen] = useState(false)
+  const [recentSpeakers, setRecentSpeakers] = useState<SpeakerReference[]>([])
   const itemsPerPage = 50
 
   // The editions this organizer may browse (#1191); the server lists them.
@@ -64,6 +73,7 @@ function GalleryPageContent() {
       edition: filters.edition,
       featured: filters.featured,
       speakerId: filters.speakerId,
+      untagged: filters.untagged,
       dateFrom: filters.dateFrom,
       dateTo: filters.dateTo,
       photographerSearch: filters.photographerSearch,
@@ -85,6 +95,7 @@ function GalleryPageContent() {
       edition: filters.edition,
       featured: filters.featured,
       speakerId: filters.speakerId,
+      untagged: filters.untagged,
       dateFrom: filters.dateFrom,
       dateTo: filters.dateTo,
       photographerSearch: filters.photographerSearch,
@@ -200,12 +211,47 @@ function GalleryPageContent() {
     setCurrentPage(1)
   }, [])
 
-  const handleImageUpdate = useCallback(() => {
-    utils.gallery.admin.list.invalidate()
-    utils.gallery.admin.count.invalidate()
-    setIsMetadataModalOpen(false)
-    setSelectedImage(null)
-  }, [utils])
+  const selectedIndex =
+    selectedImage && images
+      ? images.findIndex((img) => img._id === selectedImage._id)
+      : -1
+
+  const handleNavigateImage = useCallback(
+    (direction: 'prev' | 'next') => {
+      if (!images || selectedIndex < 0) return
+      const nextIndex =
+        direction === 'prev' ? selectedIndex - 1 : selectedIndex + 1
+      if (nextIndex >= 0 && nextIndex < images.length) {
+        setSelectedImage(images[nextIndex])
+      }
+    },
+    [images, selectedIndex],
+  )
+
+  const handleRecentSpeaker = useCallback((speaker: SpeakerReference) => {
+    setRecentSpeakers((prev) =>
+      [speaker, ...prev.filter((s) => s._id !== speaker._id)].slice(0, 6),
+    )
+  }, [])
+
+  const handleImageUpdate = useCallback(
+    (_updated?: GalleryImageWithSpeakers, advance?: boolean) => {
+      utils.gallery.admin.list.invalidate()
+      utils.gallery.admin.count.invalidate()
+      if (
+        advance &&
+        images &&
+        selectedIndex >= 0 &&
+        selectedIndex + 1 < images.length
+      ) {
+        setSelectedImage(images[selectedIndex + 1])
+      } else {
+        setIsMetadataModalOpen(false)
+        setSelectedImage(null)
+      }
+    },
+    [utils, images, selectedIndex],
+  )
 
   const handleImageDelete = useCallback(
     (imageId: string) => {
@@ -419,7 +465,7 @@ function GalleryPageContent() {
               </div>
               <div>
                 <nav
-                  className="isolate inline-flex -space-x-px rounded-md shadow-sm"
+                  className="isolate inline-flex -space-x-px rounded-md shadow-xs"
                   aria-label="Pagination"
                 >
                   <button
@@ -428,18 +474,7 @@ function GalleryPageContent() {
                     className="relative inline-flex items-center rounded-l-md px-2 py-2 text-gray-400 ring-1 ring-gray-300 ring-inset hover:bg-gray-50 focus:z-20 focus:outline-offset-0 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-500 dark:ring-gray-700 dark:hover:bg-gray-800"
                   >
                     <span className="sr-only">Previous</span>
-                    <svg
-                      className="h-5 w-5"
-                      viewBox="0 0 20 20"
-                      fill="currentColor"
-                      aria-hidden="true"
-                    >
-                      <path
-                        fillRule="evenodd"
-                        d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
+                    <ChevronLeftIcon className="size-5" aria-hidden="true" />
                   </button>
                   {[...Array(Math.min(5, totalPages))].map((_, i) => {
                     let pageNum: number
@@ -472,18 +507,7 @@ function GalleryPageContent() {
                     className="relative inline-flex items-center rounded-r-md px-2 py-2 text-gray-400 ring-1 ring-gray-300 ring-inset hover:bg-gray-50 focus:z-20 focus:outline-offset-0 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-500 dark:ring-gray-700 dark:hover:bg-gray-800"
                   >
                     <span className="sr-only">Next</span>
-                    <svg
-                      className="h-5 w-5"
-                      viewBox="0 0 20 20"
-                      fill="currentColor"
-                      aria-hidden="true"
-                    >
-                      <path
-                        fillRule="evenodd"
-                        d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
+                    <ChevronRightIcon className="size-5" aria-hidden="true" />
                   </button>
                 </nav>
               </div>
@@ -507,6 +531,15 @@ function GalleryPageContent() {
         onUpdate={
           selectedImages.length > 0 ? handleBulkUpdate : handleImageUpdate
         }
+        onNavigate={
+          selectedImages.length === 0 ? handleNavigateImage : undefined
+        }
+        hasPrev={selectedIndex > 0}
+        hasNext={
+          !!images && selectedIndex >= 0 && selectedIndex + 1 < images.length
+        }
+        recentSpeakers={recentSpeakers}
+        onRecentSpeaker={handleRecentSpeaker}
       />
     </div>
   )

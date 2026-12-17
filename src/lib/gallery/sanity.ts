@@ -292,6 +292,101 @@ export async function updateGalleryImage(
 }
 
 /**
+ * Bulk-tag speakers (and optionally photographer/location) across many photos
+ * in ONE Sanity transaction. Respects each photo's `untaggedSpeakers` opt-out
+ * list and sends at most ONE notification per newly-tagged speaker across the
+ * whole batch (instead of one email per photo).
+ */
+export async function bulkTagGalleryImages(
+  ids: string[],
+  input: {
+    speakers: string[]
+    photographer?: string
+    location?: string
+    notifySpeakers?: boolean
+  },
+  conferenceId: string,
+  actorId?: string,
+): Promise<{ updated: number; blockedSpeakers: number }> {
+  const uniqueIds = Array.from(new Set(ids))
+  const requestedSpeakers = Array.from(new Set(input.speakers)).filter(Boolean)
+
+  const docs = await clientReadUncached.fetch<
+    Array<{
+      _id: string
+      _rev: string
+      speakers?: Array<{ _ref: string }>
+      untaggedSpeakers?: Array<{ _ref: string }>
+    }>
+  >(
+    groq`*[_type == "imageGallery" && conference._ref == $conferenceId && _id in $ids]{
+      _id, _rev, speakers, untaggedSpeakers
+    }`,
+    { conferenceId, ids: uniqueIds },
+    { cache: 'no-store' },
+  )
+
+  if (docs.length === 0) return { updated: 0, blockedSpeakers: 0 }
+
+  let blockedSpeakers = 0
+  // Track the first image each speaker is newly tagged in so each speaker gets
+  // at most one notification for the whole bulk operation.
+  const firstImageForNewSpeaker = new Map<string, string>()
+
+  const tx = clientWrite.transaction()
+  for (const doc of docs) {
+    const existingIds = (doc.speakers || []).map((s) => s._ref)
+    const untaggedIds = new Set((doc.untaggedSpeakers || []).map((s) => s._ref))
+    const allowedNew = requestedSpeakers.filter((id) => !untaggedIds.has(id))
+    blockedSpeakers += requestedSpeakers.length - allowedNew.length
+
+    const patch: Record<string, unknown> = {}
+    if (requestedSpeakers.length > 0) {
+      const merged = Array.from(new Set([...existingIds, ...allowedNew]))
+      patch.speakers = merged.map((speakerId) => ({
+        ...createReference(speakerId),
+        _key: `speaker-${speakerId}`,
+      }))
+      for (const speakerId of allowedNew) {
+        if (
+          !existingIds.includes(speakerId) &&
+          !firstImageForNewSpeaker.has(speakerId)
+        ) {
+          firstImageForNewSpeaker.set(speakerId, doc._id)
+        }
+      }
+    }
+    if (input.photographer) patch.photographer = input.photographer
+    if (input.location) patch.location = input.location
+
+    if (Object.keys(patch).length > 0) {
+      tx.patch(doc._id, (p) => p.ifRevisionId(doc._rev).set(patch))
+    }
+  }
+
+  await tx.commit()
+
+  if (input.notifySpeakers && firstImageForNewSpeaker.size > 0) {
+    // Group newly-tagged speakers by their representative image id and publish
+    // one event per representative image (each speaker notified at most once).
+    const speakersByImage = new Map<string, string[]>()
+    for (const [speakerId, imageId] of firstImageForNewSpeaker) {
+      const list = speakersByImage.get(imageId) || []
+      list.push(speakerId)
+      speakersByImage.set(imageId, list)
+    }
+    for (const [imageId, speakerIds] of speakersByImage) {
+      const image = await getGalleryImage(imageId, conferenceId)
+      if (image) {
+        await publishSpeakerTaggedEvent(image, speakerIds, actorId)
+      }
+    }
+  }
+
+  return { updated: docs.length, blockedSpeakers }
+}
+
+/**
  * The TENANT an image belongs to — its conference and that conference's org — or
  * `null` when the image does not exist. A by-id read whose ONLY purpose is to be
  * compared against the request's tenant before a mutation is allowed; every
@@ -465,6 +560,7 @@ export async function getGalleryImageCount(
         && ${scope.clause}
         && (!defined($featured) || featured == $featured)
         && (!defined($speakerId) || $speakerId in speakers[]._ref)
+        && (!defined($untagged) || !$untagged || !defined(speakers) || count(speakers) == 0)
         && (!defined($dateFrom) || date >= $dateFrom)
         && (!defined($dateTo) || date <= $dateTo)
         && (!defined($photographerSearch) || photographer match $photographerSearch)
@@ -478,6 +574,7 @@ export async function getGalleryImageCount(
       ...scope.params,
       featured: filter?.featured ?? null,
       speakerId: filter?.speakerId ?? null,
+      untagged: filter?.untagged ?? null,
       dateFrom: filter?.dateFrom ?? null,
       dateTo: filter?.dateTo ?? null,
       photographerSearch: filter?.photographerSearch
@@ -549,6 +646,7 @@ export async function getGalleryImages(
         && ${scope.clause}
         && (!defined($featured) || featured == $featured)
         && (!defined($speakerId) || $speakerId in speakers[]._ref)
+        && (!defined($untagged) || !$untagged || !defined(speakers) || count(speakers) == 0)
         && (!defined($dateFrom) || date >= $dateFrom)
         && (!defined($dateTo) || date <= $dateTo)
         && (!defined($photographerSearch) || photographer match $photographerSearch)
@@ -590,6 +688,7 @@ export async function getGalleryImages(
       ...scope.params,
       featured: filter?.featured ?? null,
       speakerId: filter?.speakerId ?? null,
+      untagged: filter?.untagged ?? null,
       dateFrom: filter?.dateFrom ?? null,
       dateTo: filter?.dateTo ?? null,
       photographerSearch: filter?.photographerSearch

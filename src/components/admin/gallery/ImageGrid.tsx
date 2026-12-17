@@ -153,7 +153,7 @@ export function ImageGrid({
               }
             >
               <div
-                className={`size-4 rounded border ${
+                className={`flex size-4 items-center justify-center rounded border ${
                   selectedImages.length === images.length && images.length > 0
                     ? 'border-indigo-600 bg-indigo-600 dark:border-indigo-500 dark:bg-indigo-500'
                     : 'border-gray-300 dark:border-gray-600'
@@ -191,7 +191,9 @@ export function ImageGrid({
                   Move to album…
                 </AdminButton>
               )}
-              <button
+              <AdminButton
+                size="xs"
+                variant="secondary"
                 onClick={async () => {
                   if (onBulkFeature) {
                     setFeatureConfirm(!allFeatured)
@@ -202,10 +204,9 @@ export function ImageGrid({
                   }
                   onSelectionChange([])
                 }}
-                className="rounded-md bg-gray-600 px-3 py-1 text-sm font-medium text-white hover:bg-gray-700 dark:bg-gray-500 dark:hover:bg-gray-600"
               >
                 {allFeatured ? 'Unfeature Selected' : 'Feature Selected'}
-              </button>
+              </AdminButton>
               <AdminButton
                 color="red"
                 size="xs"
@@ -249,7 +250,7 @@ export function ImageGrid({
                   className="rounded bg-white/80 p-1 shadow-sm hover:bg-white dark:bg-gray-900/80 dark:hover:bg-gray-900"
                 >
                   <div
-                    className={`size-4 rounded border ${
+                    className={`flex size-4 items-center justify-center rounded border ${
                       selectedImages.includes(image._id)
                         ? 'border-indigo-600 bg-indigo-600 dark:border-indigo-500 dark:bg-indigo-500'
                         : 'border-gray-400 dark:border-gray-500'
@@ -342,7 +343,7 @@ export function ImageGrid({
 
             {!readOnly && (
               <div
-                className={`absolute inset-x-0 top-2 flex justify-center gap-2 transition-opacity ${
+                className={`pointer-events-none absolute inset-x-10 top-2 z-10 flex justify-center gap-1.5 transition-opacity ${
                   hoveredImage === image._id
                     ? 'opacity-100'
                     : 'opacity-0 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
@@ -353,7 +354,7 @@ export function ImageGrid({
                     e.stopPropagation()
                     onImageUpdate(image)
                   }}
-                  className="rounded-full bg-white p-2 text-gray-700 shadow-lg hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                  className="pointer-events-auto rounded-full bg-white p-2 text-gray-700 shadow-lg hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
                   title="Edit metadata"
                   aria-label={`Edit metadata for ${image.imageAlt || 'image'}`}
                 >
@@ -365,7 +366,7 @@ export function ImageGrid({
                     handleToggleFeatured(image._id, !image.featured)
                   }}
                   disabled={loadingStates[image._id]}
-                  className="rounded-full bg-white p-2 text-gray-700 shadow-lg hover:bg-gray-100 disabled:opacity-50 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                  className="pointer-events-auto rounded-full bg-white p-2 text-gray-700 shadow-lg hover:bg-gray-100 disabled:opacity-50 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
                   title={
                     image.featured ? 'Remove from featured' : 'Add to featured'
                   }
@@ -382,7 +383,7 @@ export function ImageGrid({
                     e.stopPropagation()
                     setDeleteConfirmId(image._id)
                   }}
-                  className="rounded-full bg-white p-2 text-red-600 shadow-lg hover:bg-red-50 dark:bg-gray-800 dark:text-red-400 dark:hover:bg-gray-700"
+                  className="pointer-events-auto rounded-full bg-white p-2 text-red-600 shadow-lg hover:bg-red-50 dark:bg-gray-800 dark:text-red-400 dark:hover:bg-gray-700"
                   title="Delete image"
                   aria-label={`Delete ${image.imageAlt || 'image'}`}
                 >

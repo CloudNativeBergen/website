@@ -22,6 +22,7 @@ import {
   galleryFolderDeleteSchema,
   galleryImageMoveSchema,
   galleryImageFeatureBulkSchema,
+  galleryImageTagBulkSchema,
   speakerAlbumPhotosSchema,
 } from '@/server/schemas/gallery'
 import {
@@ -42,6 +43,7 @@ import {
   getGalleryImageCount,
   getGalleryImageTenant,
   updateGalleryImage,
+  bulkTagGalleryImages,
   deleteGalleryImage,
   untagSpeakerFromImage,
 } from '@/lib/gallery/sanity'
@@ -159,6 +161,7 @@ export const galleryRouter = router({
               ...scope,
               featured: input.featured,
               speakerId: input.speakerId,
+              untagged: input.untagged,
               dateFrom: input.dateFrom,
               dateTo: input.dateTo,
               photographerSearch: input.photographerSearch,
@@ -339,6 +342,32 @@ export const galleryRouter = router({
       }),
 
     /**
+     * Tag speakers (and optionally photographer/location) on many photos in
+     * one transaction. Every photo id must belong to this conference and every
+     * speaker id must belong to this org.
+     */
+    tagBulk: adminProcedure
+      .input(galleryImageTagBulkSchema)
+      .mutation(async ({ input, ctx }) => {
+        const conferenceId = await resolveConferenceId()
+        const found = await requireImagesInConference(input.ids, conferenceId)
+        if (input.speakers.length > 0) {
+          await requireSpeakersInCurrentOrg(input.speakers)
+        }
+        return bulkTagGalleryImages(
+          found.map((f) => f._id),
+          {
+            speakers: input.speakers,
+            photographer: input.photographer,
+            location: input.location,
+            notifySpeakers: input.notifySpeakers,
+          },
+          conferenceId,
+          ctx.speaker._id,
+        )
+      }),
+
+    /**
      * The editions an organizer may browse (#1191): the current conference and
      * the organization's previous ones, newest first. The ids are the ONLY
      * selectors `list`/`count` accept as `edition`.
@@ -364,6 +393,7 @@ export const galleryRouter = router({
               ...scope,
               featured: input.featured,
               speakerId: input.speakerId,
+              untagged: input.untagged,
               dateFrom: input.dateFrom,
               dateTo: input.dateTo,
               photographerSearch: input.photographerSearch,
