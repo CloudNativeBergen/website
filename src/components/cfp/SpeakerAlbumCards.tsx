@@ -5,7 +5,7 @@ import { PhotoIcon, TagIcon } from '@heroicons/react/24/outline'
 import { GalleryModal } from '@/components/GalleryModal'
 import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
 import { galleryImageSrc } from '@/lib/sanity/client'
-import { SPEAKER_TAGGED_ALBUM, type SpeakerAlbum } from '@/lib/gallery/folders'
+import type { SpeakerAlbum } from '@/lib/gallery/folders'
 
 /** The loaded pages of one album. */
 export interface SpeakerAlbumPhotos {
