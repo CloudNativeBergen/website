@@ -93,7 +93,10 @@ describe('ImageMetadataModal bulk update', () => {
       (
         _input: unknown,
         opts?: {
-          onSuccess?: (res: { updated: number; blockedSpeakers: number }) => void
+          onSuccess?: (res: {
+            updated: number
+            blockedSpeakers: number
+          }) => void
           onSettled?: () => void
         },
       ) => {
