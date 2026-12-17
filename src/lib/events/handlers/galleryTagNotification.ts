@@ -19,12 +19,15 @@ export async function handleGalleryTagNotification(
   let failureCount = 0
   const errors: Array<{ speaker: string; error: string }> = []
 
+  const actorId = metadata.taggedBy
   // Process speakers in batches with limited concurrency
   const BATCH_SIZE = GALLERY_CONSTANTS.NOTIFICATION.EMAIL_CONCURRENCY
   const speakersWithEmail = speakers.filter((speaker) => {
+    if (actorId && speaker._id === actorId) {
+      return false
+    }
     if (!speaker.email) {
       logger.warn('Speaker has no email address, skipping notification', {
-        speakerName: speaker.name,
         speakerId: speaker._id,
       })
       return false
@@ -46,14 +49,12 @@ export async function handleGalleryTagNotification(
 
         if (result.success) {
           logger.info('Gallery tag notification sent', {
-            speakerName: speaker.name,
             emailId: result.emailId,
             speakerId: speaker._id,
           })
           return { success: true, speaker }
         } else {
           logger.error('Failed to send gallery tag notification', {
-            speakerName: speaker.name,
             error: result.message,
             speakerId: speaker._id,
           })
@@ -67,7 +68,6 @@ export async function handleGalleryTagNotification(
         const errorMessage =
           error instanceof Error ? error.message : 'Unknown error'
         logger.error('Error sending gallery tag notification', {
-          speakerName: speaker.name,
           error: errorMessage,
           speakerId: speaker._id,
         })

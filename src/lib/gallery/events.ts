@@ -19,6 +19,7 @@ import type { GalleryImageWithSpeakers } from './types'
 export async function publishSpeakerTaggedEvent(
   image: GalleryImageWithSpeakers,
   speakerIds: string[],
+  taggedBy?: string,
 ): Promise<void> {
   if (speakerIds.length === 0) {
     return
@@ -79,7 +80,7 @@ export async function publishSpeakerTaggedEvent(
       speakers: fullSpeakers,
       metadata: {
         domain,
-        taggedBy: undefined, // TODO: Add admin user ID from session when available
+        taggedBy,
       },
     }
 

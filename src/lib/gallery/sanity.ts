@@ -157,10 +157,12 @@ export async function updateGalleryImage(
   patch: UpdateGalleryImageInput,
   conferenceId: string,
   _rev: string,
+  actorId?: string,
 ): Promise<GalleryImageResponse> {
   try {
     let originalSpeakerIds: string[] = []
     let untaggedSpeakerIds: string[] = []
+    let allowedSpeakers: string[] = []
     if (patch.speakers !== undefined) {
       const original = await clientReadUncached.fetch<{
         speakers?: Array<{ _ref: string }>
@@ -197,7 +199,7 @@ export async function updateGalleryImage(
       // Filter out speakers who have previously untagged themselves from this image.
       // This respects user privacy choices - once a speaker untags themselves,
       // they cannot be re-tagged in that photo (GDPR "right to object").
-      const allowedSpeakers = requestedSpeakers.filter(
+      allowedSpeakers = requestedSpeakers.filter(
         (speakerId) => !untaggedSpeakerIds.includes(speakerId),
       )
 
@@ -262,12 +264,14 @@ export async function updateGalleryImage(
     const image = await getGalleryImage(updated._id, conferenceId)
 
     if (image && patch.speakers !== undefined && patch.notifySpeakers) {
-      const newSpeakerIds = patch.speakers.filter(
+      // Only notify speakers that were actually allowed (never re-notify
+      // speakers who previously untagged themselves).
+      const newSpeakerIds = allowedSpeakers.filter(
         (id) => !originalSpeakerIds.includes(id),
       )
 
       if (newSpeakerIds.length > 0) {
-        await publishSpeakerTaggedEvent(image, newSpeakerIds)
+        await publishSpeakerTaggedEvent(image, newSpeakerIds, actorId)
       }
     }
 

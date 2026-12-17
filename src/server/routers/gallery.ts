@@ -183,7 +183,7 @@ export const galleryRouter = router({
 
     update: adminProcedure
       .input(galleryImageUpdateSchema)
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
         try {
           const { id, ...updateData } = input
           // Guard before fetch: the album is checked before the photo is read.
@@ -209,6 +209,7 @@ export const galleryRouter = router({
             updateData,
             conferenceId,
             _rev,
+            ctx.speaker._id,
           )
           if (!res.image) {
             throw new TRPCError({

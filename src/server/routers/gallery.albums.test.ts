@@ -156,6 +156,7 @@ describe('a foreign album is refused like a missing one, before any fetch', () =
       expect.objectContaining({ folder: 'folder-1' }),
       CONFERENCE_ID,
       'r1',
+      'sp-1',
     )
     expect(f.expireGalleryCaches).toHaveBeenCalledWith(CONFERENCE_ID)
   })
