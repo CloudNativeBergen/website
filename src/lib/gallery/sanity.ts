@@ -261,13 +261,17 @@ export async function updateGalleryImage(
 
     const image = await getGalleryImage(updated._id, conferenceId)
 
-    if (image && patch.speakers !== undefined && patch.notifySpeakers) {
+    if (image && patch.speakers !== undefined) {
       const newSpeakerIds = patch.speakers.filter(
         (id) => !originalSpeakerIds.includes(id),
       )
 
       if (newSpeakerIds.length > 0) {
-        await publishSpeakerTaggedEvent(image, newSpeakerIds)
+        // Always emit for the in-app notification hub; email is opt-in via
+        // `patch.notifySpeakers` and deduplicated per speaker per conference.
+        await publishSpeakerTaggedEvent(image, newSpeakerIds, {
+          sendEmail: Boolean(patch.notifySpeakers),
+        })
       }
     }
 

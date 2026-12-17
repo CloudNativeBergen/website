@@ -70,6 +70,8 @@ export interface GallerySpeakerTaggedEvent {
   metadata: {
     domain: string
     taggedBy?: string
+    /** When false, only the in-app notification hub is notified (no email). */
+    sendEmail?: boolean
   }
 }
 
