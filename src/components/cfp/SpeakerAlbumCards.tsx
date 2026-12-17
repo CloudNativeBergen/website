@@ -146,7 +146,7 @@ export function SpeakerAlbumCards({
                 </div>
                 <div className="px-3 py-2">
                   <p className="flex items-center gap-1 truncate text-sm font-medium text-gray-900 dark:text-white">
-                    {album._id === SPEAKER_TAGGED_ALBUM && (
+                    {album._id === 'tagged' && (
                       <TagIcon
                         className="size-3.5 shrink-0 text-brand-cloud-blue dark:text-blue-400"
                         aria-hidden="true"
