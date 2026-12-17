@@ -198,7 +198,11 @@ describe('speaker dashboard albums (PRD test 3)', () => {
     )
 
   it('a speaker without an accepted talk sees public albums only', async () => {
-    expect(await albumCounts('sp-c')).toEqual({ 'f-pub': 1, none: 1 })
+    expect(await albumCounts('sp-c')).toEqual({
+      tagged: 1,
+      'f-pub': 1,
+      none: 1,
+    })
     expect(
       ids(
         await getSpeakerAlbumPhotos('sp-c', C, 'f-spk', {
@@ -219,6 +223,7 @@ describe('speaker dashboard albums (PRD test 3)', () => {
 
   it('an accepted speaker sees speakers albums and only their own tagged photos', async () => {
     expect(await albumCounts('sp-a')).toEqual({
+      tagged: 4,
       'f-pub': 1,
       'f-spk': 1,
       'f-tag': 1,
@@ -373,14 +378,14 @@ describe('fail closed on odd data', () => {
     })
     expect(
       (await getSpeakerAlbums('sp-c', C)).map((a) => a._id).sort(),
-    ).toEqual(['f-pub', 'none'])
+    ).toEqual(['f-pub', 'none', 'tagged'])
   })
 
   it('a failed accepted-status read counts as NOT accepted', async () => {
     h.failTalks = true
     expect(
       (await getSpeakerAlbums('sp-a', C)).map((a) => a._id).sort(),
-    ).toEqual(['f-pub', 'none'])
+    ).toEqual(['f-pub', 'none', 'tagged'])
     expect(
       ids(
         await getSpeakerAlbumPhotos('sp-a', C, 'f-tag', {

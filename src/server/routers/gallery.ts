@@ -35,6 +35,7 @@ import {
   moveGalleryImages,
   readGalleryImagesInConference,
   setGalleryImagesFeatured,
+  SPEAKER_TAGGED_ALBUM,
   updateGalleryFolder,
 } from '@/lib/gallery/folders'
 import {
@@ -459,7 +460,7 @@ export const galleryRouter = router({
       ) {
         throw notFound()
       }
-      if (input.album !== 'none') {
+      if (input.album !== 'none' && input.album !== SPEAKER_TAGGED_ALBUM) {
         const tenant = await getGalleryFolderTenant(input.album)
         if (tenant?.conferenceId !== input.edition) {
           throw notFound()

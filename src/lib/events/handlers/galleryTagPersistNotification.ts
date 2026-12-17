@@ -22,11 +22,11 @@ export async function handleGalleryTagPersistNotification(
 ): Promise<void> {
   const conferenceId = event.conference._id
   const actorId = event.metadata.taggedBy
-  // A photo in a non-public album is never on the public gallery: link to
-  // the speaker dashboard, where its album is shown (#2263).
+  // A photo in a non-public album is never on the public gallery: deep-link to
+  // the speaker dashboard's "Photos of you" album on that photo (#2263).
   const link = isPublicPhoto(event.image)
     ? `/#gallery?img=${event.image._id}`
-    : '/cfp/list'
+    : `/cfp/list?edition=${encodeURIComponent(conferenceId)}&album=tagged&img=${encodeURIComponent(event.image._id)}`
 
   // De-duplicate by speaker id and skip the actor (if known — a speaker who
   // tags themselves does not need to be told about it).

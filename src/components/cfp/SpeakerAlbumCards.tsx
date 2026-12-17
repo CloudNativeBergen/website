@@ -1,11 +1,11 @@
 'use client'
 
 import { useState } from 'react'
-import { PhotoIcon } from '@heroicons/react/24/outline'
+import { PhotoIcon, TagIcon } from '@heroicons/react/24/outline'
 import { GalleryModal } from '@/components/GalleryModal'
 import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
 import { galleryImageSrc } from '@/lib/sanity/client'
-import type { SpeakerAlbum } from '@/lib/gallery/folders'
+import { SPEAKER_TAGGED_ALBUM, type SpeakerAlbum } from '@/lib/gallery/folders'
 
 /** The loaded pages of one album. */
 export interface SpeakerAlbumPhotos {
@@ -26,6 +26,10 @@ interface SpeakerAlbumCardsProps {
   onImageUpdated?: () => void
   error?: string | null
   onRetry?: () => void
+  /** Deep-linked album id to open on mount (e.g. from a tag notification). */
+  initialAlbumId?: string | null
+  /** Deep-linked image id to focus when `initialAlbumId` opens. */
+  initialImageId?: string | null
 }
 
 export function SpeakerAlbumCards({
@@ -37,11 +41,24 @@ export function SpeakerAlbumCards({
   onImageUpdated,
   error,
   onRetry,
+  initialAlbumId = null,
+  initialImageId = null,
 }: SpeakerAlbumCardsProps) {
-  const [openId, setOpenId] = useState<string | null>(null)
   const visible = albums.filter((a) => a.photoCount > 0)
+  const [openId, setOpenId] = useState<string | null>(() =>
+    initialAlbumId && visible.some((a) => a._id === initialAlbumId)
+      ? initialAlbumId
+      : null,
+  )
   const open = openId ? albums.find((a) => a._id === openId) : undefined
   const openPhotos = openId ? photos[openId] : undefined
+  const initialIndex =
+    openPhotos && initialImageId && openId === initialAlbumId
+      ? Math.max(
+          0,
+          openPhotos.images.findIndex((img) => img._id === initialImageId),
+        )
+      : 0
 
   if (visible.length === 0) {
     return (
@@ -128,8 +145,14 @@ export function SpeakerAlbumCards({
                   )}
                 </div>
                 <div className="px-3 py-2">
-                  <p className="truncate text-sm font-medium text-gray-900 dark:text-white">
-                    {name}
+                  <p className="flex items-center gap-1 truncate text-sm font-medium text-gray-900 dark:text-white">
+                    {album._id === SPEAKER_TAGGED_ALBUM && (
+                      <TagIcon
+                        className="size-3.5 shrink-0 text-brand-cloud-blue dark:text-blue-400"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="truncate">{name}</span>
                   </p>
                   <p className="text-xs text-gray-500 dark:text-gray-400">
                     {album.photoCount}{' '}
@@ -147,6 +170,7 @@ export function SpeakerAlbumCards({
           isOpen
           onClose={() => setOpenId(null)}
           images={openPhotos.images}
+          initialIndex={initialIndex}
           albumVisibility={open.visibility}
           totalCount={open.photoCount}
           hasMore={openPhotos.hasMore}
