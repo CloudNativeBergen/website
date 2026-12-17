@@ -235,11 +235,13 @@ export interface SpeakerAlbum {
   cover: GalleryImageWithSpeakers | null
 }
 
+/** Virtual album id for "Photos of you" (all visible photos the speaker is tagged in). */
+export const SPEAKER_TAGGED_ALBUM = 'tagged'
+
 /**
- * The albums a speaker may see in one conference, in creation order, then
- * unfiled. Only albums with at least one visible photo. `isAccepted` is
- * computed server-side. The optional `accepted` only passes on a value the
- * caller already got from `isAcceptedSpeaker`; never wire it to client input.
+ * The albums a speaker may see in one conference: "Photos of you" first (when
+ * the speaker is tagged in at least one visible photo), then albums in creation
+ * order, then unfiled. Only albums with at least one visible photo.
  */
 export async function getSpeakerAlbums(
   speakerId: string,
@@ -253,11 +255,16 @@ export async function getSpeakerAlbums(
   // $conferenceId`; closed by each use below. SPEAKER_VISIBLE is a constant.
   const visible = `*[_type == "imageGallery" && conference._ref == $conferenceId && ${SPEAKER_VISIBLE}`
   const result = await clientReadUncached.fetch<{
+    tagged: { photoCount: number; cover: GalleryImageWithSpeakers | null }
     folders: SpeakerAlbum[] | null
     unfiled: { photoCount: number; cover: GalleryImageWithSpeakers | null }
   }>(
     // groq-global-scoped: every root filter carries `conference._ref == $conferenceId`.
     `{
+      "tagged": {
+        "photoCount": count(${visible} && $speakerId in speakers[]._ref]),
+        "cover": ${visible} && $speakerId in speakers[]._ref] | order(date asc, _id asc)[0]{ ${ALBUM_PHOTO_FIELDS} }
+      },
       "folders": *[_type == "galleryFolder" && conference._ref == $conferenceId] | order(_createdAt asc) {
         _id, name, visibility,
         "photoCount": count(${visible} && folder._ref == ^._id]),
@@ -272,6 +279,12 @@ export async function getSpeakerAlbums(
     { cache: 'no-store' },
   )
   const albums = [
+    {
+      _id: SPEAKER_TAGGED_ALBUM,
+      name: 'Photos of you',
+      visibility: 'tagged' as const,
+      ...(result?.tagged ?? { photoCount: 0, cover: null }),
+    },
     ...(result?.folders ?? []),
     {
       _id: 'none',
@@ -284,8 +297,9 @@ export async function getSpeakerAlbums(
 }
 
 /**
- * One page of an album's photos the speaker may see. `album` is a folder id
- * or `'none'` (unfiled); a foreign folder id simply matches nothing.
+ * One page of an album's photos the speaker may see. `album` is a folder id,
+ * `'none'` (unfiled), or `'tagged'` (all visible photos the speaker is tagged
+ * in); a foreign folder id simply matches nothing.
  */
 export async function getSpeakerAlbumPhotos(
   speakerId: string,
@@ -299,7 +313,9 @@ export async function getSpeakerAlbumPhotos(
       // groq-global-scoped: `conference._ref == $conferenceId` is literal here;
       // SPEAKER_VISIBLE and ALBUM_PHOTO_FIELDS are constants.
       `*[_type == "imageGallery" && conference._ref == $conferenceId && ${SPEAKER_VISIBLE}
-        && (($album == "none" && !defined(folder)) || folder._ref == $album)
+        && (($album == "none" && !defined(folder))
+            || ($album == "tagged" && $speakerId in speakers[]._ref)
+            || folder._ref == $album)
       ] | order(date asc, _id asc) [$offset...$end] { ${ALBUM_PHOTO_FIELDS} }`,
       {
         conferenceId,

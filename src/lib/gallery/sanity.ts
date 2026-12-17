@@ -263,7 +263,7 @@ export async function updateGalleryImage(
 
     const image = await getGalleryImage(updated._id, conferenceId)
 
-    if (image && patch.speakers !== undefined && patch.notifySpeakers) {
+    if (image && patch.speakers !== undefined) {
       // Only notify speakers that were actually allowed (never re-notify
       // speakers who previously untagged themselves).
       const newSpeakerIds = allowedSpeakers.filter(
@@ -271,7 +271,12 @@ export async function updateGalleryImage(
       )
 
       if (newSpeakerIds.length > 0) {
-        await publishSpeakerTaggedEvent(image, newSpeakerIds, actorId)
+        // Always emit for the in-app notification hub; email is opt-in via
+        // `patch.notifySpeakers` and deduplicated per speaker per conference.
+        await publishSpeakerTaggedEvent(image, newSpeakerIds, {
+          taggedBy: actorId,
+          sendEmail: Boolean(patch.notifySpeakers),
+        })
       }
     }
 
@@ -369,7 +374,7 @@ export async function bulkTagGalleryImages(
   if (patchedCount === 0) return { updated: 0, blockedSpeakers }
   await tx.commit()
 
-  if (input.notifySpeakers && firstImageForNewSpeaker.size > 0) {
+  if (firstImageForNewSpeaker.size > 0) {
     // Group newly-tagged speakers by their representative image id and publish
     // one event per representative image (each speaker notified at most once).
     const speakersByImage = new Map<string, string[]>()
@@ -381,7 +386,10 @@ export async function bulkTagGalleryImages(
     for (const [imageId, speakerIds] of speakersByImage) {
       const image = await getGalleryImage(imageId, conferenceId)
       if (image) {
-        await publishSpeakerTaggedEvent(image, speakerIds, actorId)
+        await publishSpeakerTaggedEvent(image, speakerIds, {
+          taggedBy: actorId,
+          sendEmail: Boolean(input.notifySpeakers),
+        })
       }
     }
   }

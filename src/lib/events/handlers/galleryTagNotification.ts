@@ -1,11 +1,44 @@
+import { groq } from 'next-sanity'
 import { GallerySpeakerTaggedEvent } from '@/lib/events/types'
 import { sendGalleryTagEmail } from '@/lib/email/gallery'
+import { clientReadUncached } from '@/lib/sanity/client'
 import { logger } from '@/lib/logger'
 import { GALLERY_CONSTANTS } from '@/lib/gallery/constants'
+
+/**
+ * Returns the subset of `speakerIds` that are already tagged in at least one
+ * OTHER photo in the same conference, so we never spam a speaker with repeat
+ * emails when they are tagged in multiple photos.
+ */
+async function findPreviouslyTaggedSpeakers(
+  conferenceId: string,
+  excludeImageId: string,
+  speakerIds: string[],
+): Promise<Set<string>> {
+  if (speakerIds.length === 0) return new Set()
+  try {
+    const refs = await clientReadUncached.fetch<string[]>(
+      groq`*[_type == "imageGallery" && conference._ref == $conferenceId && _id != $excludeImageId && count((speakers[]._ref)[@ in $speakerIds]) > 0].speakers[]._ref`,
+      { conferenceId, excludeImageId, speakerIds },
+      { cache: 'no-store' },
+    )
+    return new Set(refs || [])
+  } catch (error) {
+    logger.warn('Could not check previously tagged speakers; proceeding', {
+      conferenceId,
+      error: error instanceof Error ? error.message : 'Unknown error',
+    })
+    return new Set()
+  }
+}
 
 export async function handleGalleryTagNotification(
   event: GallerySpeakerTaggedEvent,
 ): Promise<void> {
+  if (event.metadata.sendEmail === false) {
+    return
+  }
+
   logger.info('Handling gallery speaker tagged event', {
     imageId: event.image._id,
     speakerCount: event.speakers.length,
@@ -14,6 +47,12 @@ export async function handleGalleryTagNotification(
 
   const { image, conference, speakers, metadata } = event
   const { domain } = metadata
+
+  const previouslyTagged = await findPreviouslyTaggedSpeakers(
+    conference._id,
+    image._id,
+    speakers.map((s) => s._id),
+  )
 
   let successCount = 0
   let failureCount = 0
@@ -24,6 +63,13 @@ export async function handleGalleryTagNotification(
   const BATCH_SIZE = GALLERY_CONSTANTS.NOTIFICATION.EMAIL_CONCURRENCY
   const speakersWithEmail = speakers.filter((speaker) => {
     if (actorId && speaker._id === actorId) {
+      return false
+    }
+    if (previouslyTagged.has(speaker._id)) {
+      logger.info('Skipping repeat gallery tag email for speaker', {
+        speakerId: speaker._id,
+        conferenceId: conference._id,
+      })
       return false
     }
     if (!speaker.email) {

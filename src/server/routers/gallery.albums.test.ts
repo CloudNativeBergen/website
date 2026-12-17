@@ -37,6 +37,7 @@ const f = {
   expireGalleryCaches: vi.fn() as LooseAsyncMock,
   isSpeakerEdition: vi.fn() as LooseAsyncMock,
   getSpeakerAlbumPhotos: vi.fn() as LooseAsyncMock,
+  SPEAKER_TAGGED_ALBUM: 'tagged',
 }
 vi.mock('@/lib/gallery/folders', () => ({
   getGalleryFolderTenant: (...a: unknown[]) => f.getGalleryFolderTenant(...a),
@@ -52,6 +53,7 @@ vi.mock('@/lib/gallery/folders', () => ({
   expireGalleryCaches: (...a: unknown[]) => f.expireGalleryCaches(...a),
   isSpeakerEdition: (...a: unknown[]) => f.isSpeakerEdition(...a),
   getSpeakerAlbumPhotos: (...a: unknown[]) => f.getSpeakerAlbumPhotos(...a),
+  SPEAKER_TAGGED_ALBUM: 'tagged',
 }))
 
 vi.mock('@/lib/gallery/editions', () => ({

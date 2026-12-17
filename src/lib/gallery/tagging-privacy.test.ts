@@ -73,7 +73,7 @@ describe('updateGalleryImage tagging privacy', () => {
     expect(publishMock).toHaveBeenCalledWith(
       expect.objectContaining({ _id: 'img-1' }),
       ['sp-new'],
-      'sp-actor',
+      { taggedBy: 'sp-actor', sendEmail: true },
     )
   })
 
@@ -146,12 +146,12 @@ describe('bulkTagGalleryImages', () => {
     expect(publishMock).toHaveBeenCalledWith(
       expect.objectContaining({ _id: 'img-1' }),
       ['sp-new'],
-      'sp-actor',
+      { taggedBy: 'sp-actor', sendEmail: true },
     )
     expect(publishMock).toHaveBeenCalledWith(
       expect.objectContaining({ _id: 'img-2' }),
       ['sp-existing', 'sp-opted-out'],
-      'sp-actor',
+      { taggedBy: 'sp-actor', sendEmail: true },
     )
   })
 })

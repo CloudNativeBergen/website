@@ -134,7 +134,7 @@ export function ImageMetadataModal({
       setCrop(null)
     }
     setSpeakerQuery('')
-    setNotifySpeakers(true)
+    setNotifySpeakers(false)
   }, [singleImage, isOpen, isBulkMode])
 
   useEffect(() => {
@@ -647,14 +647,13 @@ export function ImageMetadataModal({
                     className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-600 dark:border-gray-600 dark:bg-gray-700 dark:text-indigo-500 dark:focus:ring-indigo-500"
                   />
                   <span className="ml-2 text-sm text-gray-700 dark:text-gray-300">
-                    Send email notification to{' '}
+                    Also send email notification to{' '}
                     {isBulkMode ? 'tagged' : 'newly tagged'} speakers
                   </span>
                 </label>
                 <p className="mt-1 ml-6 text-xs text-gray-500 dark:text-gray-400">
-                  {isBulkMode
-                    ? 'Speakers will receive one email notification for this batch'
-                    : 'Speakers will receive an email letting them know they appear in this photo'}
+                  Speakers always receive an in-app notification. Emails are
+                  only sent once per speaker per conference.
                 </p>
               </div>
             )}

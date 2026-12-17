@@ -109,7 +109,9 @@ describe('gallery tag persistence — private albums link to the dashboard (#226
     'a photo in a %s album links to /cfp/list, never the public gallery',
     async (visibility) => {
       await handleGalleryTagPersistNotification(withFolder(visibility))
-      expect(lastItems()[0].link).toBe('/cfp/list')
+      expect(lastItems()[0].link).toBe(
+        '/cfp/list?edition=conf-1&album=tagged&img=img-1',
+      )
     },
   )
 
@@ -125,6 +127,8 @@ describe('gallery tag persistence — private albums link to the dashboard (#226
     const event = withFolder(null)
     ;(event.image as { hasFolder?: boolean }).hasFolder = true
     await handleGalleryTagPersistNotification(event)
-    expect(lastItems()[0].link).toBe('/cfp/list')
+    expect(lastItems()[0].link).toBe(
+      '/cfp/list?edition=conf-1&album=tagged&img=img-1',
+    )
   })
 })

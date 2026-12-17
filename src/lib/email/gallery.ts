@@ -32,10 +32,10 @@ export async function sendGalleryTagEmail(
   try {
     const { speaker, image, conference } = request
     const eventUrl = conferenceBaseUrl(conference)
-    // A private-album photo links to the dashboard, never the public gallery.
+    // A private-album photo links to the dashboard's "Photos of you" on that photo.
     const galleryUrl = isPublicPhoto(image)
       ? buildGalleryImageUrl(eventUrl, image._id)
-      : `${eventUrl}/cfp/list`
+      : `${eventUrl}/cfp/list?edition=${encodeURIComponent(conference._id)}&album=tagged&img=${encodeURIComponent(image._id)}`
 
     // Skip email sending in development mode
     if (process.env.NODE_ENV === 'development') {

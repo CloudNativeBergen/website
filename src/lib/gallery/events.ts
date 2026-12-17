@@ -19,7 +19,7 @@ import type { GalleryImageWithSpeakers } from './types'
 export async function publishSpeakerTaggedEvent(
   image: GalleryImageWithSpeakers,
   speakerIds: string[],
-  taggedBy?: string,
+  options?: { taggedBy?: string; sendEmail?: boolean },
 ): Promise<void> {
   if (speakerIds.length === 0) {
     return
@@ -80,7 +80,8 @@ export async function publishSpeakerTaggedEvent(
       speakers: fullSpeakers,
       metadata: {
         domain,
-        taggedBy,
+        taggedBy: options?.taggedBy,
+        sendEmail: options?.sendEmail ?? true,
       },
     }
 

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { api } from '@/lib/trpc/client'
 import type { SpeakerAlbum } from '@/lib/gallery/folders'
 import { SpeakerAlbumCards } from './SpeakerAlbumCards'
@@ -20,8 +20,19 @@ export function SpeakerAlbums({
   conferenceName,
 }: SpeakerAlbumsProps) {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const utils = api.useUtils()
-  const [album, setAlbum] = useState<string | null>(null)
+
+  const deepLinkedEdition = searchParams?.get('edition')
+  const deepLinkedAlbum =
+    deepLinkedEdition === edition ? searchParams?.get('album') : null
+  const initialAlbumId =
+    deepLinkedAlbum && albums.some((a) => a._id === deepLinkedAlbum)
+      ? deepLinkedAlbum
+      : null
+  const initialImageId = initialAlbumId ? searchParams?.get('img') : null
+
+  const [album, setAlbum] = useState<string | null>(initialAlbumId)
   const query = api.gallery.speakerAlbumPhotos.useInfiniteQuery(
     { edition, album: album ?? 'none' },
     {
@@ -69,6 +80,8 @@ export function SpeakerAlbums({
         query.isError && !query.data && !emptied ? query.error.message : null
       }
       onRetry={() => void query.refetch()}
+      initialAlbumId={initialAlbumId}
+      initialImageId={initialImageId}
     />
   )
 }
