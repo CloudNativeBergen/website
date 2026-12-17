@@ -333,6 +333,7 @@ export async function bulkTagGalleryImages(
   // at most one notification for the whole bulk operation.
   const firstImageForNewSpeaker = new Map<string, string>()
 
+  let patchedCount = 0
   const tx = clientWrite.transaction()
   for (const doc of docs) {
     const existingIds = (doc.speakers || []).map((s) => s._ref)
@@ -361,9 +362,11 @@ export async function bulkTagGalleryImages(
 
     if (Object.keys(patch).length > 0) {
       tx.patch(doc._id, (p) => p.ifRevisionId(doc._rev).set(patch))
+      patchedCount++
     }
   }
 
+  if (patchedCount === 0) return { updated: 0, blockedSpeakers }
   await tx.commit()
 
   if (input.notifySpeakers && firstImageForNewSpeaker.size > 0) {

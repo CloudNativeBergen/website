@@ -124,13 +124,18 @@ export const galleryImageFeatureBulkSchema = z.object({
   featured: z.boolean(),
 })
 
-export const galleryImageTagBulkSchema = z.object({
-  ids: imageIds,
-  speakers: z.array(z.string().min(1)).default([]),
-  photographer: z.string().min(1).optional(),
-  location: z.string().min(1).optional(),
-  notifySpeakers: z.boolean().optional().default(false),
-})
+export const galleryImageTagBulkSchema = z
+  .object({
+    ids: imageIds,
+    speakers: z.array(z.string().min(1).max(200)).max(50).default([]),
+    photographer: z.string().min(1).max(200).optional(),
+    location: z.string().min(1).max(200).optional(),
+    notifySpeakers: z.boolean().optional().default(false),
+  })
+  .refine(
+    (v) => v.speakers.length > 0 || !!v.photographer || !!v.location,
+    'Provide at least one field to update',
+  )
 
 /**
  * One page of a speaker dashboard album. `edition` is checked on the server

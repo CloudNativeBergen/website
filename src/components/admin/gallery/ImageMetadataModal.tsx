@@ -690,8 +690,9 @@ export function ImageMetadataModal({
                   type="button"
                   variant="secondary"
                   size="md"
-                  disabled={!hasPrev || isSubmitting}
+                  disabled={!hasPrev || isSubmitting || isDirty}
                   onClick={() => onNavigate('prev')}
+                  title={isDirty ? 'Save or discard changes first' : undefined}
                   aria-label="Previous image"
                 >
                   <ChevronLeftIcon className="size-4" aria-hidden="true" />
@@ -701,8 +702,9 @@ export function ImageMetadataModal({
                   type="button"
                   variant="secondary"
                   size="md"
-                  disabled={!hasNext || isSubmitting}
+                  disabled={!hasNext || isSubmitting || isDirty}
                   onClick={() => onNavigate('next')}
+                  title={isDirty ? 'Save or discard changes first' : undefined}
                   aria-label="Next image"
                 >
                   Next

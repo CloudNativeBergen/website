@@ -349,22 +349,40 @@ export const galleryRouter = router({
     tagBulk: adminProcedure
       .input(galleryImageTagBulkSchema)
       .mutation(async ({ input, ctx }) => {
-        const conferenceId = await resolveConferenceId()
-        const found = await requireImagesInConference(input.ids, conferenceId)
-        if (input.speakers.length > 0) {
-          await requireSpeakersInCurrentOrg(input.speakers)
+        try {
+          const conferenceId = await resolveConferenceId()
+          const found = await requireImagesInConference(input.ids, conferenceId)
+          if (input.speakers.length > 0) {
+            await requireSpeakersInCurrentOrg(input.speakers)
+          }
+          return await bulkTagGalleryImages(
+            found.map((f) => f._id),
+            {
+              speakers: input.speakers,
+              photographer: input.photographer,
+              location: input.location,
+              notifySpeakers: input.notifySpeakers,
+            },
+            conferenceId,
+            ctx.speaker._id,
+          )
+        } catch (error) {
+          if (error instanceof TRPCError) throw error
+          const status = (error as { statusCode?: number })?.statusCode
+          if (status === 409) {
+            throw new TRPCError({
+              code: 'CONFLICT',
+              message:
+                'One or more photos were modified concurrently. Refresh and try again.',
+              cause: error,
+            })
+          }
+          throw new TRPCError({
+            code: 'INTERNAL_SERVER_ERROR',
+            message: 'Failed to bulk update gallery images',
+            cause: error,
+          })
         }
-        return bulkTagGalleryImages(
-          found.map((f) => f._id),
-          {
-            speakers: input.speakers,
-            photographer: input.photographer,
-            location: input.location,
-            notifySpeakers: input.notifySpeakers,
-          },
-          conferenceId,
-          ctx.speaker._id,
-        )
       }),
 
     /**
