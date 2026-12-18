@@ -193,6 +193,7 @@
       "browserslist": "^4.28.7",
       "dompurify": "^3.4.13",
       "fast-uri@3": "^3.1.6",
+      "graphql": "16.14.2",
       "jest-runtime": "30.4.2",
       "joi@17": "^17.13.6",
       "joi@18": "^18.2.5",
