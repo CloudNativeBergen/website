@@ -97,6 +97,8 @@ export default defineType({
             title: 'Session Feedback Flagged',
             value: 'session_feedback_flagged',
           },
+          // An organizer issued a speaker or organizer badge to this recipient.
+          { title: 'Badge Issued', value: 'badge_issued' },
           { title: 'System', value: 'system' },
         ],
         layout: 'dropdown',

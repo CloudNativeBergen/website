@@ -202,6 +202,7 @@ export const badgeRouter = router({
           centerGraphicSvg: input.centerGraphicSvg,
           conferenceId,
           currentUserEmail: ctx.user.email,
+          actorId: ctx.speaker._id,
           isDevelopment,
         })
 
@@ -262,6 +263,7 @@ export const badgeRouter = router({
             centerGraphicSvg: input.centerGraphicSvg,
             conferenceId,
             currentUserEmail: ctx.user.email,
+            actorId: ctx.speaker._id,
             isDevelopment,
           })
 

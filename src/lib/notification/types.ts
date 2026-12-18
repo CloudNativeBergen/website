@@ -65,6 +65,9 @@ export type NotificationType =
   // only when `flaggedAt` goes from unset to set. Links to `/admin/feedback`.
   // The talk's title, never the comment text. Rendered generically by the hub.
   | 'session_feedback_flagged'
+  // An organizer issued a speaker or organizer OpenBadges 3.0 credential to
+  // this recipient. Links to `/badge/<badgeId>`. Rendered generically by the hub.
+  | 'badge_issued'
   | 'system'
 
 /**

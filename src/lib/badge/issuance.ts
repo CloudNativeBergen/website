@@ -42,6 +42,7 @@ interface IssueBadgeParams {
   speakerId: string
   badgeType: BadgeType
   centerGraphicSvg?: string
+  actorId?: string
   conferenceId: string
   currentUserEmail?: string
   isDevelopment: boolean
@@ -270,6 +271,24 @@ export async function issueBadgeForSpeaker(
 
   if (createError || !badge) {
     return { success: false, error: 'Failed to create badge record' }
+  }
+
+  // Notify recipient in the persistent notification hub (never-fail contract;
+  // actor exclusion skips self-issuance).
+  if (params.actorId !== speaker._id) {
+    const { createNotifications } = await import('@/lib/notification/sanity')
+    const roleLabel = badgeType === 'speaker' ? 'Speaker' : 'Organizer'
+    await createNotifications([
+      {
+        recipientId: speaker._id,
+        conferenceId: conference._id,
+        notificationType: 'badge_issued',
+        title: `You earned a ${roleLabel} Badge`,
+        message: `Your ${roleLabel.toLowerCase()} badge for ${conference.title} is ready to view and share.`,
+        link: `/badge/${badgeId}`,
+        ...(params.actorId ? { actorId: params.actorId } : {}),
+      },
+    ])
   }
 
   return {
