@@ -38,7 +38,8 @@ export async function GET(
       })
     }
 
-    const etag = badgeArtifactETag(badge, 'achievement')
+    // Variant bumped to 'achievement-ld' after adding @context to the response.
+    const etag = badgeArtifactETag(badge, 'achievement-ld')
     const notModified = badgeNotModifiedResponse(request, etag)
     if (notModified) return notModified
 

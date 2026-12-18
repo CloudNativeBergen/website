@@ -32,9 +32,12 @@ export function generateBadgeSVG(options: BadgeSVGOptions): string {
     options
 
   const badgeTypeText = badgeType === 'speaker' ? 'SPEAKER' : 'ORGANIZER'
-  const topText = escapeXml(
-    conferenceTitle?.toUpperCase() || PLATFORM_NAME.toUpperCase(),
-  )
+  // The year is already shown on the bottom arc (e.g. "OKTOBER 2026"), so strip
+  // any trailing 4-digit year from the title to prevent top-arc text overflow.
+  const rawTitle = (conferenceTitle || PLATFORM_NAME)
+    .replace(/\s+\d{4}\s*$/, '')
+    .trim()
+  const topText = escapeXml(rawTitle.toUpperCase())
   const bottomText = escapeXml(conferenceDate.toUpperCase())
 
   const svg = `<?xml version="1.0" encoding="UTF-8"?>

@@ -880,9 +880,25 @@ export async function verifyCredentialJWT(
   }
 
   try {
-    const { payload, protectedHeader } = await jwtVerify(jwt, publicKeyObj, {
-      algorithms,
-    })
+    const { payload, protectedHeader: verifiedHeader } = await jwtVerify(
+      jwt,
+      publicKeyObj,
+      {
+        algorithms,
+      },
+    )
+
+    let protectedHeader = verifiedHeader as Record<string, unknown> | undefined
+    if (!protectedHeader || !('jwk' in protectedHeader)) {
+      try {
+        const rawHdr = JSON.parse(
+          Buffer.from(jwt.split('.')[0], 'base64url').toString('utf8'),
+        ) as Record<string, unknown>
+        protectedHeader = { ...rawHdr, ...protectedHeader }
+      } catch {
+        // Ignore; jwtVerify already validated the JWS structure
+      }
+    }
 
     if (options?.expectedKid && protectedHeader?.kid !== options.expectedKid) {
       throw new VerificationError(

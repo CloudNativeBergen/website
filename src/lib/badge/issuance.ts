@@ -220,8 +220,9 @@ export async function issueBadgeForSpeaker(
       : {}
 
   // ONE timestamp: the credential's validFrom and the stored issuedAt must be
-  // the same instant (a rebake later reuses issuedAt as validFrom).
-  const issuedAt = getCurrentDateTime()
+  // the same whole-second UTC instant (so JWT nbf === validFrom per OB §8.2.6.1
+  // and a rebake later reuses issuedAt as validFrom).
+  const issuedAt = getCurrentDateTime().replace(/\.\d+Z$/, 'Z')
 
   const { credentialJson, credentialJwt, badgeId, bakedSvg, verificationUrl } =
     await generateBadgeArtifacts(
