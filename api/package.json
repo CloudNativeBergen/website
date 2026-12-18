@@ -16,14 +16,14 @@
     "@graphql-hive/gateway-runtime": "^2.13.1",
     "@graphql-mesh/transport-http": "^1.2.2",
     "@runkonf/tenancy": "workspace:*",
-    "graphql": "16.14.2",
+    "graphql": "16.15.0",
     "jose": "^6.2.14"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261101.1",
     "@graphql-tools/utils": "^13.2.1",
     "@theguild/federation-composition": "^0.27.0",
-    "better-auth": "1.7.14",
+    "better-auth": "1.7.30",
     "groq-js": "2.0.1",
     "miniflare": "5.20261023.3-beta",
     "tsx": "^4.23.15",
