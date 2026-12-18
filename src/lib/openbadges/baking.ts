@@ -32,6 +32,13 @@ export function bakeBadge(
   return bakeDataIntegrityProof(svg, credential)
 }
 
+const EXISTING_CREDENTIAL_RE =
+  /\s*<openbadges:credential\b[^>]*>[\s\S]*?<\/openbadges:credential>|\s*<openbadges:credential\b[^>]*\/>/g
+
+function stripExistingCredentials(svg: string): string {
+  return svg.replace(EXISTING_CREDENTIAL_RE, '')
+}
+
 function bakeJWT(svg: string, jwt: string): string {
   if (!jwt.startsWith('eyJ')) {
     throw new BakingError(
@@ -41,7 +48,8 @@ function bakeJWT(svg: string, jwt: string): string {
   }
 
   try {
-    const svgTagMatch = svg.match(/<svg([^>]*)>/)
+    const cleanedSvg = stripExistingCredentials(svg)
+    const svgTagMatch = cleanedSvg.match(/<svg([^>]*)>/)
     if (!svgTagMatch) {
       throw new BakingError('Cannot parse <svg> tag')
     }
@@ -54,7 +62,7 @@ function bakeJWT(svg: string, jwt: string): string {
     }
 
     const credentialXml = `\n  <openbadges:credential verify="${jwt}"></openbadges:credential>`
-    return svg.replace(svgTagMatch[0], svgTag + credentialXml)
+    return cleanedSvg.replace(svgTagMatch[0], () => svgTag + credentialXml)
   } catch (error) {
     if (error instanceof BakingError) throw error
     throw new BakingError('Failed to bake JWT into SVG', {
@@ -84,7 +92,8 @@ function bakeDataIntegrityProof(
   }
 
   try {
-    const svgTagMatch = svg.match(/<svg([^>]*)>/)
+    const cleanedSvg = stripExistingCredentials(svg)
+    const svgTagMatch = cleanedSvg.match(/<svg([^>]*)>/)
     if (!svgTagMatch) {
       throw new BakingError('Cannot parse <svg> tag')
     }
@@ -116,7 +125,11 @@ ${credentialJson}
   </openbadges:credential>
 `
 
-    return svg.replace(svgTagMatch[0], svgTag + '\n' + credentialTag)
+    // Callback form avoids JS String.replace interpreting `$&`/`$'` in JSON.
+    return cleanedSvg.replace(
+      svgTagMatch[0],
+      () => svgTag + '\n' + credentialTag,
+    )
   } catch (error) {
     if (error instanceof BakingError) throw error
     throw new BakingError('Failed to bake credential into SVG', {
@@ -133,9 +146,9 @@ export function extractBadge(svg: string): SignedCredential | string {
   }
 
   try {
-    // Try OpenBadges 3.0 format: <openbadges:credential>
+    // Try OpenBadges 3.0 format: first <openbadges:credential> element (paired or self-closing)
     const credentialMatch = svg.match(
-      /<openbadges:credential[^>]*>([\s\S]*?)<\/openbadges:credential>/,
+      /<openbadges:credential(\b[^>]*?)(?:\/>|>([\s\S]*?)<\/openbadges:credential>)/,
     )
 
     if (!credentialMatch) {
@@ -144,12 +157,11 @@ export function extractBadge(svg: string): SignedCredential | string {
       })
     }
 
-    // Check for verify attribute (JWT format)
-    const verifyMatch = svg.match(
-      /<openbadges:credential[^>]*\s+verify="([^"]+)"/,
-    )
+    // Check for verify attribute (JWT format) scoped to this first element
+    const attrs = credentialMatch[1] ?? ''
+    const verifyMatch = attrs.match(/\s+verify=(?:"([^"]+)"|'([^']+)')/)
     if (verifyMatch) {
-      return verifyMatch[1]
+      return verifyMatch[1] ?? verifyMatch[2]
     }
 
     // Otherwise extract from CDATA (Data Integrity Proof format). The baked
@@ -157,7 +169,7 @@ export function extractBadge(svg: string): SignedCredential | string {
     // speaker-controlled field held the literal `]]>` (see bake escape). A
     // compliant XML parser concatenates adjacent sections, so we join the
     // contents of ALL sections to recover the exact original signed JSON.
-    const content = credentialMatch[1]
+    const content = credentialMatch[2] ?? ''
     const cdataSections = [...content.matchAll(/<!\[CDATA\[([\s\S]*?)\]\]>/g)]
     const credentialString =
       cdataSections.length > 0

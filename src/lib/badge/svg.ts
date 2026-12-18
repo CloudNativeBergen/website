@@ -18,12 +18,24 @@ export interface BadgeSVGOptions {
   centerGraphicSvg?: string
 }
 
+function escapeXml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&apos;')
+}
+
 export function generateBadgeSVG(options: BadgeSVGOptions): string {
   const { conferenceTitle, conferenceDate, badgeType, centerGraphicSvg } =
     options
 
   const badgeTypeText = badgeType === 'speaker' ? 'SPEAKER' : 'ORGANIZER'
-  const topText = conferenceTitle?.toUpperCase() || PLATFORM_NAME.toUpperCase()
+  const topText = escapeXml(
+    conferenceTitle?.toUpperCase() || PLATFORM_NAME.toUpperCase(),
+  )
+  const bottomText = escapeXml(conferenceDate.toUpperCase())
 
   const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg viewBox="0 0 920 920" fill="none" xmlns="http://www.w3.org/2000/svg" style="width: 100%; height: auto;">
@@ -54,7 +66,7 @@ export function generateBadgeSVG(options: BadgeSVGOptions): string {
 
   <text font-family="Arial, sans-serif" font-size="70" font-weight="600" fill="${COLORS.aqua}" letter-spacing="0">
     <textPath href="#bottomArc" startOffset="50%" text-anchor="middle">
-      ${conferenceDate.toUpperCase()}
+      ${bottomText}
     </textPath>
   </text>
 </svg>`

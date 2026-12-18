@@ -215,6 +215,8 @@ function validateCredentialConfig(config: CredentialConfig): void {
     })
   }
 
+  const DATE_TIME_STAMP_TZ = /(?:Z|[+-]\d{2}:\d{2})$/
+
   if (!config.validFrom || typeof config.validFrom !== 'string') {
     throw new ConfigurationError('validFrom timestamp is required', {
       field: 'validFrom',
@@ -222,28 +224,32 @@ function validateCredentialConfig(config: CredentialConfig): void {
     })
   }
 
-  try {
-    const date = new Date(config.validFrom)
-    if (isNaN(date.getTime())) {
-      throw new Error('Invalid date')
-    }
-  } catch {
+  const validFromDate = new Date(config.validFrom)
+  if (
+    !DATE_TIME_STAMP_TZ.test(config.validFrom) ||
+    isNaN(validFromDate.getTime())
+  ) {
     throw new ConfigurationError(
-      'validFrom must be a valid ISO 8601 timestamp',
+      'validFrom must be a valid ISO 8601 dateTimeStamp with timezone',
       { field: 'validFrom', value: config.validFrom },
     )
   }
 
   if (config.validUntil) {
-    try {
-      const date = new Date(config.validUntil)
-      if (isNaN(date.getTime())) {
-        throw new Error('Invalid date')
-      }
-    } catch {
+    const validUntilDate = new Date(config.validUntil)
+    if (
+      !DATE_TIME_STAMP_TZ.test(config.validUntil) ||
+      isNaN(validUntilDate.getTime())
+    ) {
       throw new ConfigurationError(
-        'validUntil must be a valid ISO 8601 timestamp',
+        'validUntil must be a valid ISO 8601 dateTimeStamp with timezone',
         { field: 'validUntil', value: config.validUntil },
+      )
+    }
+    if (validFromDate.getTime() > validUntilDate.getTime()) {
+      throw new ConfigurationError(
+        'validFrom must be less than or equal to validUntil',
+        { validFrom: config.validFrom, validUntil: config.validUntil },
       )
     }
   }

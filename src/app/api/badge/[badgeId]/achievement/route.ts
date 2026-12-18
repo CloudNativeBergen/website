@@ -81,11 +81,20 @@ export async function GET(
       )
     }
 
-    return NextResponse.json(generateAchievementResponse(achievement), {
+    const achievementDoc = {
+      '@context': badgeAssertion['@context'] ?? [
+        'https://www.w3.org/ns/credentials/v2',
+        'https://purl.imsglobal.org/spec/ob/v3p0/context-3.0.3.json',
+      ],
+      ...generateAchievementResponse(achievement),
+    }
+
+    return NextResponse.json(achievementDoc, {
       status: 200,
       headers: {
         'Content-Type': 'application/ld+json',
         'Cache-Control': BADGE_ARTIFACT_CACHE_CONTROL,
+        'Access-Control-Allow-Origin': '*',
         ETag: etag,
       },
     })

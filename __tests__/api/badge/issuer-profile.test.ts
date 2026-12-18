@@ -76,11 +76,14 @@ describe('GET /api/badge/issuer - Ed25519 verification method', () => {
     expect(response.status).toBe(200)
     const data = await response.json()
 
-    // Two ids for the SAME key: the dereferenceable keys-endpoint URL that new
-    // credentials pin, and the legacy issuer-profile fragment older baked SVGs
-    // pin. Both list controller = issuer id.
-    expect(data.verificationMethod).toHaveLength(2)
-    const [keyDocVm, legacyVm] = data.verificationMethod
+    // RSA JWT key + two ids for the Ed25519 key (dereferenceable keys-endpoint
+    // URL + legacy issuer-profile fragment). All list controller = issuer id.
+    const RSA_KEY_ID = 'https://example.com/api/badge/keys/key-1'
+    expect(data.verificationMethod).toHaveLength(3)
+    const [rsaVm, keyDocVm, legacyVm] = data.verificationMethod
+    expect(rsaVm.id).toBe(RSA_KEY_ID)
+    expect(rsaVm.type).toBe('JsonWebKey')
+    expect(rsaVm.controller).toBe(ISSUER_ID)
     expect(keyDocVm.id).toBe(KEY_DOC_ID)
     expect(keyDocVm.type).toBe('Multikey')
     expect(keyDocVm.controller).toBe(ISSUER_ID)
@@ -89,7 +92,7 @@ describe('GET /api/badge/issuer - Ed25519 verification method', () => {
     expect(legacyVm.id).toBe(LEGACY_VM_ID)
     expect(legacyVm.controller).toBe(ISSUER_ID)
     expect(legacyVm.publicKeyMultibase).toBe(publicKey)
-    expect(data.assertionMethod).toEqual([KEY_DOC_ID, LEGACY_VM_ID])
+    expect(data.assertionMethod).toEqual([RSA_KEY_ID, KEY_DOC_ID, LEGACY_VM_ID])
 
     // RSA JWT key is still served alongside.
     expect(data.publicKey[0].type).toBe('JsonWebKey')
@@ -107,9 +110,10 @@ describe('GET /api/badge/issuer - Ed25519 verification method', () => {
     const data = await response.json()
 
     const { publicKeyMultibase } = await seedToMultikey(seed!)
-    expect(data.verificationMethod[0].publicKeyMultibase).toBe(
-      publicKeyMultibase,
+    const edVm = data.verificationMethod.find(
+      (vm: { id: string }) => vm.id === KEY_DOC_ID,
     )
+    expect(edVm?.publicKeyMultibase).toBe(publicKeyMultibase)
   })
 
   it('omits the Ed25519 VM (but still serves RSA) when neither env is set', async () => {
@@ -120,8 +124,13 @@ describe('GET /api/badge/issuer - Ed25519 verification method', () => {
     expect(response.status).toBe(200)
     const data = await response.json()
 
-    expect(data.verificationMethod).toBeUndefined()
-    expect(data.assertionMethod).toBeUndefined()
+    expect(data.verificationMethod).toHaveLength(1)
+    expect(data.verificationMethod[0].id).toBe(
+      'https://example.com/api/badge/keys/key-1',
+    )
+    expect(data.assertionMethod).toEqual([
+      'https://example.com/api/badge/keys/key-1',
+    ])
     expect(data.publicKey[0].type).toBe('JsonWebKey')
   })
 })

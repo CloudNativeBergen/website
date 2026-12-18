@@ -182,7 +182,8 @@ export async function GET(
           : assertion.issuer
       const proofVm = assertion.proof?.[0]?.verificationMethod
 
-      if (!acceptedEd25519VerificationMethods(issuerId).includes(proofVm)) {
+      const acceptedVms = acceptedEd25519VerificationMethods(issuerId)
+      if (!acceptedVms.includes(proofVm)) {
         outcome = {
           status: 'invalid',
           reason: 'untrusted-verification-method',
@@ -191,6 +192,10 @@ export async function GET(
         outcome = await verifyCredential(
           assertion as Parameters<typeof verifyCredential>[0],
           publicKey,
+          {
+            trustedIssuerId: issuerId,
+            authorizedVerificationMethods: acceptedVms,
+          },
         )
       }
     } catch (error) {

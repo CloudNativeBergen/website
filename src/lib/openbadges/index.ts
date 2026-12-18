@@ -21,12 +21,7 @@ export {
   didKeyToPublicKeyHex,
 } from './keys'
 
-export {
-  hexToBytes,
-  bytesToHex,
-  encodeMultibase,
-  decodeMultibase,
-} from './encoding'
+export { hexToBytes, encodeMultibase, decodeMultibase } from './encoding'
 
 export {
   generateVerificationResponse,

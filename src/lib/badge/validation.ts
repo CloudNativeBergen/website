@@ -4,7 +4,6 @@ import {
   verifyCredentialJWT,
   didKeyToPublicKeyHex,
   decodeMultibase,
-  bytesToHex,
 } from '@/lib/openbadges'
 import type { SignedCredential } from '@/lib/openbadges/types'
 
@@ -436,12 +435,14 @@ async function validateController(
 
   if (verificationMethod.publicKeyMultibase) {
     // Embedded Multikey in the issuer profile (new format): the profile
-    // entry IS the key document, no separate fetch required
+    // entry IS the key document, no separate fetch required. Pass the
+    // multibase string directly; verifyCredential strips the 0xed01 prefix.
     try {
-      const publicKeyBytes = decodeMultibase(
-        verificationMethod.publicKeyMultibase,
-      )
-      publicKeyHex = bytesToHex(publicKeyBytes)
+      const decoded = decodeMultibase(verificationMethod.publicKeyMultibase)
+      if (decoded.length !== 34 || decoded[0] !== 0xed || decoded[1] !== 0x01) {
+        throw new Error('Invalid Ed25519 Multikey prefix or length')
+      }
+      publicKeyHex = verificationMethod.publicKeyMultibase
     } catch {
       controllerIssues.push('Failed to decode publicKeyMultibase')
     }
@@ -464,8 +465,15 @@ async function validateController(
           controllerIssues.push('Missing publicKeyMultibase in key document')
         } else {
           try {
-            const publicKeyBytes = decodeMultibase(keyDoc.publicKeyMultibase)
-            publicKeyHex = bytesToHex(publicKeyBytes)
+            const decoded = decodeMultibase(keyDoc.publicKeyMultibase)
+            if (
+              decoded.length !== 34 ||
+              decoded[0] !== 0xed ||
+              decoded[1] !== 0x01
+            ) {
+              throw new Error('Invalid Ed25519 Multikey prefix or length')
+            }
+            publicKeyHex = keyDoc.publicKeyMultibase
           } catch {
             controllerIssues.push('Failed to decode publicKeyMultibase')
           }

@@ -1,5 +1,5 @@
 import type { Conference } from '@/lib/conference/types'
-import { createPublicKey } from 'crypto'
+import { createPrivateKey, createPublicKey } from 'crypto'
 import { resolveConferenceContact } from '@/lib/email/from'
 import { ed25519VerificationMethodUrl } from '@/lib/badge/verification-method'
 
@@ -149,13 +149,21 @@ export async function createBadgeConfiguration(
     )
   }
 
-  // Validate RSA public key can be parsed
+  // Validate RSA public key can be parsed and matches the private key
   try {
-    createPublicKey(publicKey)
+    const pubJwk = createPublicKey(publicKey).export({ format: 'jwk' })
+    const derivedJwk = createPublicKey(createPrivateKey(privateKey)).export({
+      format: 'jwk',
+    })
+    if (pubJwk.n !== derivedJwk.n || pubJwk.e !== derivedJwk.e) {
+      throw new Error(
+        'BADGE_ISSUER_RSA_PUBLIC_KEY does not match BADGE_ISSUER_RSA_PRIVATE_KEY',
+      )
+    }
   } catch (error) {
     throw new Error(
-      `Invalid RSA public key format: ${error instanceof Error ? error.message : String(error)}. ` +
-        'Ensure BADGE_ISSUER_RSA_PUBLIC_KEY is a valid PEM-encoded RSA public key. ' +
+      `Invalid RSA keypair: ${error instanceof Error ? error.message : String(error)}. ` +
+        'Ensure BADGE_ISSUER_RSA_PUBLIC_KEY is a valid PEM-encoded RSA public key matching BADGE_ISSUER_RSA_PRIVATE_KEY. ' +
         'See: https://github.com/cloudnativebergen/website/blob/main/docs/OPENBADGES_IMPLEMENTATION.md#key-generation',
     )
   }
