@@ -84,8 +84,11 @@ export default async function AdminBadgePage() {
   >()
   speakers.forEach((s) => allSpeakersMap.set(s._id, s))
   organizers?.forEach((o) => {
-    if (!allSpeakersMap.has(o._id)) {
-      allSpeakersMap.set(o._id, { ...o, proposals: [] })
+    const existing = allSpeakersMap.get(o._id)
+    if (existing) {
+      allSpeakersMap.set(o._id, { ...existing, isOrganizer: true })
+    } else {
+      allSpeakersMap.set(o._id, { ...o, isOrganizer: true, proposals: [] })
     }
   })
   const allSpeakers = Array.from(allSpeakersMap.values())
