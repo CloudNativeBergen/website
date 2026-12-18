@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import Link from 'next/link'
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader'
 import { ErrorDisplay } from '@/components/admin/ErrorDisplay'
 import { SkeletonTable } from '@/components/admin/LoadingSkeleton'
@@ -725,7 +726,7 @@ export const DashboardWithStats: Story = {
               { label: 'Sponsors', count: 12, href: '/admin/sponsors' },
               { label: 'Tickets', count: 324, href: '/admin/tickets' },
             ].map((item) => (
-              <a
+              <Link
                 key={item.label}
                 href={item.href}
                 className="flex items-center justify-between rounded-lg border border-gray-200 p-4 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-700/50"
@@ -736,7 +737,7 @@ export const DashboardWithStats: Story = {
                 <span className="text-sm text-gray-500 dark:text-gray-400">
                   {item.count}
                 </span>
-              </a>
+              </Link>
             ))}
           </div>
         </div>

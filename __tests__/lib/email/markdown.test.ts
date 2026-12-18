@@ -97,9 +97,9 @@ describe('portableTextBodyToMarkdown', () => {
         ],
       },
     ]
-    // Library uses underscore style for italic
+    // Library uses asterisk style for italic
     expect(portableTextBodyToMarkdown(blocks)).toBe(
-      'Hello **bold** and _italic_',
+      'Hello **bold** and *italic*',
     )
   })
 
