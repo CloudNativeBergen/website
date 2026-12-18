@@ -322,6 +322,24 @@ describe('OpenBadges 3.0 spec conformance guards', () => {
       expect(svg).not.toContain('&lt;DAYS&gt; 2026')
       expect(svg).toContain('JUNE 1 &amp; 2, 2026')
     })
+
+    it('scales top-arc font-size down for long titles and clamps at 52', () => {
+      const svg24 = generateBadgeSVG({
+        conferenceTitle: 'Cloud Native Days Norway 2026',
+        conferenceYear: '2026',
+        conferenceDate: 'Oktober 2026',
+        badgeType: 'speaker',
+      })
+      expect(svg24).toContain('font-size="63"')
+
+      const svg40 = generateBadgeSVG({
+        conferenceTitle: 'A'.repeat(40),
+        conferenceYear: '2026',
+        conferenceDate: 'Oktober 2026',
+        badgeType: 'speaker',
+      })
+      expect(svg40).toContain('font-size="52"')
+    })
   })
 
   describe('Phase 1-3 integration: timestamps, Multikey SVG validation & achievement @context', () => {

@@ -32,8 +32,12 @@
  *        bare Multikey document, and the credential includes a
  *        `credentialSubject.identifier[]` IdentityObject (email, unhashed) for
  *        displayer ownership matching on import.
+ *   v3 — #2285/#2290. Top-arc SVG strips trailing 4-digit year and scales
+ *        `font-size` down for titles > 20 chars so first/last characters never
+ *        clip past `topArc`; fresh `validFrom` is whole-second UTC so JWT `nbf`
+ *        equals `validFrom` literally.
  */
-export const BADGE_GENERATOR_VERSION = 2
+export const BADGE_GENERATOR_VERSION = 3
 
 /**
  * The effective generator version of a stored badge. Docs baked before the
