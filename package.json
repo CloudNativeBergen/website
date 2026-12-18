@@ -57,7 +57,7 @@
   },
   "browserslist": "defaults, not ie <= 11",
   "dependencies": {
-    "@atproto/api": "0.30.0",
+    "@atproto/api": "0.34.2",
     "@digitalbazaar/data-integrity": "^2.5.0",
     "@digitalbazaar/ed25519-multikey": "^1.3.1",
     "@digitalbazaar/eddsa-rdfc-2022-cryptosuite": "^1.3.0",
@@ -105,7 +105,7 @@
     "html2canvas-pro": "^2.6.8",
     "jose": "^6.3.1",
     "jsonld-signatures": "^11.6.0",
-    "mediabunny": "1.65.0",
+    "mediabunny": "1.66.8",
     "nanoid": "^6.0.2",
     "next": "^16.5.3",
     "next-auth": "5.0.0-beta.32",
