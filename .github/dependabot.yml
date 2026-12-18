@@ -65,19 +65,36 @@ updates:
       - dependency-name: 'web-push'
         update-types: ['version-update:semver-major']
       # graphql-yoga 6 removed `createGraphQLError` (used by packages/tenancy) and
-      # pairs with graphql 17 / @graphql-mesh/transport-http 2. Migrate together
-      # in a dedicated GraphQL major-upgrade PR.
+      # pairs with graphql 17 / @graphql-mesh/transport-http 2. Root package.json
+      # also pins graphql 16.14.2 via pnpm.overrides.graphql (minor bumps break
+      # --frozen-lockfile). Migrate together in a dedicated GraphQL upgrade PR.
       - dependency-name: 'graphql-yoga'
         update-types: ['version-update:semver-major']
       - dependency-name: 'graphql'
-        update-types: ['version-update:semver-major']
+        update-types:
+          ['version-update:semver-major', 'version-update:semver-minor']
       - dependency-name: '@graphql-mesh/transport-http'
         update-types: ['version-update:semver-major']
-      # sanity 7 / @sanity/types 7 is a major Studio/schema upgrade coupled with
-      # next-sanity (see @sanity/client 8 pin above). Migrate in its own PR.
+      # @apollo/subgraph 2.17 removed EntityType/entitiesField/serviceField from
+      # dist/types.js, which @pothos/plugin-federation 4.5.4 still imports
+      # (breaks all 8 subgraphs). Lift once @pothos/plugin-federation updates.
+      - dependency-name: '@apollo/subgraph'
+        update-types:
+          ['version-update:semver-major', 'version-update:semver-minor']
+      # sanity 7 / @sanity/types 7 / @sanity/vision 7 is a major Studio upgrade
+      # coupled with next-sanity (see @sanity/client 8 pin above). Migrate together.
       - dependency-name: 'sanity'
         update-types: ['version-update:semver-major']
       - dependency-name: '@sanity/types'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@sanity/vision'
+        update-types: ['version-update:semver-major']
+      # Storybook 11 removed getFieldValue() used by @storybook/test-runner 0.26.1
+      # and dropped parameters.viewport.defaultViewport. Lift with the move to
+      # @storybook/addon-vitest (#1765).
+      - dependency-name: 'storybook'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@storybook/*'
         update-types: ['version-update:semver-major']
       # @vercel/blob 3 is a major storage SDK upgrade; migrate in its own PR.
       - dependency-name: '@vercel/blob'
