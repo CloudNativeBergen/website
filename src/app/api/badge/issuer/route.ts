@@ -100,6 +100,17 @@ export async function GET(request: Request) {
         ]
       : undefined
 
+    const rsaVerificationMethod = {
+      id: `${baseUrl}/api/badge/keys/key-1`,
+      type: 'JsonWebKey' as const,
+      controller: issuerId,
+      publicKeyJwk: jwk,
+    }
+    const allVerificationMethods = [
+      rsaVerificationMethod,
+      ...(ed25519VerificationMethods ?? []),
+    ]
+
     // Return issuer profile
     // The profile doubles as the controller document for embedded proofs:
     // the DID context is listed first so JSON-LD verifiers can read the
@@ -127,13 +138,12 @@ export async function GET(request: Request) {
         {
           id: `${issuerId}#key-1`,
           type: 'JsonWebKey',
+          controller: issuerId,
           publicKeyJwk: jwk,
         },
       ],
-      ...(ed25519VerificationMethods && {
-        verificationMethod: ed25519VerificationMethods,
-        assertionMethod: ed25519VerificationMethods.map((vm) => vm.id),
-      }),
+      verificationMethod: allVerificationMethods,
+      assertionMethod: allVerificationMethods.map((vm) => vm.id),
     }
 
     return NextResponse.json(issuerProfile, {

@@ -59,8 +59,9 @@ export async function generateBadgeCredential(
 
   const badgeId = options?.badgeId ?? crypto.randomUUID()
   // validFrom is the achievement date. Preserve it verbatim on a rebake; mint
-  // now on a fresh issuance.
-  const issuedAt = options?.validFrom ?? getCurrentDateTime()
+  // now (whole-second UTC so JWT nbf === validFrom per OB §8.2.6.1) on fresh issuance.
+  const issuedAt =
+    options?.validFrom ?? getCurrentDateTime().replace(/\.\d+Z$/, 'Z')
 
   const evidence: Array<{
     id: string

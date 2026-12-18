@@ -52,7 +52,7 @@ export const badgeRouter = router({
       let badgeAssertion
       if (isJWTFormat(badge.badgeJson)) {
         // Legacy badge: badgeJson holds the RS256 JWT credential
-        const { verifyCredentialJWT, TrustAnchorError } =
+        const { verifyCredentialJWT, validateCredential, TrustAnchorError } =
           await import('@/lib/openbadges')
         const publicKey = process.env.BADGE_ISSUER_RSA_PUBLIC_KEY
         if (!publicKey) {
@@ -64,9 +64,9 @@ export const badgeRouter = router({
 
         try {
           badgeAssertion = await verifyCredentialJWT(badge.badgeJson, publicKey)
-          // JWT verification succeeded
+          const structurallyValid = validateCredential(badgeAssertion).valid
           return {
-            valid: true,
+            valid: structurallyValid,
             signatureValid: true,
             credential: badgeAssertion,
             verifiedAt: new Date().toISOString(),
@@ -130,10 +130,16 @@ export const badgeRouter = router({
                 : badgeAssertion.issuer
             const proofVm = badgeAssertion.proof[0]?.verificationMethod
 
-            if (
-              acceptedEd25519VerificationMethods(issuerId).includes(proofVm)
-            ) {
-              const outcome = await verifyCredential(badgeAssertion, publicKey)
+            const acceptedVms = acceptedEd25519VerificationMethods(issuerId)
+            if (acceptedVms.includes(proofVm)) {
+              const outcome = await verifyCredential(
+                badgeAssertion,
+                publicKey,
+                {
+                  trustedIssuerId: issuerId,
+                  authorizedVerificationMethods: acceptedVms,
+                },
+              )
 
               // #859. "We could not evaluate this" is not `signatureValid:
               // false`. An unusable issuer key is our deployment, so fail the

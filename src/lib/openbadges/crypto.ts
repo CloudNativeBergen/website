@@ -25,8 +25,8 @@ import {
   type JWK,
   type JWTPayload,
 } from 'jose'
-import { createPublicKey } from 'crypto'
-import { hexToBytes, bytesToHex } from './encoding'
+import { createPrivateKey, createPublicKey } from 'crypto'
+import { hexToBytes, bytesToHex, decodeMultibase } from './encoding'
 import {
   publicKeyToMultibase,
   didKeyToPublicKeyHex,
@@ -393,9 +393,17 @@ function normalizeTrustAnchor(publicKey: string): string {
  * @param credential - Signed credential with a proof array
  * @param publicKey - Ed25519 public key as 64 hex chars or multibase (z...)
  */
+export interface VerifyCredentialOptions {
+  /** Trusted issuer ID; when set, credential.issuer must match it. */
+  trustedIssuerId?: string
+  /** Authorized verificationMethod IDs for the trusted issuer. */
+  authorizedVerificationMethods?: string[]
+}
+
 export async function verifyCredential(
   credential: SignedCredential,
   publicKey: string,
+  options?: VerifyCredentialOptions,
 ): Promise<VerificationOutcome> {
   // ---------------------------------------------------------------------
   // The trust anchor is OURS. Every failure below this line is a failure to
@@ -473,12 +481,51 @@ export async function verifyCredential(
     )
   }
 
+  // W3C VC-DI-EDDSA §2.2.1 requires z-prefixed base58btc Multibase encoding a
+  // 64-byte Ed25519 signature.
+  if (
+    typeof proof.proofValue !== 'string' ||
+    !proof.proofValue.startsWith('z')
+  ) {
+    return invalid(
+      'malformed-credential',
+      'eddsa-rdfc-2022 proofValue must be a z-prefixed base58btc multibase string',
+    )
+  }
+  try {
+    const sigBytes = decodeMultibase(proof.proofValue)
+    if (sigBytes.length !== 64) {
+      return invalid(
+        'malformed-credential',
+        `Expected 64-byte Ed25519 signature, got ${sigBytes.length} bytes`,
+      )
+    }
+  } catch (error) {
+    return invalid('malformed-credential', errorMessage(error))
+  }
+
   try {
     const issuerId =
       typeof credential.issuer === 'object'
         ? credential.issuer.id
         : (credential.issuer as string)
     const verificationMethodId = proof.verificationMethod
+
+    if (options?.trustedIssuerId && issuerId !== options.trustedIssuerId) {
+      return invalid(
+        'untrusted-verification-method',
+        `Credential issuer ${String(issuerId)} does not match trusted issuer ${options.trustedIssuerId}`,
+      )
+    }
+    if (
+      options?.authorizedVerificationMethods &&
+      !options.authorizedVerificationMethods.includes(verificationMethodId)
+    ) {
+      return invalid(
+        'untrusted-verification-method',
+        `Verification method ${String(verificationMethodId)} is not authorized for this issuer`,
+      )
+    }
 
     const staticDocuments = new Map<string, Record<string, unknown>>()
     let purpose
@@ -512,11 +559,15 @@ export async function verifyCredential(
       }
       purpose = new jsigs.purposes.AssertionProofPurpose()
     } else {
+      const controllerId = options?.trustedIssuerId ?? issuerId
+      const assertionMethods = options?.authorizedVerificationMethods ?? [
+        verificationMethodId,
+      ]
       staticDocuments.set(verificationMethodId, {
         '@context': 'https://w3id.org/security/multikey/v1',
         id: verificationMethodId,
         type: 'Multikey',
-        controller: issuerId,
+        controller: controllerId,
         publicKeyMultibase: trustedMultibase,
       })
       // Provide the controller document directly: the issuer authorizes the
@@ -524,8 +575,8 @@ export async function verifyCredential(
       // profile served at /api/badge/issuer).
       purpose = new jsigs.purposes.AssertionProofPurpose({
         controller: {
-          id: issuerId,
-          assertionMethod: [verificationMethodId],
+          id: controllerId,
+          assertionMethod: assertionMethods,
         },
       })
     }
@@ -656,9 +707,20 @@ export async function signCredentialJWT(
       privateKey = await importPKCS8(config.privateKey, 'RS256')
       algorithm = 'RS256'
 
-      // Extract public key JWK for header inclusion
+      // Verify supplied public key corresponds to the signing private key
+      const derivedJwk = createPublicKey(
+        createPrivateKey(config.privateKey),
+      ).export({
+        format: 'jwk',
+      }) as JWK
       const publicKeyObj = createPublicKey(config.publicKey)
       publicKeyJwk = publicKeyObj.export({ format: 'jwk' }) as JWK
+
+      if (publicKeyJwk.n !== derivedJwk.n || publicKeyJwk.e !== derivedJwk.e) {
+        throw new ConfigurationError(
+          'RSA public key does not match the configured RSA private key',
+        )
+      }
 
       // Ensure no private key material is exposed
       if (publicKeyJwk && 'd' in publicKeyJwk) {
@@ -743,9 +805,15 @@ export async function signCredentialJWT(
  * @throws {TrustAnchorError} OUR key is unusable, so nothing was evaluated —
  *   callers must answer "temporarily unavailable", never "not verified" (#859)
  */
+export interface VerifyJWTOptions {
+  /** Expected JOSE `kid` header value (e.g. issuer key endpoint URL). */
+  expectedKid?: string
+}
+
 export async function verifyCredentialJWT(
   jwt: string,
   publicKey: string,
+  options?: VerifyJWTOptions,
 ): Promise<Credential> {
   // The key is ours, so a missing one is a failure to evaluate, not a verdict.
   if (!publicKey || typeof publicKey !== 'string') {
@@ -780,6 +848,7 @@ export async function verifyCredentialJWT(
   // stays correct under the suite-wide jose mock (__tests__/mocks/jose.ts,
   // see #866), whose importers accept anything.
   let publicKeyObj: CryptoKey
+  let trustedJwk: JWK
   let algorithms: string[]
   try {
     if (isRSA) {
@@ -790,13 +859,14 @@ export async function verifyCredentialJWT(
           `Expected an RSA public key, got ${String(parsed.asymmetricKeyType)}`,
         )
       }
+      trustedJwk = parsed.export({ format: 'jwk' }) as JWK
       publicKeyObj = await importSPKI(publicKey, 'RS256')
       algorithms = ['RS256']
     } else {
       // Use EdDSA with Ed25519 keys
       validatePublicKey(publicKey)
-      const jwk = publicKeyToJWK(publicKey)
-      publicKeyObj = (await importJWK(jwk, 'EdDSA')) as CryptoKey
+      trustedJwk = publicKeyToJWK(publicKey)
+      publicKeyObj = (await importJWK(trustedJwk, 'EdDSA')) as CryptoKey
       algorithms = ['EdDSA']
     }
   } catch (error) {
@@ -810,9 +880,47 @@ export async function verifyCredentialJWT(
   }
 
   try {
-    const { payload } = await jwtVerify(jwt, publicKeyObj, {
-      algorithms,
-    })
+    const { payload, protectedHeader: verifiedHeader } = await jwtVerify(
+      jwt,
+      publicKeyObj,
+      {
+        algorithms,
+      },
+    )
+
+    let protectedHeader = verifiedHeader as Record<string, unknown> | undefined
+    if (!protectedHeader || !('jwk' in protectedHeader)) {
+      try {
+        const rawHdr = JSON.parse(
+          Buffer.from(jwt.split('.')[0], 'base64url').toString('utf8'),
+        ) as Record<string, unknown>
+        protectedHeader = { ...rawHdr, ...protectedHeader }
+      } catch {
+        // Ignore; jwtVerify already validated the JWS structure
+      }
+    }
+
+    if (options?.expectedKid && protectedHeader?.kid !== options.expectedKid) {
+      throw new VerificationError(
+        `JWT header kid ${String(protectedHeader?.kid)} does not match expected ${options.expectedKid}`,
+      )
+    }
+
+    if (protectedHeader?.jwk && typeof protectedHeader.jwk === 'object') {
+      const hdrJwk = protectedHeader.jwk as JWK
+      const jwkMatches = isRSA
+        ? hdrJwk.kty === 'RSA' &&
+          hdrJwk.n === trustedJwk.n &&
+          hdrJwk.e === trustedJwk.e
+        : hdrJwk.kty === 'OKP' &&
+          hdrJwk.crv === 'Ed25519' &&
+          hdrJwk.x === trustedJwk.x
+      if (!jwkMatches) {
+        throw new VerificationError(
+          'JWT header jwk does not match the trusted issuer public key',
+        )
+      }
+    }
 
     // Per OpenBadges 3.0 spec: credential properties are at top level in payload
     // Validate required OpenBadges credential fields
@@ -823,10 +931,60 @@ export async function verifyCredentialJWT(
       )
     }
 
+    // OB §8.2.6.1 / VC-JOSE-COSE §4.1.2: verify registered JWT claims match
+    // the credential's own fields before stripping them.
+    const cred = payload as JWTPayload & Credential
+    const issuerId =
+      typeof cred.issuer === 'string' ? cred.issuer : cred.issuer?.id
+    if (typeof payload.iss !== 'string' || payload.iss !== issuerId) {
+      throw new VerificationError(
+        'JWT iss claim does not match credential issuer.id',
+        { iss: payload.iss, issuerId },
+      )
+    }
+    if (typeof payload.jti !== 'string' || payload.jti !== cred.id) {
+      throw new VerificationError(
+        'JWT jti claim does not match credential id',
+        { jti: payload.jti, id: cred.id },
+      )
+    }
+    const subjectId = cred.credentialSubject?.id
+    if (typeof payload.sub !== 'string' || payload.sub !== subjectId) {
+      throw new VerificationError(
+        'JWT sub claim does not match credentialSubject.id',
+        { sub: payload.sub, subjectId },
+      )
+    }
+    const validFromMs =
+      typeof cred.validFrom === 'string' ? Date.parse(cred.validFrom) : NaN
+    if (
+      typeof payload.nbf !== 'number' ||
+      Number.isNaN(validFromMs) ||
+      Math.floor(validFromMs / 1000) !== payload.nbf
+    ) {
+      throw new VerificationError(
+        'JWT nbf claim does not match credential validFrom',
+        { nbf: payload.nbf, validFrom: cred.validFrom },
+      )
+    }
+    if (cred.validUntil !== undefined) {
+      const validUntilMs =
+        typeof cred.validUntil === 'string' ? Date.parse(cred.validUntil) : NaN
+      if (
+        typeof payload.exp !== 'number' ||
+        Number.isNaN(validUntilMs) ||
+        Math.floor(validUntilMs / 1000) !== payload.exp
+      ) {
+        throw new VerificationError(
+          'JWT exp claim does not match credential validUntil',
+          { exp: payload.exp, validUntil: cred.validUntil },
+        )
+      }
+    }
+
     // Remove registered JWT claims (iss, jti, sub, iat, exp, nbf, aud) to get clean credential
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { iss, jti, sub, iat, exp, nbf, aud, ...credential } =
-      payload as JWTPayload & Credential
+    const { iss, jti, sub, iat, exp, nbf, aud, ...credential } = cred
 
     return credential
   } catch (error) {
