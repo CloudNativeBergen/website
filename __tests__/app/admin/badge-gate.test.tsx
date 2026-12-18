@@ -50,6 +50,7 @@ vi.mock('@/lib/badge/sanity', () => ({
 vi.mock('@/lib/speaker/sanity', () => ({
   getSpeakers: (...args: unknown[]) => mockGetSpeakers(...args),
   getOrganizers: (...args: unknown[]) => mockGetOrganizers(...args),
+  getOrganizersByConference: (...args: unknown[]) => mockGetOrganizers(...args),
 }))
 
 /** TRIPWIRE: platform standing is pure env and must read no Sanity. */

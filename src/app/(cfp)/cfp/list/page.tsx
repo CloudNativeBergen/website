@@ -165,7 +165,7 @@ export default async function SpeakerDashboard() {
           () => [],
         ),
         getTravelSupport(speakerId, conference._id),
-        clientReadCached.fetch<BadgeRecord[]>(
+        clientReadUncached.fetch<BadgeRecord[]>(
           groq`*[_type == "speakerBadge" && speaker._ref == $speakerId && conference._ref == $conferenceId] | order(issuedAt desc) {
             _id,
             _createdAt,
@@ -181,7 +181,6 @@ export default async function SpeakerDashboard() {
             }
           }`,
           { speakerId, conferenceId: conference._id },
-          { next: { revalidate: 300 } },
         ),
         // The session's own speaker id: the read answers only their talks.
         readSpeakerTalkPhotos(conference._id, speakerId).catch((error) => {

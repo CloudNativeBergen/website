@@ -6,7 +6,7 @@ import { ErrorDisplay, AdminPageHeader } from '@/components/admin'
 import { BadgeManagementClient } from '@/components/admin/BadgeManagementClient'
 import { AcademicCapIcon } from '@heroicons/react/24/outline'
 import { getBadgeStats, listBadgesForConference } from '@/lib/badge/sanity'
-import { getSpeakers, getOrganizers } from '@/lib/speaker'
+import { getSpeakers, getOrganizersByConference } from '@/lib/speaker'
 import { Status, type ProposalExisting } from '@/lib/proposal/types'
 import type { Speaker } from '@/lib/speaker/types'
 
@@ -66,13 +66,10 @@ export default async function AdminBadgePage() {
     console.error('Failed to get speakers:', speakersErr)
   }
 
-  // Also get organizers (who may not have talks) — scoped to the current
-  // conference's organization so a multi-tenant dataset never surfaces another
-  // org's organizers on this page. An unresolvable org now FAILS CLOSED: the
-  // list comes back empty with an error rather than every tenant's organizers.
-  const { speakers: organizers, err: organizersErr } = await getOrganizers(
-    conference.organization?._ref ?? null,
-  )
+  // Also get organizers for THIS conference (matching Settings → Organizers),
+  // rather than org-wide past-edition organizers.
+  const { speakers: organizers, err: organizersErr } =
+    await getOrganizersByConference(conference._id)
   if (organizersErr) {
     console.warn('Could not get organizers:', organizersErr)
   }
