@@ -258,7 +258,8 @@ export function ImageMetadataModal({
       if (!q) return true
       return (
         speaker.name?.toLowerCase().includes(q) ||
-        speaker.title?.toLowerCase().includes(q)
+        speaker.title?.toLowerCase().includes(q) ||
+        speaker.bio?.toLowerCase().includes(q)
       )
     })
   }, [allSpeakers, selectedSpeakers, speakerQuery])

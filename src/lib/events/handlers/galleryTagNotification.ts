@@ -56,7 +56,7 @@ export async function handleGalleryTagNotification(
 
   let successCount = 0
   let failureCount = 0
-  const errors: Array<{ speaker: string; error: string }> = []
+  const errors: Array<{ speakerId: string; error: string }> = []
 
   const actorId = metadata.taggedBy
   // Process speakers in batches with limited concurrency
@@ -135,14 +135,14 @@ export async function handleGalleryTagNotification(
         } else {
           failureCount++
           errors.push({
-            speaker: speaker.name,
+            speakerId: speaker._id,
             error: error || 'Unknown error',
           })
         }
       } else {
         failureCount++
         errors.push({
-          speaker: 'Unknown',
+          speakerId: 'unknown',
           error: result.reason?.message || 'Promise rejected',
         })
       }
