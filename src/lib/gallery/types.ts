@@ -122,6 +122,7 @@ export interface GalleryImageResponse {
 export interface GalleryImageFilter {
   featured?: boolean
   speakerId?: string
+  untagged?: boolean
   limit?: number
   offset?: number
   dateFrom?: string

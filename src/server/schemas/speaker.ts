@@ -169,7 +169,7 @@ export const SpeakerUpdateSchema = SpeakerInputBaseSchema.partial().superRefine(
 export const IdParamSchema = CommonIdParamSchema
 
 export const SpeakerSearchSchema = z.object({
-  query: z.string().min(1, 'Search query is required'),
+  query: z.string().optional().default(''),
   includeFeatured: z.boolean().optional().default(false),
 })
 

@@ -89,6 +89,7 @@ vi.mock('@/lib/trpc/client', () => {
           delete: mutation(),
           toggleFeatured: mutation(),
           update: mutation(),
+          tagBulk: mutation(),
           move: mutation((...a) => m.move(...a)),
           setFeaturedBulk: mutation((...a) => m.featureBulk(...a)),
         },

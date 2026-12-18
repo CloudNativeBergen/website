@@ -13,9 +13,10 @@ import { ImageMetadataModal } from '@/components/admin/gallery/ImageMetadataModa
 import { NotificationProvider } from '@/components/admin/NotificationProvider'
 import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
 
-const { mutate, mutateAsync } = vi.hoisted(() => ({
+const { mutate, mutateAsync, tagBulkMutate } = vi.hoisted(() => ({
   mutate: vi.fn(),
   mutateAsync: vi.fn(),
+  tagBulkMutate: vi.fn(),
 }))
 
 vi.mock('@/lib/trpc/client', () => ({
@@ -27,6 +28,9 @@ vi.mock('@/lib/trpc/client', () => ({
       admin: {
         update: {
           useMutation: () => ({ mutate, mutateAsync }),
+        },
+        tagBulk: {
+          useMutation: () => ({ mutate: tagBulkMutate }),
         },
       },
     },
@@ -47,6 +51,7 @@ afterEach(() => {
   cleanup()
   mutate.mockReset()
   mutateAsync.mockReset()
+  tagBulkMutate.mockReset()
 })
 
 describe('ImageMetadataModal ⌘S (C2)', () => {
@@ -83,11 +88,22 @@ describe('ImageMetadataModal ⌘S (C2)', () => {
 })
 
 describe('ImageMetadataModal bulk update', () => {
-  it('notifies once, after every image has settled', async () => {
-    let finish: (v: unknown) => void = () => {}
-    mutateAsync
-      .mockResolvedValueOnce({})
-      .mockReturnValueOnce(new Promise((r) => (finish = r)))
+  it('calls tagBulk once and notifies once on success', async () => {
+    tagBulkMutate.mockImplementation(
+      (
+        _input: unknown,
+        opts?: {
+          onSuccess?: (res: {
+            updated: number
+            blockedSpeakers: number
+          }) => void
+          onSettled?: () => void
+        },
+      ) => {
+        opts?.onSuccess?.({ updated: 2, blockedSpeakers: 0 })
+        opts?.onSettled?.()
+      },
+    )
     const onUpdate = vi.fn()
     const images = [
       { ...singleImage, _id: 'a' },
@@ -106,14 +122,12 @@ describe('ImageMetadataModal bulk update', () => {
     )
     fireEvent.submit(container.ownerDocument.querySelector('form')!)
 
-    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2))
-    expect(onUpdate).not.toHaveBeenCalled()
-    expect(screen.queryByText(/Successfully updated/)).toBeNull()
-
-    finish({})
-    expect(
-      await screen.findAllByText('Successfully updated 2 images'),
-    ).toHaveLength(1)
+    await waitFor(() => expect(tagBulkMutate).toHaveBeenCalledTimes(1))
+    expect(tagBulkMutate).toHaveBeenCalledWith(
+      expect.objectContaining({ ids: ['a', 'b'] }),
+      expect.anything(),
+    )
+    expect(await screen.findAllByText('Updated 2 images')).toHaveLength(1)
     expect(onUpdate).toHaveBeenCalledTimes(1)
   })
 })

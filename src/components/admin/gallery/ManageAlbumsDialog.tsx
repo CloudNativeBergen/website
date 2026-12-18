@@ -224,9 +224,9 @@ export function ManageAlbumsDialog({
           </div>
           <AdminButton
             type="submit"
-            size="md"
+            size="sm"
             disabled={!canAdd}
-            className="sm:mt-6"
+            className="h-9 sm:mt-6"
           >
             Add album
           </AdminButton>

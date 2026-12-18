@@ -9,6 +9,8 @@ import {
   CameraIcon,
   MapPinIcon,
   CalendarIcon,
+  XMarkIcon,
+  TagIcon,
 } from '@heroicons/react/24/outline'
 import { api } from '@/lib/trpc/client'
 import { useDebounce } from '@/hooks/useDebounce'
@@ -25,6 +27,7 @@ export interface GalleryFilterValues {
   edition?: string
   featured?: boolean
   speakerId?: string
+  untagged?: boolean
   dateFrom?: string
   dateTo?: string
   photographerSearch?: string
@@ -96,6 +99,7 @@ export function GalleryFilters({
     const edition = searchParams.get('edition')
     const featured = searchParams.get('featured')
     const speakerId = searchParams.get('speakerId')
+    const untagged = searchParams.get('untagged')
     const dateFrom = searchParams.get('dateFrom')
     const dateTo = searchParams.get('dateTo')
     const photographer = searchParams.get('photographer')
@@ -107,6 +111,7 @@ export function GalleryFilters({
       featured:
         featured === 'true' ? true : featured === 'false' ? false : undefined,
       speakerId: speakerId || undefined,
+      untagged: untagged === 'true' ? true : undefined,
       dateFrom: dateFrom || undefined,
       dateTo: dateTo || undefined,
       photographerSearch: photographer || undefined,
@@ -141,6 +146,9 @@ export function GalleryFilters({
       }
       if (newFilters.speakerId) {
         params.set('speakerId', newFilters.speakerId)
+      }
+      if (newFilters.untagged) {
+        params.set('untagged', 'true')
       }
       if (newFilters.dateFrom) {
         params.set('dateFrom', newFilters.dateFrom)
@@ -189,10 +197,29 @@ export function GalleryFilters({
     speaker: { _id: string; name: string } | null,
   ) => {
     setSelectedSpeaker(speaker)
-    const newFilters = { ...filters, speakerId: speaker?._id }
+    const newFilters = {
+      ...filters,
+      speakerId: speaker?._id,
+      untagged: speaker ? undefined : filters.untagged,
+    }
     onFiltersChange(newFilters)
     updateURL(newFilters)
     setSpeakerQuery('')
+  }
+
+  const handleUntaggedToggle = () => {
+    const nextUntagged = filters.untagged ? undefined : true
+    if (nextUntagged) {
+      setSelectedSpeaker(null)
+      setSpeakerQuery('')
+    }
+    const newFilters = {
+      ...filters,
+      untagged: nextUntagged,
+      speakerId: nextUntagged ? undefined : filters.speakerId,
+    }
+    onFiltersChange(newFilters)
+    updateURL(newFilters)
   }
 
   const clearSpeakerFilter = () => {
@@ -214,6 +241,7 @@ export function GalleryFilters({
       edition: undefined,
       featured: undefined,
       speakerId: undefined,
+      untagged: undefined,
       dateFrom: undefined,
       dateTo: undefined,
       photographerSearch: undefined,
@@ -228,6 +256,7 @@ export function GalleryFilters({
     filters.edition !== undefined ||
     filters.featured !== undefined ||
     filters.speakerId !== undefined ||
+    filters.untagged !== undefined ||
     filters.dateFrom !== undefined ||
     filters.dateTo !== undefined ||
     filters.photographerSearch !== undefined ||
@@ -264,6 +293,7 @@ export function GalleryFilters({
     filters.edition,
     filters.featured,
     filters.speakerId,
+    filters.untagged,
     filters.dateFrom,
     filters.dateTo,
     filters.photographerSearch,
@@ -321,11 +351,12 @@ export function GalleryFilters({
             <UserIcon className="h-4 w-4 text-gray-400" />
             <span className="max-w-32 truncate">{selectedSpeaker.name}</span>
             <button
+              type="button"
               onClick={clearSpeakerFilter}
-              className="text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+              className="rounded p-0.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
               aria-label="Clear speaker filter"
             >
-              ×
+              <XMarkIcon className="size-4" aria-hidden="true" />
             </button>
           </div>
         ) : (
@@ -370,6 +401,23 @@ export function GalleryFilters({
             </div>
           </Combobox>
         )}
+
+        {/* Untagged Filter */}
+        <button
+          type="button"
+          onClick={handleUntaggedToggle}
+          aria-pressed={!!filters.untagged}
+          className={clsx(
+            'inline-flex h-11 items-center gap-1.5 rounded-md border px-3 text-sm font-medium transition-colors lg:h-9',
+            stacked && 'w-full justify-center',
+            filters.untagged
+              ? 'border-indigo-600 bg-indigo-50 text-indigo-700 dark:border-indigo-500 dark:bg-indigo-500/15 dark:text-indigo-300'
+              : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700',
+          )}
+        >
+          <TagIcon className="size-4" aria-hidden="true" />
+          Untagged
+        </button>
 
         {/* Photographer Filter */}
         <div className={clsx('relative', stacked && 'w-full')}>

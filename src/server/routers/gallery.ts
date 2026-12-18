@@ -22,6 +22,7 @@ import {
   galleryFolderDeleteSchema,
   galleryImageMoveSchema,
   galleryImageFeatureBulkSchema,
+  galleryImageTagBulkSchema,
   speakerAlbumPhotosSchema,
 } from '@/server/schemas/gallery'
 import {
@@ -43,6 +44,7 @@ import {
   getGalleryImageCount,
   getGalleryImageTenant,
   updateGalleryImage,
+  bulkTagGalleryImages,
   deleteGalleryImage,
   untagSpeakerFromImage,
 } from '@/lib/gallery/sanity'
@@ -160,6 +162,7 @@ export const galleryRouter = router({
               ...scope,
               featured: input.featured,
               speakerId: input.speakerId,
+              untagged: input.untagged,
               dateFrom: input.dateFrom,
               dateTo: input.dateTo,
               photographerSearch: input.photographerSearch,
@@ -184,7 +187,7 @@ export const galleryRouter = router({
 
     update: adminProcedure
       .input(galleryImageUpdateSchema)
-      .mutation(async ({ input }) => {
+      .mutation(async ({ input, ctx }) => {
         try {
           const { id, ...updateData } = input
           // Guard before fetch: the album is checked before the photo is read.
@@ -210,6 +213,7 @@ export const galleryRouter = router({
             updateData,
             conferenceId,
             _rev,
+            ctx.speaker._id,
           )
           if (!res.image) {
             throw new TRPCError({
@@ -339,6 +343,50 @@ export const galleryRouter = router({
       }),
 
     /**
+     * Tag speakers (and optionally photographer/location) on many photos in
+     * one transaction. Every photo id must belong to this conference and every
+     * speaker id must belong to this org.
+     */
+    tagBulk: adminProcedure
+      .input(galleryImageTagBulkSchema)
+      .mutation(async ({ input, ctx }) => {
+        try {
+          const conferenceId = await resolveConferenceId()
+          const found = await requireImagesInConference(input.ids, conferenceId)
+          if (input.speakers.length > 0) {
+            await requireSpeakersInCurrentOrg(input.speakers)
+          }
+          return await bulkTagGalleryImages(
+            found.map((f) => f._id),
+            {
+              speakers: input.speakers,
+              photographer: input.photographer,
+              location: input.location,
+              notifySpeakers: input.notifySpeakers,
+            },
+            conferenceId,
+            ctx.speaker._id,
+          )
+        } catch (error) {
+          if (error instanceof TRPCError) throw error
+          const status = (error as { statusCode?: number })?.statusCode
+          if (status === 409) {
+            throw new TRPCError({
+              code: 'CONFLICT',
+              message:
+                'One or more photos were modified concurrently. Refresh and try again.',
+              cause: error,
+            })
+          }
+          throw new TRPCError({
+            code: 'INTERNAL_SERVER_ERROR',
+            message: 'Failed to bulk update gallery images',
+            cause: error,
+          })
+        }
+      }),
+
+    /**
      * The editions an organizer may browse (#1191): the current conference and
      * the organization's previous ones, newest first. The ids are the ONLY
      * selectors `list`/`count` accept as `edition`.
@@ -364,6 +412,7 @@ export const galleryRouter = router({
               ...scope,
               featured: input.featured,
               speakerId: input.speakerId,
+              untagged: input.untagged,
               dateFrom: input.dateFrom,
               dateTo: input.dateTo,
               photographerSearch: input.photographerSearch,

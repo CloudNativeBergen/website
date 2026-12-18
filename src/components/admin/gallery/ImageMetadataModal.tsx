@@ -12,10 +12,16 @@ import {
   XMarkIcon,
   CheckIcon,
   ChevronUpDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  PlusIcon,
 } from '@heroicons/react/24/outline'
 import { api } from '@/lib/trpc/client'
 import { useNotification } from '../NotificationProvider'
-import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
+import type {
+  GalleryImageWithSpeakers,
+  SpeakerReference,
+} from '@/lib/gallery/types'
 import { sanityImage, speakerImageUrl } from '@/lib/sanity/client'
 import { ImageHotspotEditor } from './ImageHotspotEditor'
 import { Input } from '@/components/Form'
@@ -34,7 +40,12 @@ interface ImageMetadataModalProps {
   images?: GalleryImageWithSpeakers[]
   isOpen: boolean
   onClose: () => void
-  onUpdate: (image?: GalleryImageWithSpeakers) => void
+  onUpdate: (image?: GalleryImageWithSpeakers, advance?: boolean) => void
+  onNavigate?: (direction: 'prev' | 'next') => void
+  hasPrev?: boolean
+  hasNext?: boolean
+  recentSpeakers?: SpeakerReference[]
+  onRecentSpeaker?: (speaker: SpeakerReference) => void
 }
 
 export function ImageMetadataModal({
@@ -43,6 +54,11 @@ export function ImageMetadataModal({
   isOpen,
   onClose,
   onUpdate,
+  onNavigate,
+  hasPrev = false,
+  hasNext = false,
+  recentSpeakers = [],
+  onRecentSpeaker,
 }: ImageMetadataModalProps) {
   const isBulkMode = !!images && images.length > 1
   const singleImage =
@@ -60,7 +76,8 @@ export function ImageMetadataModal({
   )
   const [speakerQuery, setSpeakerQuery] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [notifySpeakers, setNotifySpeakers] = useState(false)
+  const [notifySpeakers, setNotifySpeakers] = useState(true)
+  const advanceAfterSaveRef = useRef(false)
   const [hotspot, setHotspot] = useState<{
     x: number
     y: number
@@ -76,18 +93,21 @@ export function ImageMetadataModal({
   const speakerInputRef = useRef<HTMLInputElement>(null)
   const formRef = useRef<HTMLFormElement>(null)
 
-  const { data: searchResults } = api.speaker.admin.search.useQuery(
-    { query: speakerQuery, includeFeatured: true },
+  // Prefetch the conference speaker corpus once when the modal opens and
+  // filter client-side — zero per-keystroke Sanity round-trips.
+  const { data: allSpeakers } = api.speaker.admin.search.useQuery(
+    { query: '', includeFeatured: true },
     {
-      enabled: speakerQuery.length > 0,
+      enabled: isOpen,
+      staleTime: 5 * 60 * 1000,
     },
   )
 
-  // No hook-level callbacks: bulk mode runs one mutateAsync per image and
-  // reports once after all settle; single mode passes its own below.
   const updateMutation = api.gallery.admin.update.useMutation()
+  const tagBulkMutation = api.gallery.admin.tagBulk.useMutation()
 
   useEffect(() => {
+    if (!isOpen) return
     if (singleImage) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Initialize form from image metadata
       setFormData({
@@ -113,8 +133,9 @@ export function ImageMetadataModal({
       setHotspot(null)
       setCrop(null)
     }
+    setSpeakerQuery('')
     setNotifySpeakers(false)
-  }, [singleImage])
+  }, [singleImage, isOpen, isBulkMode])
 
   useEffect(() => {
     if (isOpen) {
@@ -145,62 +166,39 @@ export function ImageMetadataModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsSubmitting(true)
+    const shouldAdvance = advanceAfterSaveRef.current
+    advanceAfterSaveRef.current = false
 
     if (isBulkMode && images) {
-      const results = await Promise.allSettled(
-        images.map((img) => {
-          const existingSpeakerIds = img.speakers.map((s) => s._id)
-          const newSpeakerIds = selectedSpeakers.map((s) => s._id)
-          const mergedSpeakerIds = Array.from(
-            new Set([...existingSpeakerIds, ...newSpeakerIds]),
-          )
-
-          // Build update object with only fields that have values
-          const updateData: {
-            id: string
-            speakers: string[]
-            notifySpeakers: boolean
-            photographer?: string
-            location?: string
-          } = {
-            id: img._id,
-            speakers: mergedSpeakerIds,
-            notifySpeakers,
-          }
-
-          // Add photographer and location if they have values (bulk update)
-          if (formData.photographer) {
-            updateData.photographer = formData.photographer
-          }
-          if (formData.location) {
-            updateData.location = formData.location
-          }
-
-          return updateMutation.mutateAsync(updateData)
-        }),
+      tagBulkMutation.mutate(
+        {
+          ids: images.map((img) => img._id),
+          speakers: selectedSpeakers.map((s) => s._id),
+          notifySpeakers,
+          photographer: formData.photographer || undefined,
+          location: formData.location || undefined,
+        },
+        {
+          onSuccess: ({ updated, blockedSpeakers }) => {
+            showNotification({
+              title: `Updated ${updated} image${updated !== 1 ? 's' : ''}`,
+              message:
+                blockedSpeakers > 0
+                  ? `${blockedSpeakers} speaker tag(s) skipped due to opt-out`
+                  : undefined,
+              type: blockedSpeakers > 0 ? 'warning' : 'success',
+            })
+            onUpdate()
+          },
+          onError: (error) => {
+            showNotification({
+              title: error.message || 'Failed to update images',
+              type: 'error',
+            })
+          },
+          onSettled: () => setIsSubmitting(false),
+        },
       )
-
-      const successCount = results.filter(
-        (r) => r.status === 'fulfilled',
-      ).length
-      const failCount = results.filter((r) => r.status === 'rejected').length
-
-      setIsSubmitting(false)
-      if (failCount === 0) {
-        showNotification({
-          title: `Successfully updated ${successCount} image${successCount !== 1 ? 's' : ''}`,
-          type: 'success',
-        })
-        onUpdate()
-      } else {
-        showNotification({
-          title: `Updated ${successCount} images, ${failCount} failed`,
-          type: failCount === images.length ? 'error' : 'warning',
-        })
-        if (successCount > 0) {
-          onUpdate()
-        }
-      }
     } else if (singleImage) {
       updateMutation.mutate(
         {
@@ -217,7 +215,7 @@ export function ImageMetadataModal({
               title: 'Image updated successfully',
               type: 'success',
             })
-            onUpdate(updatedImage)
+            onUpdate(updatedImage, shouldAdvance)
           },
           onError: (error) => {
             showNotification({
@@ -241,19 +239,38 @@ export function ImageMetadataModal({
     slug?: string
     image?: string
   }) => {
-    if (!selectedSpeakers.find((s) => s._id === speaker._id)) {
-      setSelectedSpeakers((prev) => [
-        ...prev,
-        { ...speaker, slug: speaker.slug || '' },
-      ])
+    const normalized: SpeakerReference = {
+      ...speaker,
+      slug: speaker.slug || '',
     }
+    if (!selectedSpeakers.find((s) => s._id === speaker._id)) {
+      setSelectedSpeakers((prev) => [...prev, normalized])
+    }
+    onRecentSpeaker?.(normalized)
     setSpeakerQuery('')
   }
 
-  const filteredSpeakers =
-    searchResults?.filter(
-      (speaker) => !selectedSpeakers.find((s) => s._id === speaker._id),
-    ) || []
+  const filteredSpeakers = useMemo(() => {
+    if (!allSpeakers) return []
+    const q = speakerQuery.trim().toLowerCase()
+    return allSpeakers.filter((speaker) => {
+      if (selectedSpeakers.some((s) => s._id === speaker._id)) return false
+      if (!q) return true
+      return (
+        speaker.name?.toLowerCase().includes(q) ||
+        speaker.title?.toLowerCase().includes(q) ||
+        speaker.bio?.toLowerCase().includes(q)
+      )
+    })
+  }, [allSpeakers, selectedSpeakers, speakerQuery])
+
+  const availableRecentSpeakers = useMemo(
+    () =>
+      recentSpeakers.filter(
+        (s) => !selectedSpeakers.some((sel) => sel._id === s._id),
+      ),
+    [recentSpeakers, selectedSpeakers],
+  )
 
   // Snapshot the pristine metadata (mirrors the reset effect above) so the
   // dirty-close guard only arms after a real edit.
@@ -382,7 +399,7 @@ export function ImageMetadataModal({
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label
-                    htmlFor="date"
+                    htmlFor="modal-date"
                     className="block text-sm/6 font-medium text-gray-900 dark:text-white"
                   >
                     Date
@@ -390,7 +407,7 @@ export function ImageMetadataModal({
                   <div className="mt-2">
                     <input
                       type="date"
-                      id="date"
+                      id="modal-date"
                       value={extractDateFromISO(formData.date)}
                       onChange={(e) => {
                         const newDate = e.target.value
@@ -401,14 +418,14 @@ export function ImageMetadataModal({
                           date: newDate,
                         }))
                       }}
-                      className="block w-full rounded-md bg-white px-3 py-1.5 text-base text-gray-900 outline-1 -outline-offset-1 outline-gray-300 placeholder:text-gray-400 focus:outline-2 focus:-outline-offset-2 focus:outline-indigo-600 sm:text-sm/6 dark:bg-white/5 dark:text-white dark:scheme-dark dark:outline-white/10 dark:placeholder:text-gray-500 dark:focus:outline-indigo-500"
+                      className="block h-9 w-full rounded-md border-0 bg-white px-3 text-sm text-gray-900 ring-1 ring-gray-300 ring-inset placeholder:text-gray-400 focus:ring-2 focus:ring-indigo-600 focus:ring-inset dark:bg-white/5 dark:text-white dark:scheme-dark dark:ring-white/10 dark:placeholder:text-gray-500 dark:focus:ring-indigo-500"
                       required
                     />
                   </div>
                 </div>
                 <div>
                   <label
-                    htmlFor="time"
+                    htmlFor="modal-time"
                     className="block text-sm/6 font-medium text-gray-900 dark:text-white"
                   >
                     Time
@@ -416,7 +433,7 @@ export function ImageMetadataModal({
                   <div className="mt-2">
                     <input
                       type="time"
-                      id="time"
+                      id="modal-time"
                       value={extractTimeFromISO(formData.date)}
                       onChange={(e) => {
                         const timeValue = e.target.value || '00:00'
@@ -425,7 +442,7 @@ export function ImageMetadataModal({
                           date: updateTimeInISO(formData.date, timeValue),
                         }))
                       }}
-                      className="block w-full rounded-md bg-white px-3 py-1.5 text-base text-gray-900 outline-1 -outline-offset-1 outline-gray-300 placeholder:text-gray-400 focus:outline-2 focus:-outline-offset-2 focus:outline-indigo-600 sm:text-sm/6 dark:bg-white/5 dark:text-white dark:scheme-dark dark:outline-white/10 dark:placeholder:text-gray-500 dark:focus:outline-indigo-500"
+                      className="block h-9 w-full rounded-md border-0 bg-white px-3 text-sm text-gray-900 ring-1 ring-gray-300 ring-inset placeholder:text-gray-400 focus:ring-2 focus:ring-indigo-600 focus:ring-inset dark:bg-white/5 dark:text-white dark:scheme-dark dark:ring-white/10 dark:placeholder:text-gray-500 dark:focus:ring-indigo-500"
                       required
                     />
                   </div>
@@ -476,7 +493,7 @@ export function ImageMetadataModal({
                 <div className="relative">
                   <ComboboxInput
                     ref={speakerInputRef}
-                    className="w-full rounded-md bg-white py-1.5 pr-10 pl-3 text-base text-gray-900 outline-1 -outline-offset-1 outline-gray-300 placeholder:text-gray-400 focus:outline-2 focus:-outline-offset-2 focus:outline-indigo-600 sm:text-sm/6 dark:bg-white/5 dark:text-white dark:outline-white/10 dark:placeholder:text-gray-500 dark:focus:outline-indigo-500"
+                    className="h-9 w-full rounded-md border-0 bg-white pr-10 pl-3 text-sm text-gray-900 ring-1 ring-gray-300 ring-inset placeholder:text-gray-400 focus:ring-2 focus:ring-indigo-600 focus:ring-inset dark:bg-white/5 dark:text-white dark:ring-white/10 dark:placeholder:text-gray-500 dark:focus:ring-indigo-500"
                     displayValue={() => ''}
                     onChange={(event) => setSpeakerQuery(event.target.value)}
                     placeholder="Search for speakers..."
@@ -563,6 +580,25 @@ export function ImageMetadataModal({
                 </div>
               </Combobox>
 
+              {availableRecentSpeakers.length > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-gray-500 dark:text-gray-400">
+                    Recent:
+                  </span>
+                  {availableRecentSpeakers.map((speaker) => (
+                    <button
+                      key={speaker._id}
+                      type="button"
+                      onClick={() => addSpeaker(speaker)}
+                      className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700 hover:bg-indigo-50 hover:text-indigo-700 dark:bg-white/10 dark:text-gray-200 dark:hover:bg-indigo-500/20 dark:hover:text-indigo-300"
+                    >
+                      <PlusIcon className="size-3" aria-hidden="true" />
+                      {speaker.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               {selectedSpeakers.length > 0 && (
                 <div className="mt-3 flex flex-wrap gap-2">
                   {selectedSpeakers.map((speaker) => (
@@ -646,37 +682,86 @@ export function ImageMetadataModal({
           )}
         </div>
 
-        <div className="flex flex-col-reverse gap-3 pt-6 sm:flex-row sm:justify-end">
-          <AdminButton
-            type="button"
-            variant="secondary"
-            size="md"
-            onClick={onClose}
-            className="min-h-11"
-          >
-            Cancel
-          </AdminButton>
-          <AdminButton
-            type="submit"
-            color="brand"
-            size="md"
-            disabled={
-              isSubmitting ||
-              (isBulkMode &&
-                selectedSpeakers.length === 0 &&
-                !formData.photographer &&
-                !formData.location)
-            }
-            className="min-h-11"
-          >
-            {isSubmitting
-              ? isBulkMode
-                ? 'Updating...'
-                : 'Saving...'
-              : isBulkMode
-                ? 'Update Images'
-                : 'Save Changes'}
-          </AdminButton>
+        <div className="flex flex-col-reverse gap-3 pt-6 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2">
+            {!isBulkMode && onNavigate && (
+              <>
+                <AdminButton
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  disabled={!hasPrev || isSubmitting || isDirty}
+                  onClick={() => onNavigate('prev')}
+                  title={isDirty ? 'Save or discard changes first' : undefined}
+                  aria-label="Previous image"
+                >
+                  <ChevronLeftIcon className="size-4" aria-hidden="true" />
+                  Prev
+                </AdminButton>
+                <AdminButton
+                  type="button"
+                  variant="secondary"
+                  size="md"
+                  disabled={!hasNext || isSubmitting || isDirty}
+                  onClick={() => onNavigate('next')}
+                  title={isDirty ? 'Save or discard changes first' : undefined}
+                  aria-label="Next image"
+                >
+                  Next
+                  <ChevronRightIcon className="size-4" aria-hidden="true" />
+                </AdminButton>
+              </>
+            )}
+          </div>
+          <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+            <AdminButton
+              type="button"
+              variant="secondary"
+              size="md"
+              onClick={onClose}
+              className="min-h-11 sm:min-h-0"
+            >
+              Cancel
+            </AdminButton>
+            {!isBulkMode && onNavigate && hasNext && (
+              <AdminButton
+                type="submit"
+                variant="secondary"
+                size="md"
+                disabled={isSubmitting}
+                onClick={() => {
+                  advanceAfterSaveRef.current = true
+                }}
+                className="min-h-11 sm:min-h-0"
+              >
+                Save &amp; Next
+              </AdminButton>
+            )}
+            <AdminButton
+              type="submit"
+              color="brand"
+              size="md"
+              disabled={
+                isSubmitting ||
+                (isBulkMode &&
+                  selectedSpeakers.length === 0 &&
+                  !formData.photographer &&
+                  !formData.location)
+              }
+              onClick={() => {
+                advanceAfterSaveRef.current = false
+              }}
+              className="min-h-11 sm:min-h-0"
+            >
+              {isSubmitting
+                ? isBulkMode
+                  ? 'Updating...'
+                  : 'Saving...'
+                : isBulkMode
+                  ? 'Update Images'
+                  : 'Save Changes'}
+            </AdminButton>
+          </div>
         </div>
       </form>
     </ModalShell>

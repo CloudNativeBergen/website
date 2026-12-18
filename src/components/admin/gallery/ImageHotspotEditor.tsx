@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useRef, useCallback } from 'react'
+import { ViewfinderCircleIcon } from '@heroicons/react/24/outline'
 
 interface Hotspot {
   x: number
@@ -478,58 +479,55 @@ export function ImageHotspotEditor({
             cursor: 'grab',
           }}
         >
-          {/* Aqua gradient border box without blur */}
-          <div className="absolute inset-0 rounded border-2 border-[#3B82F6] bg-[#3B82F6]/10 shadow-lg">
+          <div className="absolute inset-0 rounded border-2 border-indigo-500 bg-indigo-500/10 shadow-lg">
             {/* Corner handles */}
-            <div className="pointer-events-auto absolute -top-1.5 -left-1.5 h-3 w-3 cursor-nwse-resize rounded-full border-2 border-white bg-[#1D4ED8] shadow-md" />
-            <div className="pointer-events-auto absolute -top-1.5 -right-1.5 h-3 w-3 cursor-nesw-resize rounded-full border-2 border-white bg-[#1D4ED8] shadow-md" />
-            <div className="pointer-events-auto absolute -bottom-1.5 -left-1.5 h-3 w-3 cursor-nesw-resize rounded-full border-2 border-white bg-[#1D4ED8] shadow-md" />
-            <div className="pointer-events-auto absolute -right-1.5 -bottom-1.5 h-3 w-3 cursor-nwse-resize rounded-full border-2 border-white bg-[#1D4ED8] shadow-md" />
+            <div className="pointer-events-auto absolute -top-1.5 -left-1.5 size-3 cursor-nwse-resize rounded-full border-2 border-white bg-indigo-700 shadow-md" />
+            <div className="pointer-events-auto absolute -top-1.5 -right-1.5 size-3 cursor-nesw-resize rounded-full border-2 border-white bg-indigo-700 shadow-md" />
+            <div className="pointer-events-auto absolute -bottom-1.5 -left-1.5 size-3 cursor-nesw-resize rounded-full border-2 border-white bg-indigo-700 shadow-md" />
+            <div className="pointer-events-auto absolute -right-1.5 -bottom-1.5 size-3 cursor-nwse-resize rounded-full border-2 border-white bg-indigo-700 shadow-md" />
 
             {/* Edge handles */}
-            <div className="pointer-events-auto absolute -top-1.5 left-1/2 h-3 w-3 -translate-x-1/2 cursor-ns-resize rounded-full border-2 border-white bg-[#1D4ED8] shadow-md" />
-            <div className="pointer-events-auto absolute -bottom-1.5 left-1/2 h-3 w-3 -translate-x-1/2 cursor-ns-resize rounded-full border-2 border-white bg-[#1D4ED8] shadow-md" />
-            <div className="pointer-events-auto absolute top-1/2 -left-1.5 h-3 w-3 -translate-y-1/2 cursor-ew-resize rounded-full border-2 border-white bg-[#1D4ED8] shadow-md" />
-            <div className="pointer-events-auto absolute top-1/2 -right-1.5 h-3 w-3 -translate-y-1/2 cursor-ew-resize rounded-full border-2 border-white bg-[#1D4ED8] shadow-md" />
+            <div className="pointer-events-auto absolute -top-1.5 left-1/2 size-3 -translate-x-1/2 cursor-ns-resize rounded-full border-2 border-white bg-indigo-700 shadow-md" />
+            <div className="pointer-events-auto absolute -bottom-1.5 left-1/2 size-3 -translate-x-1/2 cursor-ns-resize rounded-full border-2 border-white bg-indigo-700 shadow-md" />
+            <div className="pointer-events-auto absolute top-1/2 -left-1.5 size-3 -translate-y-1/2 cursor-ew-resize rounded-full border-2 border-white bg-indigo-700 shadow-md" />
+            <div className="pointer-events-auto absolute top-1/2 -right-1.5 size-3 -translate-y-1/2 cursor-ew-resize rounded-full border-2 border-white bg-indigo-700 shadow-md" />
 
             {/* Center crosshair */}
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
-              <div className="h-4 w-px bg-white shadow-sm" />
-              <div className="absolute top-1/2 left-1/2 h-px w-4 -translate-x-1/2 -translate-y-1/2 bg-white shadow-sm" />
-              <div className="absolute top-1/2 left-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-[#06B6D4] shadow-md" />
+              <div className="h-4 w-px bg-white shadow-xs" />
+              <div className="absolute top-1/2 left-1/2 h-px w-4 -translate-x-1/2 -translate-y-1/2 bg-white shadow-xs" />
+              <div className="absolute top-1/2 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-cyan-500 shadow-md" />
             </div>
           </div>
 
           {/* Animated pulse effect for active dragging or moving */}
           {(isDragging || isMoving || isResizing) && (
-            <div className="absolute inset-0 animate-pulse rounded border-2 border-[#06B6D4] opacity-50" />
+            <div className="absolute inset-0 animate-pulse rounded border-2 border-cyan-500 opacity-50" />
           )}
         </div>
       </div>
 
       <div className="flex items-center justify-between px-1 text-xs text-gray-600 dark:text-gray-400">
-        <span className="font-inter flex items-center gap-1.5">
+        <span className="flex items-center gap-1.5">
+          <ViewfinderCircleIcon
+            className="size-4 shrink-0 text-indigo-600 dark:text-indigo-400"
+            aria-hidden="true"
+          />
           {hasCustomHotspot ? (
-            <>
-              <span className="text-[#1D4ED8]">📦</span>
-              <span>
-                Focal area: {Math.round(boxWidth)}% × {Math.round(boxHeight)}%
-              </span>
-            </>
+            <span>
+              Focal area: {Math.round(boxWidth)}% × {Math.round(boxHeight)}%
+            </span>
           ) : (
-            <>
-              <span>🎯</span>
-              <span>
-                Drag to select • Click inside to move • Drag handles to resize
-              </span>
-            </>
+            <span>
+              Drag to select • Click inside to move • Drag handles to resize
+            </span>
           )}
         </span>
         {hasCustomHotspot && (
           <button
             type="button"
             onClick={handleReset}
-            className="font-space-grotesk font-medium text-[#1D4ED8] transition-colors hover:text-[#06B6D4] dark:text-[#3B82F6] dark:hover:text-[#06B6D4]"
+            className="font-medium text-indigo-600 transition-colors hover:text-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-300"
           >
             Reset
           </button>
