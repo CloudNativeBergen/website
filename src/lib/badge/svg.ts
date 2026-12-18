@@ -38,6 +38,12 @@ export function generateBadgeSVG(options: BadgeSVGOptions): string {
     .replace(/\s+\d{4}\s*$/, '')
     .trim()
   const topText = escapeXml(rawTitle.toUpperCase())
+  // Scale top-arc font size down for longer conference titles so first/last
+  // characters never clip past the 180-degree topArc path (~1131px length).
+  const topFontSize =
+    rawTitle.length > 20
+      ? Math.max(52, Math.floor((76 * 20) / rawTitle.length))
+      : 76
   const bottomText = escapeXml(conferenceDate.toUpperCase())
 
   const svg = `<?xml version="1.0" encoding="UTF-8"?>
@@ -57,7 +63,7 @@ export function generateBadgeSVG(options: BadgeSVGOptions): string {
 
   <path d="M913 540.375C901.705 604.473 877.138 663.994 842.238 716H77.7617C42.4314 663.352 17.6905 603.003 6.58789 538H913V540.375Z" fill="${COLORS.cloudBlue}"/>
 
-  <text font-family="Arial, sans-serif" font-size="76" font-weight="bold" fill="${COLORS.white}" letter-spacing="1">
+  <text font-family="Arial, sans-serif" font-size="${topFontSize}" font-weight="bold" fill="${COLORS.white}" letter-spacing="1">
     <textPath href="#topArc" startOffset="50%" text-anchor="middle">
       ${topText}
     </textPath>
