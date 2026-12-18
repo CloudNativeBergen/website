@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "graphql-yoga": "^5",
+    "graphql-yoga": "^6",
     "jose": "^6.2.14"
   },
   "devDependencies": {
