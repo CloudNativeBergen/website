@@ -1,8 +1,9 @@
 'use client'
 
-import { formatDateSafe } from '@/lib/time'
+import { formatDateSafe, formatConferenceDateForBadge } from '@/lib/time'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
+import { generateBadgeSVG } from '@/lib/badge/svg'
 import { api } from '@/lib/trpc/client'
 import { isLocalhostClient } from '@/lib/environment/localhost'
 import type { BadgeType } from '@/lib/badge/types'
@@ -259,26 +260,27 @@ export function BadgeManagementClient({
     setSelectedSpeakers(new Set())
   }
 
-  const handlePreview = async () => {
-    const { generateBadgeSVG } = await import('@/lib/badge/svg')
-    const { formatConferenceDateForBadge } = await import('@/lib/time')
+  const conferenceYear = conferenceStartDate
+    ? conferenceStartDate.slice(0, 4)
+    : ''
+  const conferenceDate = conferenceStartDate
+    ? formatConferenceDateForBadge(conferenceStartDate)
+    : 'TBD'
+  const topArcTitle = conferenceTitle.replace(/\s+\d{4}\s*$/, '').trim()
 
-    const conferenceYear = conferenceStartDate
-      ? new Date(conferenceStartDate).getFullYear().toString()
-      : new Date().getFullYear().toString()
+  const liveBadgeSvg = useMemo(
+    () =>
+      generateBadgeSVG({
+        conferenceTitle,
+        conferenceYear,
+        conferenceDate,
+        badgeType,
+      }),
+    [conferenceTitle, conferenceYear, conferenceDate, badgeType],
+  )
 
-    const conferenceDate = conferenceStartDate
-      ? formatConferenceDateForBadge(conferenceStartDate)
-      : 'TBD'
-
-    const svg = generateBadgeSVG({
-      conferenceTitle,
-      conferenceYear,
-      conferenceDate,
-      badgeType,
-    })
-
-    setPreviewSvg(svg)
+  const handlePreview = () => {
+    setPreviewSvg(liveBadgeSvg)
     setShowPreview(true)
   }
 
@@ -335,19 +337,22 @@ export function BadgeManagementClient({
     )
   }
 
-  const eligibleSpeakers = (() => {
-    let filtered = initialSpeakers.filter((speaker: SpeakerWithProposals) => {
+  const baseEligibleSpeakers = initialSpeakers.filter(
+    (speaker: SpeakerWithProposals) => {
       if (badgeType === 'organizer') {
         return speaker.isOrganizer === true
-      } else {
-        return (
-          !speaker.isOrganizer ||
-          (speaker.isOrganizer &&
-            speaker.proposals &&
-            speaker.proposals.length > 0)
-        )
       }
-    })
+      return (
+        !speaker.isOrganizer ||
+        (speaker.isOrganizer &&
+          speaker.proposals &&
+          speaker.proposals.length > 0)
+      )
+    },
+  )
+
+  const eligibleSpeakers = (() => {
+    let filtered = baseEligibleSpeakers
 
     if (debouncedSearchQuery) {
       const query = debouncedSearchQuery.toLowerCase()
@@ -630,9 +635,64 @@ export function BadgeManagementClient({
             </div>
           )}
 
+          {/* Visual Reference: Badge Being Issued */}
+          <div className="flex flex-col gap-4 rounded-xl border border-gray-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between dark:border-gray-700 dark:bg-gray-800/60">
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={handlePreview}
+                aria-label="Open full badge preview"
+                className="group relative size-24 shrink-0 cursor-pointer rounded-full p-0.5 transition-transform hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 sm:size-28"
+              >
+                <div
+                  className="size-full [&>svg]:size-full"
+                  dangerouslySetInnerHTML={{ __html: liveBadgeSvg }}
+                />
+              </button>
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-semibold text-gray-900 dark:text-white">
+                    {badgeType === 'speaker'
+                      ? 'Speaker Badge'
+                      : 'Organizer Badge'}
+                  </h3>
+                  <StatusBadge label="OpenBadges 3.0" color="blue" />
+                </div>
+                <p className="text-sm text-gray-600 dark:text-gray-300">
+                  {topArcTitle} &middot; {conferenceDate}
+                </p>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  {badgeType === 'speaker'
+                    ? 'Issued to speakers with accepted or confirmed talks.'
+                    : 'Issued to conference organizers.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 sm:justify-end">
+              <label className="flex cursor-pointer items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                <input
+                  type="checkbox"
+                  checked={sendEmail}
+                  onChange={(e) => setSendEmail(e.target.checked)}
+                  className="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+                />
+                Send email notification
+              </label>
+              <AdminButton
+                variant="secondary"
+                size="sm"
+                onClick={handlePreview}
+              >
+                <EyeIcon className="h-4 w-4" />
+                Full Preview
+              </AdminButton>
+            </div>
+          </div>
+
           {/* Controls Bar - Badge Type, Search, and Filters */}
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {/* Badge Type Selector */}
               <span className="isolate inline-flex rounded-md">
                 <button
@@ -640,8 +700,8 @@ export function BadgeManagementClient({
                   onClick={() => handleBadgeTypeChange('speaker')}
                   className={`relative inline-flex items-center gap-2 rounded-l-md px-3 py-2 text-sm font-semibold inset-ring-1 focus:z-10 ${
                     badgeType === 'speaker'
-                      ? 'bg-brand-aqua inset-ring-brand-aqua/50 text-white dark:bg-brand-cloud-blue dark:inset-ring-brand-cloud-blue/50'
-                      : 'bg-white/10 text-gray-700 inset-ring-gray-300 hover:bg-gray-50 dark:bg-gray-800/50 dark:text-gray-300 dark:inset-ring-gray-600 dark:hover:bg-gray-700/50'
+                      ? 'bg-blue-600 text-white inset-ring-blue-600 dark:bg-blue-500 dark:inset-ring-blue-500'
+                      : 'bg-white text-gray-700 inset-ring-gray-300 hover:bg-gray-50 dark:bg-gray-800/50 dark:text-gray-300 dark:inset-ring-gray-600 dark:hover:bg-gray-700/50'
                   }`}
                 >
                   <AcademicCapIcon className="h-4 w-4" />
@@ -652,8 +712,8 @@ export function BadgeManagementClient({
                   onClick={() => handleBadgeTypeChange('organizer')}
                   className={`relative -ml-px inline-flex items-center gap-2 rounded-r-md px-3 py-2 text-sm font-semibold inset-ring-1 focus:z-10 ${
                     badgeType === 'organizer'
-                      ? 'bg-brand-aqua inset-ring-brand-aqua/50 text-white dark:bg-brand-cloud-blue dark:inset-ring-brand-cloud-blue/50'
-                      : 'bg-white/10 text-gray-700 inset-ring-gray-300 hover:bg-gray-50 dark:bg-gray-800/50 dark:text-gray-300 dark:inset-ring-gray-600 dark:hover:bg-gray-700/50'
+                      ? 'bg-blue-600 text-white inset-ring-blue-600 dark:bg-blue-500 dark:inset-ring-blue-500'
+                      : 'bg-white text-gray-700 inset-ring-gray-300 hover:bg-gray-50 dark:bg-gray-800/50 dark:text-gray-300 dark:inset-ring-gray-600 dark:hover:bg-gray-700/50'
                   }`}
                 >
                   <UserGroupIcon className="h-4 w-4" />
@@ -692,28 +752,26 @@ export function BadgeManagementClient({
                   >
                     Clear
                   </button>
-                  <button
+                  <AdminButton
+                    size="md"
                     onClick={handleIssueBadges}
                     disabled={isIssuing}
-                    className="bg-brand-aqua dark:hover:bg-brand-aqua flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white hover:bg-brand-cloud-blue disabled:opacity-50 dark:bg-brand-cloud-blue"
                   >
                     {isIssuing ? (
                       <>Issuing...</>
                     ) : (
                       <>
-                        <CheckIcon className="h-5 w-5" />
+                        <CheckIcon className="h-4 w-4" />
                         Issue {selectedSpeakers.size} Badge
                         {selectedSpeakers.size > 1 ? 's' : ''}
                       </>
                     )}
-                  </button>
+                  </AdminButton>
                 </div>
               )}
               <FilterDropdown
                 label="Filters"
-                activeCount={
-                  (filterAlreadyIssued ? 1 : 0) + (sendEmail ? 0 : 1)
-                }
+                activeCount={filterAlreadyIssued ? 1 : 0}
                 position="right"
               >
                 <div className="p-1.5">
@@ -724,23 +782,6 @@ export function BadgeManagementClient({
                   >
                     Hide already issued
                   </FilterOption>
-                  <FilterOption
-                    checked={sendEmail}
-                    onClick={() => setSendEmail(!sendEmail)}
-                    keepOpen
-                  >
-                    Send email notification
-                  </FilterOption>
-                  <div className="mt-2 px-2 py-1 text-xs text-gray-500 dark:text-gray-400">
-                    {badgeType === 'speaker' ? (
-                      <span>
-                        Issue badges to speakers with accepted or confirmed
-                        talks
-                      </span>
-                    ) : (
-                      <span>Issue badges to conference organizers</span>
-                    )}
-                  </div>
                 </div>
               </FilterDropdown>
               {outdatedCount > 0 && (
@@ -759,13 +800,6 @@ export function BadgeManagementClient({
                     : `Rebake ${outdatedCount} outdated`}
                 </AdminButton>
               )}
-              <button
-                onClick={handlePreview}
-                className="flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700"
-              >
-                <EyeIcon className="h-4 w-4" />
-                Preview
-              </button>
             </div>
           </div>
 
@@ -785,8 +819,8 @@ export function BadgeManagementClient({
               </label>
             )}
             <span>
-              Showing {eligibleSpeakers.length} of {eligibleSpeakers.length}{' '}
-              speakers
+              Showing {eligibleSpeakers.length} of {baseEligibleSpeakers.length}{' '}
+              {badgeType === 'organizer' ? 'organizers' : 'speakers'}
             </span>
           </div>
 
