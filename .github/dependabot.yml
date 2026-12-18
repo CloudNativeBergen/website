@@ -60,3 +60,25 @@ updates:
       # move to the Storybook Vitest addon (#1765). Lift once that is done.
       - dependency-name: 'msw'
         update-types: ['version-update:semver-major']
+      # web-push 4 removed its default export (`import webpush from 'web-push'`),
+      # breaking Turbopack builds in src/lib/push/vapid.ts. Migrate in its own PR.
+      - dependency-name: 'web-push'
+        update-types: ['version-update:semver-major']
+      # graphql-yoga 6 removed `createGraphQLError` (used by packages/tenancy) and
+      # pairs with graphql 17 / @graphql-mesh/transport-http 2. Migrate together
+      # in a dedicated GraphQL major-upgrade PR.
+      - dependency-name: 'graphql-yoga'
+        update-types: ['version-update:semver-major']
+      - dependency-name: 'graphql'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@graphql-mesh/transport-http'
+        update-types: ['version-update:semver-major']
+      # sanity 7 / @sanity/types 7 is a major Studio/schema upgrade coupled with
+      # next-sanity (see @sanity/client 8 pin above). Migrate in its own PR.
+      - dependency-name: 'sanity'
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@sanity/types'
+        update-types: ['version-update:semver-major']
+      # @vercel/blob 3 is a major storage SDK upgrade; migrate in its own PR.
+      - dependency-name: '@vercel/blob'
+        update-types: ['version-update:semver-major']
