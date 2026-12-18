@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { http, HttpResponse } from 'msw'
 import { BadgeManagementClient } from './BadgeManagementClient'
 import { NotificationProvider } from './NotificationProvider'
 import type { Speaker } from '@/lib/speaker/types'
@@ -56,6 +57,33 @@ const meta: Meta<typeof BadgeManagementClient> = {
   component: BadgeManagementClient,
   parameters: {
     layout: 'fullscreen',
+    msw: {
+      handlers: [
+        http.get('/api/trpc/badge.admin.list', () =>
+          HttpResponse.json({ result: { data: mockBadges } }),
+        ),
+        http.post('/api/trpc/badge.admin.issue', () =>
+          HttpResponse.json({
+            result: { data: { success: true, message: 'Badge issued' } },
+          }),
+        ),
+        http.post('/api/trpc/badge.admin.bulkIssue', () =>
+          HttpResponse.json({
+            result: {
+              data: { summary: { successful: 1, failed: 0 }, results: [] },
+            },
+          }),
+        ),
+        http.post('/api/trpc/badge.admin.rebake', () =>
+          HttpResponse.json({ result: { data: { success: true } } }),
+        ),
+        http.post('/api/trpc/badge.admin.delete', () =>
+          HttpResponse.json({
+            result: { data: { success: true, message: 'Badge deleted' } },
+          }),
+        ),
+      ],
+    },
   },
   decorators: [
     (Story) => (
