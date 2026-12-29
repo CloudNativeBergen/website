@@ -711,6 +711,9 @@ describe('identity as the member source (#2101)', () => {
     ['an object', { message: 'partial' }],
     ['true', true],
     ['a string', 'partial'],
+    ['false', false],
+    ['0', 0],
+    ['an empty string', ''],
   ])(
     'an answer that comes with errors as %s is unknown, whatever its data says',
     async (_, errors) => {

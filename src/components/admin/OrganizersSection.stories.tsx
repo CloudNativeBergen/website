@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
-import { OrganizerList } from './OrganizersSection'
+import { NotificationProvider } from './NotificationProvider'
+import { OrganizerActions, OrganizerList } from './OrganizersSection'
 
 const meta = {
   title: 'Systems/Settings/Admin/OrganizerList',
@@ -39,3 +40,19 @@ export const Unreadable: Story = { args: { source: 'unknown', members: null } }
 
 /** Sanity owns the roles: the list as before. */
 export const Sanity: Story = { args: { source: 'sanity', members: null } }
+
+/** The editors, offered only while Sanity owns the roles. */
+export const SanityActions: Story = {
+  render: () => (
+    <NotificationProvider>
+      <OrganizerActions
+        source="sanity"
+        organizers={[
+          { _id: 'sp-1', name: 'Hanna Sørensen' },
+          { _id: 'sp-2', name: 'Mikael Berg' },
+        ]}
+        currentUserId="sp-1"
+      />
+    </NotificationProvider>
+  ),
+}

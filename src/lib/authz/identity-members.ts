@@ -98,7 +98,7 @@ async function post<T>(
   }
   const { errors } = json
   // Any form but none or an empty list: the answer is not a clean one.
-  if (errors && !(Array.isArray(errors) && !errors.length))
+  if (errors != null && !(Array.isArray(errors) && !errors.length))
     throw new Error(
       Array.isArray(errors)
         ? errors.map((e) => e?.message).join('; ')
