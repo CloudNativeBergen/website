@@ -123,13 +123,14 @@ const syncDomainVerificationsMock = vi.fn(async () => {})
  * platform never allocated to this conference; `[]` — nothing withheld — is the
  * default so the pre-existing domain tests are unaffected.
  */
-const findUnallocatedPlatformDomainsMock = vi.fn(
-  async (): Promise<string[]> => [],
-)
+const findUnallocatedPlatformDomainsMock = vi.fn<
+  (...args: unknown[]) => Promise<string[]>
+>(async () => [])
 vi.mock('@/lib/domain-verification', () => ({
   syncDomainVerifications: (...args: unknown[]) =>
     syncDomainVerificationsMock(...(args as [])),
-  findUnallocatedPlatformDomains: () => findUnallocatedPlatformDomainsMock(),
+  findUnallocatedPlatformDomains: (...args: unknown[]) =>
+    findUnallocatedPlatformDomainsMock(...args),
   PLATFORM_DOMAIN_NOT_ALLOCATED:
     'That hostname belongs to the platform and has not been allocated to this conference',
 }))
@@ -782,6 +783,18 @@ describe('conference router — domains (safeguarded)', () => {
     // NOTHING was written and no verification record was minted.
     expect(commitMock).not.toHaveBeenCalled()
     expect(syncDomainVerificationsMock).not.toHaveBeenCalled()
+  })
+
+  it('checks the platform zone against the stored list, not the new one', async () => {
+    domainsByConference = { [CONFERENCE_ID]: [CURRENT, 'old.example.no'] }
+    await makeCaller({ isOrganizer: true }).updateDomains({
+      domains: [CURRENT, other],
+    })
+    expect(findUnallocatedPlatformDomainsMock).toHaveBeenCalledWith(
+      CONFERENCE_ID,
+      [CURRENT, other],
+      [CURRENT, 'old.example.no'],
+    )
   })
 
   it('writes nothing when the allocation cannot be read', async () => {

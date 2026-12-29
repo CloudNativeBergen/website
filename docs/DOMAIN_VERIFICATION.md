@@ -92,6 +92,11 @@ Entitlement is therefore an **allocation recorded at write time**:
   `ensureDomainVerification` creates no document for one, so even a bypass of the
   mutation guard fails closed. An organizer can therefore never express a claim
   outside their own org's namespace — which is exactly the hijack this prevents.
+- Wildcard domains under the platform suffix are **reserved**: `*.konf.run`,
+  `*.foo.konf.run`, and a wildcard on a parent of the suffix. The same check
+  refuses them in `updateDomains` and `createEdition`. An entry the conference
+  already has stored can still be saved again. Wildcards on other zones follow
+  the ordinary DNS-TXT path. Without a configured suffix nothing is reserved.
 - `revoked` is refused **before** the allocation check everywhere — routing, the
   allowlist and the admin view — so releasing the claim really does undo the
   grant.
