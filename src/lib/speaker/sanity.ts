@@ -353,6 +353,41 @@ export async function findSpeakerByProvider(
 }
 
 /**
+ * Speakers an identity user's keys could mean, by the platform API's rule
+ * (`SPEAKERS_BY_KEYS` in services/cfp/src/data/mine.ts). Ids and match keys
+ * only; the caller decides (src/lib/auth/identity-speaker.ts). Throws.
+ *
+ * `mergedIds` are duplicates merged into the speaker. An entry without
+ * `loserEmails` was redacted when that person was erased, so it links nobody.
+ */
+export async function findSpeakersByIdentityKeys(
+  providers: string[],
+  emails: string[],
+): Promise<
+  {
+    _id: string
+    providers?: string[] | null
+    knownEmails?: string[] | null
+    granted?: (string | null)[] | null
+    mergedIds?: string[] | null
+  }[]
+> {
+  if (!providers.length && !emails.length) return []
+  return (
+    (await clientReadUncached.fetch(
+      // groq-global: sign-in identity lookup; a speaker is a cross-tenant
+      // identity, and the keys come from identity, never from the caller.
+      `*[_type == "speaker" && !(_id in path("drafts.**")) && !defined(erasedAt) && (count(providers[@ in $providers]) > 0 || count(knownEmails[lower(@) in $emails]) > 0)]{
+        _id, providers, knownEmails, "granted": ticketEmailGrants[].email,
+        "mergedIds": mergedWith[count(loserEmails) > 0].loserId
+      }`,
+      { providers, emails },
+      { cache: 'no-store' },
+    )) ?? []
+  )
+}
+
+/**
  * Find all speakers whose display `email` or `knownEmails` match-set intersects
  * any of the given (already normalized) emails. Ordered oldest-first so the
  * caller can deterministically pick a link target and detect duplicates.

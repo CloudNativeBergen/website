@@ -19,6 +19,10 @@ const h = vi.hoisted(() => ({
   apiCalls: 0,
   apiFails: false,
   hasIdentityToken: true,
+  // A fresh cookie per test: the identity match is memoised per token.
+  cookie: 0,
+  identityUser: { email: 'ada@example.com', emailVerified: true },
+  identityAccounts: [{ providerId: 'github', accountId: '1' }],
 }))
 
 vi.mock('@/lib/conference/konf-api', async (importOriginal) => {
@@ -45,7 +49,7 @@ vi.mock('next/headers', () => ({
   cookies: async () => ({
     get: (name: string) =>
       name === IDENTITY_SESSION_COOKIE && h.hasIdentityToken
-        ? { value: 'test-session-cookie' }
+        ? { value: `session-${h.cookie}` }
         : undefined,
   }),
 }))
@@ -64,9 +68,15 @@ vi.mock('@/lib/sanity/client', async (importOriginal) => {
   }
 })
 
-import { MyProposals, type Writer } from '../../../services/cfp/src/data/mine'
+import {
+  MyProposals,
+  SPEAKERS_BY_KEYS,
+  pickSpeaker,
+  type Writer,
+} from '../../../services/cfp/src/data/mine'
 import { getProposals } from '@/lib/proposal/server'
 import { getMyProposals } from '@/lib/proposal/my-proposals'
+import { fetchMyProposals } from '@/lib/konf-api/my-proposals'
 import type { ProposalExisting } from '@/lib/proposal/types'
 
 const ref = (_ref: string) => ({ _type: 'reference', _ref })
@@ -104,6 +114,8 @@ const DATASET = [
     email: 'grace@example.com',
     slug: { current: 'grace' },
     imageURL: 'https://avatars.example/grace.png',
+    providers: ['github:2'],
+    knownEmails: ['grace@example.com'],
   },
   {
     _id: 'sched_1',
@@ -255,15 +267,22 @@ const proposalsSource = new MyProposals(
   async () => null,
   () => new Date('2026-01-15T00:00:00Z'),
 )
-const w = { orgId: 'org', conferenceId: 'conf', speakerId: 'sp_me' }
-const context = {
-  data: {
-    mine: () => ({
-      list: () => proposalsSource.list(w),
-      get: (id: string) => proposalsSource.get(w, id),
-    }),
-  },
+// As services/cfp/src/data/index.ts: the speaker is the identity user's, by the
+// real match rule, and nobody has an empty list.
+async function apiList() {
+  const keys = {
+    providers: h.identityAccounts.map((a) => `${a.providerId}:${a.accountId}`),
+    emails: [h.identityUser.email],
+  }
+  const speakerId = pickSpeaker(await groq(SPEAKERS_BY_KEYS, keys), {
+    ...keys,
+    profile: null,
+  })
+  return speakerId
+    ? proposalsSource.list({ orgId: 'org', conferenceId: 'conf', speakerId })
+    : []
 }
+const context = { data: { mine: () => ({ list: apiList }) } }
 
 const SUBGRAPH = '../../../services/cfp/src/subgraph'
 const { schema } = (await import(/* @vite-ignore */ SUBGRAPH)) as {
@@ -294,6 +313,10 @@ vi.stubGlobal('fetch', async (url: unknown, init?: RequestInit) => {
     if (!h.hasIdentityToken) return new Response(null, { status: 401 })
     return Response.json({ token: 'test-jwt-token' })
   }
+  if (urlStr.includes('/api/auth/get-session'))
+    return Response.json({ session: {}, user: h.identityUser })
+  if (urlStr.includes('/api/auth/list-accounts'))
+    return Response.json(h.identityAccounts)
   h.apiCalls++
   if (h.apiFails) return new Response('down', { status: 502 })
   const body = init?.body ?? (await (url as Request).text())
@@ -316,6 +339,9 @@ beforeEach(() => {
   h.apiCalls = 0
   h.apiFails = false
   h.hasIdentityToken = true
+  h.cookie++
+  h.identityUser = { email: 'ada@example.com', emailVerified: true }
+  h.identityAccounts = [{ providerId: 'github', accountId: '1' }]
   lastQuery = ''
   lastVariables = undefined
   delete process.env.KONF_API_DISABLED
@@ -364,6 +390,12 @@ function consumed(p: ProposalExisting) {
     // Sanity's select() yields null off-schedule; the mapper yields undefined.
     scheduleInfo: p.scheduleInfo ?? null,
   }
+}
+
+/** The identity cookie is Grace's (sp_co) while the site session is Ada's. */
+function identityIsGrace() {
+  h.identityUser = { email: 'grace@example.com', emailVerified: true }
+  h.identityAccounts = [{ providerId: 'github', accountId: '2' }]
 }
 
 const sanityList = async () => {
@@ -426,9 +458,9 @@ describe('speaker dashboard proposals through the API (#2078)', () => {
     ])
   })
 
-  it('no client-supplied id reaches the API', async () => {
+  it('no speaker or conference id is sent to the API', async () => {
     const { proposals } = await getMyProposals({
-      speakerId: 'sp_client_supplied',
+      speakerId: 'sp_me',
       conference: { ...CONF, _id: 'conf' },
     })
     expect(h.apiCalls).toBe(1)
@@ -439,7 +471,7 @@ describe('speaker dashboard proposals through the API (#2078)', () => {
       'talk_deleted',
     ])
     expect(lastVariables).toBeUndefined()
-    expect(lastQuery).not.toMatch(/speakerId|conferenceId|sp_client_supplied/)
+    expect(lastQuery).not.toMatch(/speakerId|conferenceId|sp_me/)
     expect(lastQuery).not.toMatch(/\(/) // no arguments on any field
   })
 
@@ -479,5 +511,38 @@ describe('speaker dashboard proposals through the API (#2078)', () => {
     expect(h.apiCalls).toBe(calls)
     expect(r.proposalsError).toBeNull()
     expect(r.proposals).toEqual(sanity)
+  })
+
+  it("the API would answer with the other user's proposals (control)", async () => {
+    identityIsGrace()
+    const api = await fetchMyProposals('a.example', 'jwt')
+    expect(api.map((p) => p._id)).toContain('talk_other')
+  })
+
+  it("a mismatched identity session never shows the other user's proposals (#2156)", async () => {
+    const sanity = await sanityList()
+    identityIsGrace()
+    const { proposals } = await getMyProposals({
+      speakerId: 'sp_me',
+      conference: CONF,
+    })
+    expect(JSON.stringify(proposals)).not.toContain('Other Speaker Talk')
+    expect(proposals).toEqual(sanity)
+    expect(h.apiCalls).toBe(0)
+  })
+
+  it("an impersonated speaker is not given the admin's own proposals", async () => {
+    // Session speaker: the impersonated sp_co. Identity cookie: the admin, Ada.
+    const { proposals } = await getMyProposals({
+      speakerId: 'sp_co',
+      conference: CONF,
+    })
+    expect(proposals.map((p) => p._id).sort()).toEqual([
+      'talk_1',
+      'talk_deleted',
+      'talk_other',
+    ])
+    expect(JSON.stringify(proposals)).not.toContain('Withdrawn Talk')
+    expect(h.apiCalls).toBe(0)
   })
 })
