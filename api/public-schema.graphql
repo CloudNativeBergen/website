@@ -296,9 +296,16 @@ type Mutation {
   seedDemoUser(email: String!, name: String!, profile: SpeakerProfileInput, role: MemberRole): ID
 
   """
-  Platform operators only (#2101). identity: true makes identity the source of the org's roles: the hourly sync stops granting and the site reads organizers from identity. Refused unless the latest member sync (under two hours old, not failed) reported no access drift for the org. identity: false rolls back. Audited.
+  Platform operators only (#2101). identity: true makes identity the source of the org's roles: the hourly sync stops granting and the site reads organizers from identity. Refused unless the latest member sync (under two hours old, not failed) reported no access drift for the org, other than missing organizers named in acceptedMissing, and the org has members in identity. identity: false rolls back and ignores acceptedMissing. Refusals are BAD_USER_INPUT with a reason. Audited.
   """
-  setMemberSource(identity: Boolean!, orgId: ID!): Boolean
+  setMemberSource(
+    """
+    Speaker ids of organizers who have no Konf membership yet and lose /admin at the switch. Everyone missing must be named; ids that are not missing are ignored.
+    """
+    acceptedMissing: [ID!]
+    identity: Boolean!
+    orgId: ID!
+  ): Boolean
 
   """
   Stores a web push subscription for the session user. An endpoint another user held moves to the caller.

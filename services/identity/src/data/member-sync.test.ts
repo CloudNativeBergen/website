@@ -6,7 +6,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { evaluate, parse } from 'groq-js'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memberId, syncMembers, type SyncEnv } from './member-sync'
-import { memberSyncStatus, PREFLIGHT_JOB, switchRefusal } from './job-status'
+import { checkSwitch, memberSyncStatus, PREFLIGHT_JOB } from './job-status'
 
 const emit = vi.fn()
 vi.mock('./push', () => ({ emit: (e: unknown) => emit(e) }))
@@ -414,9 +414,36 @@ describe('syncMembers drift mode (MEMBER_SOURCE_ORGS)', () => {
         counts: expect.objectContaining({ missingInSanity: 1 }),
       }),
     )
-    expect(await switchRefusal(d1, 'org-b')).toMatch(/drift/)
+    expect(await checkSwitch(d1, 'org-b')).toEqual({ refusal: 'MEMBER_DRIFT' })
     // The main status keeps meaning drift in identity-source orgs only.
     expect((await memberSyncStatus(d1))?.status).toBe('ok')
+  })
+
+  it('names the missing organizers in the preflight by speaker id only, and the switch reads them (#2309)', async () => {
+    const { d1, env } = await freshDb()
+    speakers.push({
+      _id: 'sp-new',
+      name: 'Nora New',
+      knownEmails: ['nora@example.com'],
+    })
+    conferences = [{ orgId: 'org-b', ids: ['sp-ok', 'sp-new'] }]
+    await d1.prepare('UPDATE organization SET createdAt = 1').run()
+    await syncMembers(env)
+    const pre = await memberSyncStatus(d1, PREFLIGHT_JOB)
+    const entry = JSON.parse(pre!.detail!).find(
+      (d: { orgId: string }) => d.orgId === 'org-b',
+    )
+    expect(entry.counts.missingInIdentity).toBe(1)
+    expect(entry.missingInIdentityIds).toEqual(['sp-new'])
+    expect(pre!.detail).not.toMatch(/nora|@/i)
+    expect(logs.join()).not.toMatch(/nora|@/i)
+    expect(await checkSwitch(d1, 'org-b')).toEqual({
+      refusal: 'MISSING_ORGANIZERS_NOT_ACCEPTED',
+    })
+    expect(await checkSwitch(d1, 'org-b', ['sp-new'])).toEqual({
+      ranAt: pre!.ran_at,
+      acceptedMissing: ['sp-new'],
+    })
   })
 
   it('computes drift both ways plus role mismatches, by id', async () => {

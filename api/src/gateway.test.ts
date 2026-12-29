@@ -28,6 +28,7 @@ import {
 } from './gateway'
 import { SITE_ASSERTION_HEADER } from './site-identity'
 import { compose, publicSdl } from './supergraph'
+import { SWITCH_REFUSALS } from '../../services/identity/src/data/job-status'
 import { SIGNED_IP_HEADER, signClientIp } from './client-ip'
 
 // vitest.config.ts aliases `jose` to a key-ignoring stub; load the real one so
@@ -720,6 +721,18 @@ describe('gateway', () => {
       expect(masked.extensions).toEqual({ code: 'BAD_USER_INPUT', reason })
     })
 
+    it.each(Object.entries(SWITCH_REFUSALS))(
+      'passes the organizer role switch reason %s and its message (#2309)',
+      (reason, message) => {
+        const masked = maskError(
+          subgraphError('BAD_USER_INPUT', message, { reason }),
+          'Unexpected error.',
+        ) as GraphQLError
+        expect(masked.message).toBe(message)
+        expect(masked.extensions).toEqual({ code: 'BAD_USER_INPUT', reason })
+      },
+    )
+
     it('answers NOT_IMPLEMENTED with a generic message', () => {
       const masked = maskError(
         subgraphError('NOT_IMPLEMENTED', 'D1_ERROR org_b'),
@@ -749,6 +762,7 @@ describe('gateway', () => {
       'FORBIDDEN',
       'INTERNAL_SERVER_ERROR',
       'CONFLICT',
+      'FAILED_PRECONDITION',
       'GRAPHQL_VALIDATION_FAILED',
       'bad_user_input',
       'BAD_USER_INPUT ',
