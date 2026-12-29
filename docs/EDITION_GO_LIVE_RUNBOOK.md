@@ -34,7 +34,7 @@ Open `/admin/settings` on the **dated address of the draft**. Check that the tit
 6. **Visibility.** A new edition is "Unlisted". It stays unlisted after you publish, until you change it. Choose "Live — publicly listed and indexed" if search engines should find it.
 7. **Addresses.** Open the dated address of the new edition **and** an own address of the earlier edition, see below. Both must work.
 
-An operator also checks the edition's rollout flags ([PLATFORM.md](PLATFORM.md)). If `api_read` is on, `d1_write` must be on.
+An operator also checks the edition's rollout flags ([PLATFORM.md](PLATFORM.md)). If `api_read` is on, `d1_write` must be on. If both are off, later changes in `/admin/settings` do not reach the public API.
 
 #### The earlier edition must keep an address of its own
 
@@ -137,6 +137,7 @@ There is no undo. What the code supports is: close what is open, put an "archive
 2. **Archive.** In Kontroll, open the edition. Under Lifecycle, click **Archive**, then **Yes, archive conference**. This changes the status only. It does not close the CFP or registration.
    _Check:_ after a reload it says "Current status: archived", and the API query [above](#check-afterwards), with the edition's own address as `origin`, answers `archived` and the right title.
 3. **Close the CFP.** In `/admin/settings`, under Dates & Timeline, set CFP End Date to yesterday. Set CFP Start Date to the same day or earlier.
+   A late-submission link that an organizer has already sent keeps working until it expires: 3 days by default, 30 at most. It cannot be withdrawn. Ask the organizers who has sent one, and tell those who received it.
    _Check:_ `/cfp` no longer has the button "Submit your proposal".
 4. **Stop registration.** Under Registration, switch off Registration Enabled. If tickets are on sale, also stop the sale at the ticket provider. The switch does not do that.
    _Check:_ the homepage and `/tickets` have no way to buy. The provider's own sales page is closed.
@@ -144,14 +145,18 @@ There is no undo. What the code supports is: close what is open, put an "archive
    _Check:_ the card shows "Unlisted" after a reload.
 6. **Stop the weekly Slack update.** Under Communication, empty Sales / Weekly Update Channel.
    _Check:_ the field is empty after a reload.
-7. **Look at the homepage** in a private window. Archive does not refresh the site's cached pages. A save in `/admin/settings` does, so steps 3 to 6 come after it. Without a save it can take up to 24 hours.
+7. **Stop scheduled social posts.** In `/admin/marketing`, open each task with an approved post and click **Pull back to draft**. Archive does not stop them.
+   _Check:_ no post is still approved with a time to go out.
+8. **Look at the homepage** in a private window. Archive does not refresh the site's cached pages. A save in `/admin/settings` does, so steps 3 to 6 come after it. Without a save it can take up to 24 hours.
    _Check:_ the homepage shows the notice "<title> has ended" on the edition's own address, and on the short address if this edition has it. **Rehearsal:** how fast it shows, and which other pages still work.
 
 Good to know:
 
 - The notice says that the conference has ended. The page has no form for changing that text.
-- The site reads the status from the API only when `api_read` is on for the edition. With the flag off, Archive does not change the website. Steps 3 to 6 still work.
-- Kontroll cannot archive a draft. A draft has nothing to take down: do steps 3 to 6 only.
+- The site reads the status from the API only when `api_read` is on for the edition. With the flag off, Archive does not change the website. Steps 3 to 7 still work.
+- Kontroll shows the Archive button on a draft too, but it does not work there. For a draft, do steps 3 to 7 only.
+- Daily reminders to speakers continue until the end date has passed. There is no switch for them. Tell the speakers first.
+- `/volunteer` still accepts applications after Archive. There is no switch for it. Tell the people who handle volunteers.
 - To open the edition again, click **Publish** in Kontroll. Then set the dates, registration, visibility and channel back by hand.
 
 ### Needs the owner
@@ -190,7 +195,7 @@ On the demo organization KontainerKonf, with a 2028 edition. **That edition does
 
 Know this before you start:
 
-- Going live moves `kontainerkonf.konf.run` to the 2028 edition. It does not come back. The owner must accept that first.
+- Going live moves `kontainerkonf.konf.run` to the 2028 edition. It does not come back. The owner accepted that on 2026-12-29.
 - KontainerKonf 2026 keeps `kontainerkonf-2026.konf.run`. Do not change its status or its addresses.
 - Do the steps in this order. The fallback can only be rehearsed while the edition is a draft.
 

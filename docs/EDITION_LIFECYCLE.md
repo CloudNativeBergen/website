@@ -38,13 +38,13 @@ reopen  │             │            ▼
 - **States:**
   - `draft`: In preparation. The edition's own host does not resolve in the API, for signed-in org members either (#2308). The website does not read this state: anyone with the `<org>-<year>` address can open the pages, but they are `unlisted` (noindex, no sitemap). Registration closed; CFP closed until its dates are set.
   - `live`: Active edition. Publicly routed. Exactly one edition holds the bare `<org>.konf.run` alias unless extra concurrent live editions are licensed.
-  - `archived`: Ended edition. Permanent historical record at `<org>-<year>.konf.run` and `<year>.<customDomain>`. Admin is read-only; programme and content frozen. Stores `archived_by` and `archived_at`.
+  - `archived`: Ended edition. Permanent historical record at `<org>-<year>.konf.run` and `<year>.<customDomain>`. Admin is read-only; programme and content frozen. That is the design: today Archive changes only the status, and `/admin` stays editable. Stores `archived_by` and `archived_at`.
   - `cancelled`: Explicit abort before or during event. Public homepage shows cancellation notice.
 - **Transitions and Drivers:**
   - `draft -> live`: `setConferenceLifecycle` with the edition's id, see "Taking a draft live" below (#2308). Kontroll has a **Publish** button for it; `/admin` has none. Step by step: [EDITION_GO_LIVE_RUNBOOK.md](EDITION_GO_LIVE_RUNBOOK.md). The design adds guardrails: valid dates, contact email, verified domain, and quota check against the org's live-edition allowance. If ready, bare platform alias points here.
   - `live -> archived`: Deliberate guided workflow initiated by an organizer or operator in Kontroll or `/admin`. Never automatic. Requires completing a checklist and explicit confirmation. Records `archived_by` and `archived_at`.
   - `live -> cancelled` / `draft -> cancelled`: `setConferenceLifecycle` in the API, or `conference.updateLifecycleStatus` on the site. The design is a manual action with a type-to-confirm dialog, but no page shows that form today: `EditConferenceCard` with the `lifecycle` fieldset is only in Storybook.
-  - `archived -> live`: Restricted to platform operators. Re-evaluates subscription live-edition quota before reopening.
+  - `archived -> live`: Restricted to platform operators. Re-evaluates subscription live-edition quota before reopening. That is the design: today an owner or admin can publish the edition again.
 - **Gap Period & Bare Host Routing:**
   - When an event ends, the bare `<org>.konf.run` host (and root custom domain) continues serving the ended edition with a "Conference ended — see you next year" banner until the next edition goes `live`.
   - The move happens in one place (#2119): `setConferenceLifecycle` putting an edition `live`. Tenant-directory asks the site to move the entry in `conference.domains[]`, then updates its own alias row together with the lifecycle. If the site cannot be reached, the edition stays unpublished. Publishing again finishes a move that stopped halfway. An edition that starts later keeps the address.
