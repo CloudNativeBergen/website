@@ -229,7 +229,8 @@ describe('mapBackfill', () => {
     ])
   })
 
-  // An empty D1 with the real primary keys, for running the whole file.
+  // An empty D1 for running the whole file. It has the real primary keys, but
+  // no foreign keys, CHECKs or other unique indexes from the migrations.
   const freshDb = () => {
     const db = new DatabaseSync(':memory:')
     db.exec(

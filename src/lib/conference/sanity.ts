@@ -717,8 +717,8 @@ async function readDraftState(
  * yet ended (`isConferenceOver` — the same "over" rule the single-conference path
  * used to skip finished editions) AND the directory does not say it is a draft: a
  * new edition copies the previous one's channels, so it would post there. When
- * the draft state is unknown the conference is kept and a warning is logged, so a
- * live edition never loses its report. Ordered by `startDate` for stable,
+ * the draft state is unknown the conference is kept and a warning is logged, so an
+ * edition the directory has as live never loses its report. Ordered by `startDate` for stable,
  * readable cron logs. Fetched uncached so the cron always sees current configuration.
  *
  * The projection is the full conference document (`...`): `organizers` stays as

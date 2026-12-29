@@ -36,7 +36,7 @@ reopen  │             │            ▼
 ```
 
 - **States:**
-  - `draft`: In preparation. The edition's own host does not resolve in the API, for signed-in org members either (#2308). The website reads this state only to skip drafts in the weekly Slack update (#2332); an edition without a directory row still gets one. Anyone with the `<org>-<year>` address can open the pages, but they are `unlisted` (noindex, no sitemap). Registration closed; CFP closed until its dates are set.
+  - `draft`: In preparation. The edition's own host does not resolve in the API, for signed-in org members either (#2308). The website reads this state only to skip drafts in the weekly Slack update (#2332); an edition without a directory row still gets one. A new organization's first edition is registered as a draft and cannot be taken live yet ([#2325](https://github.com/CloudNativeBergen/website/issues/2325), item 9), so it gets no weekly update, even when its visibility is public. Anyone with the `<org>-<year>` address can open the pages, but they are `unlisted` (noindex, no sitemap). Registration closed; CFP closed until its dates are set.
   - `live`: Active edition. Publicly routed. Exactly one edition holds the bare `<org>.konf.run` alias unless extra concurrent live editions are licensed.
   - `archived`: Ended edition. Permanent historical record at `<org>-<year>.konf.run` and `<year>.<customDomain>`. Admin is read-only; programme and content frozen. That is the design: today Archive changes only the status, and `/admin` stays editable. Stores `archived_by` and `archived_at`.
   - `cancelled`: Explicit abort before or during event. Public homepage shows cancellation notice.
@@ -55,15 +55,20 @@ reopen  │             │            ▼
 
 ### An edition D1 does not know (#2312)
 
-An edition can be in Sanity without a row in D1, for example when the wizard made it. The tenant-directory backfill registers it as a `draft`, unless Sanity says it is cancelled or archived: Sanity cannot tell a live edition from a new one. Its hosts do not resolve in the API until it is live.
+An edition can be in Sanity without a row in D1, for example when the wizard made it. The tenant-directory backfill registers it as a `draft`, unless Sanity says it is cancelled or archived: Sanity cannot tell a live edition from a new one. Until it is live, its hosts do not resolve in the API and it gets no weekly Slack update. Both also apply to an edition that was in use before the backfill.
 
 To take it live:
 
-1. Give it a row in the conference D1 too, with `pnpm backfill:conference` (see [DATA_OWNERSHIP.md](DATA_OWNERSHIP.md)). `setConferenceLifecycle` fails without one.
-2. Call `setConferenceLifecycle(status: live, conferenceId: "...")` from another host of the organization that resolves, as described below.
-3. If the organization has no short address in D1, run the tenant-directory backfill again. It adds the address now that the edition is live.
+1. Check in `/admin/settings` that its Visibility is "Unlisted", and keep it so until step 3 is done. Step 2 inserts the row as published, and the public API lists a published edition with public visibility on the organization's other hosts, also while the directory says `draft`.
+2. Give it a row in the conference D1. `setConferenceLifecycle` fails without one.
+   - Generate the SQL: `fnox exec -- pnpm backfill:conference -- --only settings-phase3 --out tmp/backfill`. This inserts new rows with every column.
+   - The file has one `INSERT` for every edition of every organization, and `--only settings-phase3` still overwrites the ticketing and workshop settings of the ones that have a row. Keep only the statement for this edition.
+   - Never use `--all-columns`. It overwrites every setting of the existing rows with old Sanity values.
+   - Apply the file, check and delete it as in [DATA_OWNERSHIP.md](DATA_OWNERSHIP.md#running-the-conference-backfill), steps 3 to 5.
+3. Call `setConferenceLifecycle(status: live, conferenceId: "...")` from another host of the organization that resolves, as described below.
+4. If the organization has no short address in D1, run the tenant-directory backfill again. It adds the address now that the edition is live.
 
-If the organization has no other host that resolves, because this is its only edition, step 2 is not possible and there is no supported way to take it live. Do not apply the backfill to such an organization if its edition is live today.
+If the organization has no other host that resolves, because this is its only edition, step 3 is not possible and there is no supported way to take it live. Do not apply the backfill to such an organization if its edition is live today.
 
 ### Taking a draft live (#2308)
 

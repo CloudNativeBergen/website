@@ -28,7 +28,7 @@ Open `/admin/settings` on the **dated address of the draft**. Check that the tit
 
 1. **Dates & Timeline.** Check Start Date and End Date. Set CFP Start Date, CFP End Date, CFP Notify Date and Program Release Date. Kontroll does not ask for these four when it creates an edition. The CFP is open from the start day to the end day, both included, in Oslo time.
 2. **Topics & Formats.** At least one topic and one format. Without them the CFP page takes no proposals.
-3. **Communication.** The new edition has copies of the earlier edition's email addresses and Slack channels. Change them, or decide to keep them. The weekly sales update goes out on Mondays at 09:00 UTC, **for drafts too**. If Sales / Weekly Update Channel is a copy, the draft posts in the earlier edition's channel. Empty the field to stop it.
+3. **Communication.** The new edition has copies of the earlier edition's email addresses and Slack channels. Change them **before you publish**, or decide to keep them. The weekly sales update goes out on Mondays at 09:00 UTC. A draft created in Kontroll does not get it, unless the site cannot read the edition's status that day. Once the edition is live, the update goes to the channel in Sales / Weekly Update Channel, also when that is still the earlier edition's. Messages about proposals and sponsors use the copied channels already while the edition is a draft.
 4. **Ticketing and Registration.** Ticketing is not copied, and registration starts switched off. An edition that sells tickets needs a paid plan to go live. Only a platform operator can change the event IDs.
 5. **Venue Information.** Venue and city are copies too.
 6. **Visibility.** A new edition is "Unlisted". It stays unlisted after you publish, until you change it. Choose "Live — publicly listed and indexed" if search engines should find it.
@@ -143,7 +143,7 @@ There is no undo. What the code supports is: close what is open, put an "archive
    _Check:_ the homepage and `/tickets` have no way to buy. The provider's own sales page is closed.
 5. **Hide it from search engines.** Under Visibility, choose "Unlisted".
    _Check:_ the card shows "Unlisted" after a reload.
-6. **Stop the weekly Slack update.** Under Communication, empty Sales / Weekly Update Channel.
+6. **Stop the weekly Slack update.** Under Communication, empty Sales / Weekly Update Channel. Archive does not stop the update.
    _Check:_ the field is empty after a reload.
 7. **Stop scheduled social posts.** In `/admin/marketing/posts`, click **Unschedule** on every post that is scheduled. Archive does not stop them.
    _Check:_ after a reload, no post in the list is scheduled.
@@ -188,6 +188,7 @@ Use this when the edition cannot go live before the CFP must open. The website o
 | The CFP page and the proposal form                                           | The public API. It shows no conference and no CFP for the draft, so apps that use it cannot send proposals. |
 | Settings in `/admin`, see the note on [organizer roles](#before-you-publish) | Search engines. The draft is unlisted.                                                                      |
 | CFP messages in the draft's CFP Notification Channel                         | Changing the draft's settings through the API: `EDITION_IS_DRAFT`. Use `/admin/settings`.                   |
+|                                                                              | The weekly sales update in Slack. It starts when the edition is live.                                       |
 
 ## 4. Rehearsal
 
