@@ -39,7 +39,8 @@ type Ed = { id: string; date: string }
 type Verification = 'pending' | 'verified' | 'failed'
 /**
  * Sanity `lifecycleStatus` to D1 `lifecycle`, losslessly (#1997). Sanity has
- * no draft: an absent or unknown value is no override, so `live`.
+ * no draft: an absent or unknown value is no override, so `live`. `toSql`
+ * applies that only to an edition D1 already has as something else than a draft.
  */
 export function lifecycleOf(
   status: string | null | undefined,
@@ -246,8 +247,13 @@ const q = (s: string) => `'${s.replace(/'/g, "''")}'`
 /**
  * Upserts for the tenant-directory D1 and the identity D1, in FK order. A
  * rerun never moves ownership or slugs, never publishes a draft (Sanity has
- * no draft to say so, #2119) or gives one the short address, and leaves a domain alone once it
- * has a Cloudflare id or belongs to another org.
+ * no draft to say so, #2119) or gives one the short address, and leaves a
+ * domain alone once it has a Cloudflare id or belongs to another org.
+ *
+ * An edition D1 does not know is registered as a draft unless Sanity says it is
+ * cancelled or archived: Sanity cannot tell a live edition from a new one
+ * (#2312). Take it live with `setConferenceLifecycle`. Until then nobody gets
+ * a short address that would have pointed at it; a rerun adds it afterwards.
  */
 export function toSql(b: Backfill) {
   const directory = [
@@ -257,11 +263,11 @@ export function toSql(b: Backfill) {
     ),
     ...b.conferences.map(
       (c) =>
-        `INSERT INTO conferences (id, org_id, slug, name, lifecycle) VALUES (${q(c.id)}, ${q(c.orgId)}, ${q(c.slug)}, ${q(c.name)}, ${q(c.lifecycle)}) ON CONFLICT (id) DO UPDATE SET name = excluded.name, lifecycle = CASE WHEN conferences.lifecycle = 'draft' THEN 'draft' ELSE excluded.lifecycle END;`,
+        `INSERT INTO conferences (id, org_id, slug, name, lifecycle) VALUES (${q(c.id)}, ${q(c.orgId)}, ${q(c.slug)}, ${q(c.name)}, ${q(c.lifecycle === 'live' ? 'draft' : c.lifecycle)}) ON CONFLICT (id) DO UPDATE SET name = excluded.name, lifecycle = CASE WHEN conferences.lifecycle = 'draft' THEN 'draft' ELSE ${q(c.lifecycle)} END;`,
     ),
     ...b.domains.map(
       (d) =>
-        `INSERT INTO domains (hostname, org_id, conference_id, kind, verification) VALUES (${q(d.hostname)}, ${q(d.orgId)}, ${q(d.conferenceId)}, ${q(d.kind)}, ${q(d.verification)}) ON CONFLICT (hostname) DO UPDATE SET conference_id = excluded.conference_id, verification = excluded.verification WHERE domains.org_id = excluded.org_id AND domains.cf_custom_hostname_id IS NULL${d.kind === 'platform-alias' ? " AND NOT EXISTS (SELECT 1 FROM conferences c WHERE c.id = excluded.conference_id AND c.lifecycle = 'draft')" : ''};`,
+        `INSERT INTO domains (hostname, org_id, conference_id, kind, verification) SELECT ${q(d.hostname)}, ${q(d.orgId)}, ${q(d.conferenceId)}, ${q(d.kind)}, ${q(d.verification)} WHERE ${d.kind === 'platform-alias' ? `NOT EXISTS (SELECT 1 FROM conferences c WHERE c.id = ${q(d.conferenceId)} AND c.lifecycle = 'draft')` : 'true'} ON CONFLICT (hostname) DO UPDATE SET conference_id = excluded.conference_id, verification = excluded.verification WHERE domains.org_id = excluded.org_id AND domains.cf_custom_hostname_id IS NULL;`,
     ),
   ]
   const identity = b.orgs.map(

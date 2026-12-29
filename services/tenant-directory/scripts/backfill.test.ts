@@ -229,6 +229,66 @@ describe('mapBackfill', () => {
     ])
   })
 
+  // An empty D1 with the real primary keys, for running the whole file.
+  const freshDb = () => {
+    const db = new DatabaseSync(':memory:')
+    db.exec(
+      `CREATE TABLE organizations (id TEXT PRIMARY KEY, slug, name, plan);
+       CREATE TABLE conferences (id TEXT PRIMARY KEY, org_id, slug, name, lifecycle);
+       CREATE TABLE domains (hostname TEXT PRIMARY KEY, org_id, conference_id, kind, verification, cf_custom_hostname_id);`,
+    )
+    return db
+  }
+  const lifecycles = (db: DatabaseSync) =>
+    Object.fromEntries(
+      db
+        .prepare('SELECT id, lifecycle FROM conferences')
+        .all()
+        .map((r) => [r.id, r.lifecycle]),
+    )
+
+  it('registers an edition D1 does not know as a draft (#2312)', () => {
+    const db = freshDb()
+    db.exec(toSql(b).directory)
+    expect(lifecycles(db)).toEqual({
+      'conf-2025': 'archived',
+      'conf-2026': 'draft',
+      'conf-admin': 'draft',
+    })
+  })
+
+  it('a rerun keeps a live edition live and reopens a cleared one (#2312)', () => {
+    const db = freshDb()
+    db.exec(
+      `INSERT INTO conferences VALUES ('conf-2026', 'org-acme', '2026', 'x', 'live'), ('conf-admin', 'org-admin', '2026', 'x', 'cancelled');`,
+    )
+    db.exec(toSql(b).directory)
+    expect(lifecycles(db)).toMatchObject({
+      'conf-2026': 'live',
+      'conf-admin': 'live',
+    })
+  })
+
+  it('never inserts a short address for a draft, and adds it once live (#2312)', () => {
+    const db = freshDb()
+    const hosts = () =>
+      db
+        .prepare(
+          "SELECT hostname, conference_id AS id FROM domains WHERE hostname LIKE '%.konf.run' ORDER BY hostname",
+        )
+        .all()
+        .map((r) => [r.hostname, r.id])
+    const permanent = [
+      ['acme-2025.konf.run', 'conf-2025'],
+      ['acme-2026.konf.run', 'conf-2026'],
+    ]
+    db.exec(toSql(b).directory)
+    expect(hosts()).toEqual(permanent)
+    db.exec("UPDATE conferences SET lifecycle = 'live' WHERE id = 'conf-2026'")
+    db.exec(toSql(b).directory)
+    expect(hosts()).toEqual([...permanent, ['acme.konf.run', 'conf-2026']])
+  })
+
   it('never moves ownership or Cloudflare-registered domains on rerun', () => {
     const sql = toSql(b).directory
     expect(sql).toContain(

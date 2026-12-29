@@ -465,6 +465,38 @@ async function applyConferencePatch(
 export const EDITION_HOST_UNAVAILABLE =
   'No platform address can be given to this edition; add a domain of its own'
 
+/** The allocations could not be read, so a platform address was not checked. */
+export const PLATFORM_DOMAINS_UNCHECKED =
+  'We could not check the platform addresses right now, so nothing was saved. Try again in a few minutes.'
+
+/**
+ * Refuse platform hosts not allocated to the conference, before any write. A
+ * failed read refuses too: its detail is logged, never shown to the organizer.
+ */
+async function requireAllocatedPlatformDomains(
+  ...args: Parameters<typeof findUnallocatedPlatformDomains>
+): Promise<void> {
+  let unallocated: string[]
+  try {
+    unallocated = await findUnallocatedPlatformDomains(...args)
+  } catch (error) {
+    console.error(
+      `[conference] platform domain check failed for ${args[0]}`,
+      error,
+    )
+    throw new TRPCError({
+      code: 'SERVICE_UNAVAILABLE',
+      message: PLATFORM_DOMAINS_UNCHECKED,
+    })
+  }
+  if (unallocated.length > 0) {
+    throw new TRPCError({
+      code: 'BAD_REQUEST',
+      message: `${PLATFORM_DOMAIN_NOT_ALLOCATED}: ${unallocated.join(', ')}`,
+    })
+  }
+}
+
 export interface EditionReceipt {
   /** `receiptDocId(key, 'edition')`. */
   id: string
@@ -574,16 +606,7 @@ export async function createEditionFromSource(
   // unallocated by definition and is refused here. Another platform
   // subdomain for a new edition is a platform grant, not something a tenant
   // can self-serve. Refused BEFORE the transaction, so nothing is written.
-  const unallocated = await findUnallocatedPlatformDomains(
-    newConferenceId,
-    input.domains,
-  )
-  if (unallocated.length > 0) {
-    throw new TRPCError({
-      code: 'BAD_REQUEST',
-      message: `${PLATFORM_DOMAIN_NOT_ALLOCATED}: ${unallocated.join(', ')}`,
-    })
-  }
+  await requireAllocatedPlatformDomains(newConferenceId, input.domains)
 
   // PLATFORM HOST FOR THE NEW EDITION: its own permanent `<org-slug>-<year>`
   // address. The short `<org-slug>` address stays where it is until this
@@ -1373,17 +1396,11 @@ export const conferenceRouter = router({
       // does not cover this — it would make an organizer's grab for an unissued
       // `<label>.<suffix>` exclusive and permanent, locking the rightful tenant
       // out forever. Refused before any write, like the guards above.
-      const unallocated = await findUnallocatedPlatformDomains(
+      await requireAllocatedPlatformDomains(
         conferenceId,
         input.domains,
         previous ?? [],
       )
-      if (unallocated.length > 0) {
-        throw new TRPCError({
-          code: 'BAD_REQUEST',
-          message: `${PLATFORM_DOMAIN_NOT_ALLOCATED}: ${unallocated.join(', ')}`,
-        })
-      }
       // Billing (#2129): adding a custom domain needs a paid plan. Keeping
       // or removing existing entries, and platform hosts, are never asked.
       const had = new Set((previous ?? []).map(normalizeDomain))
