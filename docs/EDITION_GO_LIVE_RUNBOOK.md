@@ -65,6 +65,8 @@ If it stops before step 3, the edition is still a draft, but the short address m
 
 ### Check afterwards
 
+**First:** does another edition of the organization start on the same day or later, and already have the short address? Then that edition keeps it. This is not an error, and publishing again does not change it. Use the new edition's dated address in points 5 and 6, and skip point 2.
+
 1. Reload the edition in Kontroll. It says "Current status: live".
 2. Open the short address in a private window. It shows the new edition.
 3. Open the new edition's dated address. It shows the new edition.
@@ -83,7 +85,7 @@ If it stops before step 3, the edition is still a draft, but the short address m
 
 7. Change one small setting in `/admin/settings` and reload. The change is there. If the save is refused with "These settings cannot be saved right now. Wait a minute and try again.", do that. If it asks for a Konf sign-in, sign out and in again, then retry: a live edition can need that where the draft did not.
 
-If 2 or 6 shows the earlier edition, publish again. If it is still wrong, check whether another edition starts later. Then contact the platform operator.
+If point 2 or 6 shows the earlier edition, publish again. If it is still wrong, contact the platform operator.
 
 ### Answers and what to do
 
@@ -128,10 +130,12 @@ There is no undo. What the code supports is: close what is open, put an "archive
 
 ### Steps
 
+**Use the edition's own address in every step and check:** its dated address, or its own custom domain. The short address can belong to another edition, and then you would close the wrong CFP. Before each save, check that the title at the top of `/admin/settings` is the edition you take down.
+
 1. **Tell people.** Decide who tells speakers, sponsors and ticket holders. Proposals already sent stay on this edition.
    _Check:_ one named person has this task.
 2. **Archive.** In Kontroll, open the edition. Under Lifecycle, click **Archive**, then **Yes, archive conference**. This changes the status only. It does not close the CFP or registration.
-   _Check:_ after a reload it says "Current status: archived", and the API query [above](#check-afterwards) answers `archived`.
+   _Check:_ after a reload it says "Current status: archived", and the API query [above](#check-afterwards), with the edition's own address as `origin`, answers `archived` and the right title.
 3. **Close the CFP.** In `/admin/settings`, under Dates & Timeline, set CFP End Date to yesterday. Set CFP Start Date to the same day or earlier.
    _Check:_ `/cfp` no longer has the button "Submit your proposal".
 4. **Stop registration.** Under Registration, switch off Registration Enabled. If tickets are on sale, also stop the sale at the ticket provider. The switch does not do that.
@@ -141,7 +145,7 @@ There is no undo. What the code supports is: close what is open, put an "archive
 6. **Stop the weekly Slack update.** Under Communication, empty Sales / Weekly Update Channel.
    _Check:_ the field is empty after a reload.
 7. **Look at the homepage** in a private window. Archive does not refresh the site's cached pages. A save in `/admin/settings` does, so steps 3 to 6 come after it. Without a save it can take up to 24 hours.
-   _Check:_ the homepage shows the notice "<title> has ended" on the short and the dated address. **Rehearsal:** how fast it shows, and which other pages still work.
+   _Check:_ the homepage shows the notice "<title> has ended" on the edition's own address, and on the short address if this edition has it. **Rehearsal:** how fast it shows, and which other pages still work.
 
 Good to know:
 
