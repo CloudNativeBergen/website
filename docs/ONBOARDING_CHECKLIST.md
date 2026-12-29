@@ -336,7 +336,7 @@ was.
 
 ### 4.1 The platform host — **[AUTO]**
 
-`<slug>.konf.run` (short, moves to the org's latest edition) and
+`<slug>.konf.run` (short, moves to a new edition when it goes live) and
 `<slug>-<year>.konf.run` (permanent). Both are a single label under the suffix,
 which is what the existing wildcard certificate covers.
 

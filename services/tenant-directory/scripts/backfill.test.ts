@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { lifecycleOf, mapBackfill, toSql } from './backfill'
 
@@ -156,6 +157,50 @@ describe('mapBackfill', () => {
       r.domains.find((d) => d.hostname === h)?.conferenceId
     expect(alias('a.konf.run')).toBe('a-25')
     expect(alias('b.konf.run')).toBe('b-25')
+  })
+
+  it('points the alias at the edition the site serves it from (#2119)', () => {
+    const r = mapBackfill(
+      [{ _id: 'org-a', slug: 'a' }],
+      [
+        {
+          _id: 'a-26',
+          orgId: 'org-a',
+          startDate: '2026-01-01',
+          domains: ['a.konf.run'],
+        },
+        // Created, not live yet: Sanity cannot say so.
+        { _id: 'a-27', orgId: 'org-a', startDate: '2027-01-01' },
+      ],
+      [],
+    )
+    expect(
+      r.domains.find((d) => d.hostname === 'a.konf.run')?.conferenceId,
+    ).toBe('a-26')
+  })
+
+  it('a rerun never publishes a draft, and still updates the others (#2119)', () => {
+    const db = new DatabaseSync(':memory:')
+    db.exec(
+      `CREATE TABLE conferences (id TEXT PRIMARY KEY, org_id, slug, name, lifecycle);
+       INSERT INTO conferences VALUES ('conf-2026', 'org-acme', '2026', 'x', 'draft'), ('conf-2025', 'org-acme', '2025', 'x', 'live');`,
+    )
+    db.exec(
+      toSql(b)
+        .directory.split('\n')
+        .filter((l) => l.startsWith('INSERT INTO conferences'))
+        .join('\n'),
+    )
+    expect(
+      db
+        .prepare(
+          "SELECT id, lifecycle FROM conferences WHERE org_id = 'org-acme' ORDER BY id",
+        )
+        .all(),
+    ).toEqual([
+      { id: 'conf-2025', lifecycle: 'archived' },
+      { id: 'conf-2026', lifecycle: 'draft' },
+    ])
   })
 
   it('never moves ownership or Cloudflare-registered domains on rerun', () => {

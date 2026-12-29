@@ -54,6 +54,7 @@ import {
 } from '@/lib/domain-verification'
 import { isPlatformZoneHost } from '@/lib/domain-verification/platform'
 import { requireOrgPlan, sellsTickets } from '@/lib/billing'
+import { lockDomains } from '@/lib/onboarding/provision'
 import { planEditionPlatformHosts } from '@/lib/conference/platformEditionHosts'
 import {
   PROVISIONING_RECEIPT_RETENTION_DAYS,
@@ -456,6 +457,10 @@ async function applyConferencePatch(
   }
 }
 
+/** The new edition would have no address: no custom domain, no platform host. */
+export const EDITION_HOST_UNAVAILABLE =
+  'No platform address can be given to this edition; add a domain of its own'
+
 export interface EditionReceipt {
   /** `receiptDocId(key, 'edition')`. */
   id: string
@@ -498,6 +503,8 @@ export async function createEditionFromSource(
   sourceId: string,
   input: CreateEditionInput,
   receipt?: EditionReceipt,
+  /** The host tenant-directory will route to it; checked when it is the only one. */
+  expectedHost?: string,
 ): Promise<{
   conferenceId: string
   domains?: string[]
@@ -574,10 +581,9 @@ export async function createEditionFromSource(
     })
   }
 
-  // PLATFORM HOSTS FOR THE NEW EDITION: its own permanent
-  // `<org-slug>-<year>` address, plus the short `<org-slug>` address when
-  // this edition is genuinely the org's latest — which means TRANSFERRING
-  // that one off the edition currently holding it.
+  // PLATFORM HOST FOR THE NEW EDITION: its own permanent `<org-slug>-<year>`
+  // address. The short `<org-slug>` address stays where it is until this
+  // edition goes live (#2119, `takeAliasHost`).
   const hostPlan = await planEditionPlatformHosts({
     orgSlug,
     organizationId: source.organization?._ref ?? null,
@@ -590,6 +596,18 @@ export async function createEditionFromSource(
       message: `${DOMAIN_ALREADY_CLAIMED}: ${hostPlan.conflict}`,
     })
   }
+  // Without a domain of its own the platform host is the edition's only way
+  // in, so a missing or wrong platform zone is refused before any write.
+  if (
+    input.domains.length === 0 &&
+    (hostPlan.claim.length === 0 ||
+      (expectedHost !== undefined && !hostPlan.claim.includes(expectedHost)))
+  ) {
+    throw new TRPCError({
+      code: 'PRECONDITION_FAILED',
+      message: EDITION_HOST_UNAVAILABLE,
+    })
+  }
 
   const { conference, sponsorTiers, contractTemplates, summary } =
     buildEditionDocuments(
@@ -598,8 +616,7 @@ export async function createEditionFromSource(
         sponsorTiers: sourceTiers ?? [],
         contractTemplates: sourceTemplates ?? [],
       },
-      // The minted hosts lead, so the short address is the edition's
-      // primary one; the organizer's own domains follow, deduplicated.
+      // The minted host leads; the organizer's own domains follow, deduplicated.
       {
         ...input,
         domains: [
@@ -620,17 +637,8 @@ export async function createEditionFromSource(
     let tx = clientWrite.transaction().create(conference)
     for (const tier of sponsorTiers) tx = tx.create(tier)
     for (const tpl of contractTemplates) tx = tx.create(tpl)
-    // THE TRANSFER, in the SAME all-or-nothing transaction that claims it.
-    // `domains[]` is globally unique, so releasing and claiming cannot be
-    // two writes: one of them failing would leave the short address on
-    // both editions (a routing collision) or on neither (an address that
-    // resolves nowhere). Atomicity is what rules both out.
-    if (hostPlan.releaseFrom !== null && hostPlan.transferring !== null) {
-      const releasing = hostPlan.transferring
-      tx = tx.patch(hostPlan.releaseFrom, (p) =>
-        p.unset([`domains[@ == "${releasing}"]`]),
-      )
-    }
+    // Two creations racing for one host collide here, under any keys.
+    tx = await lockDomains(tx, conference.domains as string[])
     if (receipt) {
       const now = Date.now()
       tx = tx.create({
@@ -667,12 +675,11 @@ export async function createEditionFromSource(
   // pending, never inherited from the source edition. Best-effort (#683):
   // the edition is already committed and a missing record fails closed.
   await syncDomainVerifications(newConferenceId, input.domains)
-  // The minted hosts are ALLOCATED (#778) — and only these, because they
-  // were derived server-side from the tenant's OWN org slug rather than
+  // The minted host is ALLOCATED (#778) — and only that one, because it
+  // was derived server-side from the tenant's OWN org slug rather than
   // typed. Anything the organizer types is still refused above by
   // `findUnallocatedPlatformDomains`, so a tenant can never self-serve a
-  // grant on a label outside its own namespace. A transferred host is
-  // re-pointed to the new holder by the same call.
+  // grant on a label outside its own namespace.
   if (hostPlan.claim.length > 0) {
     await syncDomainVerifications(newConferenceId, hostPlan.claim, [], {
       allocatePlatformHosts: true,

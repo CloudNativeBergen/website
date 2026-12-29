@@ -9,7 +9,7 @@ Lifecycle state is split across stores:
 - **Tenant-directory D1:** Stores `conferences.lifecycle` (`draft | live | cancelled | archived`, updated in PR #2015).
 - **Sanity homepage override:** Sanity `lifecycleStatus` (`cancelled | archived`, `sanity/schemaTypes/conference.ts:2229-2248`) acts as a homepage presentation toggle (`src/lib/homepage/lifecycle.ts:25-50`). Tenant-directory D1 `lifecycle` is the authoritative source of truth.
 - **Ended editions:** Editions whose `endDate` has passed remain `live` indefinitely until archived. There is no auto-archive timer.
-- **Existing create-edition flow:** The new-edition wizard (`src/app/(admin)/admin/settings/new-edition/page.tsx`) calls `api.conference.createEdition` (`src/server/routers/conference.ts:1520-1685`), cloning Sanity settings into a new document with `visibility: 'unlisted'`. It does not yet provision tenant-directory D1 or conference D1 rows.
+- **Existing create-edition flow:** The new-edition wizard (`src/app/(admin)/admin/settings/new-edition/page.tsx`) calls `api.conference.createEdition` (`src/server/routers/conference.ts:1520-1685`), cloning Sanity settings into a new document with `visibility: 'unlisted'`. It does not provision tenant-directory D1 or conference D1 rows; the `provisionConference` mutation does (docs/PROVISIONING_API.md). Neither takes the short address from the live edition (#2119).
 - **Tenant provisioning (#1924):** Inserts conferences with `lifecycle: 'draft'`, hiding them from public routing until published.
 
 ## 2. Lifecycle State Machine
@@ -47,6 +47,8 @@ reopen  │             │            ▼
   - `archived -> live`: Restricted to platform operators. Re-evaluates subscription live-edition quota before reopening.
 - **Gap Period & Bare Host Routing:**
   - When an event ends, the bare `<org>.konf.run` host (and root custom domain) continues serving the ended edition with a "Conference ended — see you next year" banner until the next edition goes `live`.
+  - The move happens in one place (#2119): `setConferenceLifecycle` putting an edition `live`. Tenant-directory asks the site to move the entry in `conference.domains[]`, then updates its own alias row together with the lifecycle. If the site cannot be reached, the edition stays unpublished. Publishing again finishes a move that stopped halfway. An edition that starts later keeps the address.
+  - An edition without a `conferences` row in D1 (made by the wizard and not backfilled) cannot be published this way, so the address stays where it is.
   - Archiving edition N locks its content but keeps serving the ended-edition banner on the bare host until edition N+1 transitions from `draft` to `live`.
 
 ## 3. The 'Create Next Edition' Flow
@@ -86,7 +88,7 @@ Archiving is a deliberate, manual process rather than an automated cron job. An 
 ## 6. Phased Rollout
 
 1. **Phase 1 (Data & Schema):** Enum updated in PR #2015 (`conferences.lifecycle` allows `draft | live | cancelled | archived`). Add `archived_by` and `archived_at` columns. Backfill past editions (CNDN 2024, 2025) to `archived`.
-2. **Phase 2 (Create Flow Alignment):** Update `createEdition` to orchestrate Sanity, tenant-directory D1, and conference D1 atomically. Keep bare alias on edition N while N+1 is in `draft`.
+2. **Phase 2 (Create Flow Alignment):** Update `createEdition` to orchestrate Sanity, tenant-directory D1, and conference D1 atomically. Keep bare alias on edition N while N+1 is in `draft` (done for both the wizard and `provisionConference`, #2119); the wizard still writes Sanity only.
 3. **Phase 3 (Guided Archiving Workflow):** Build the archiving wizard in Kontroll/admin with the checklist, audit fields (`archived_by`, `archived_at`), and retention clock triggers.
 4. **Phase 4 (Billing Enforcement):** Hook concurrent live-edition quota checks into the `draft -> live` transition.
 5. **Phase 5 (Gap Period Banner):** Render the "Conference ended — see you next year" banner on the bare host when an edition's `endDate` has passed or when archived without a successor.

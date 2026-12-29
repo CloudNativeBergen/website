@@ -65,7 +65,7 @@ conference that claims nothing is served by nothing and its organizer cannot
 reach `/admin`.
 
 ```
-acme.konf.run         the SHORT address of the org's latest edition
+acme.konf.run         the SHORT address of the org's latest live edition
 acme-2026.konf.run    this edition's PERMANENT address
 ```
 
@@ -181,7 +181,9 @@ and anonymous callers are refused before anything is read
 
 tenant-directory validates the input, checks `copyFrom` against its own
 `conferences` row (`COPY_FROM_NOT_IN_ORG` for another org's edition or an
-unknown id) and a custom `domain` against its `domains` table, then calls
+unknown id, `COPY_FROM_NOT_REGISTERED` for the org's own edition that is in
+Sanity but not in D1; an operator registers it with
+`services/tenant-directory/scripts/backfill.ts`, nothing does so by itself) and a custom `domain` against its `domains` table, then calls
 `POST /api/provisioning/service/conferences` under the same body-bound
 assertion, `SITE_URL` allowlist and keys as `createOrganization`. The site
 re-checks that `copyFrom` belongs to `orgId`, and runs the new-edition wizard's
@@ -191,7 +193,15 @@ the identity of the org's latest edition. A `provisioningRequest` receipt in a
 separate keyspace (`receiptDocId(key, 'edition')`) with an input hash makes a
 retry return the first id and a changed input `IDEMPOTENCY_KEY_REUSED`.
 
+An edition always has a host. tenant-directory names the `<org>-<year>` host it
+will route, and without a custom `domain` the site refuses, before any write,
+unless its own `PLATFORM_DOMAIN_SUFFIX` mints that same host
+(`PLATFORM_HOST_UNAVAILABLE`). A second edition in one year is `DOMAIN_TAKEN` on
+`startDate`, also before the site is called.
+
 D1 then gets the edition as `draft`, its `<org>-<year>` host, and a receipt.
+The short `<org>` address is not touched until the edition goes live
+(docs/DOMAIN_VERIFICATION.md).
 A rollout flag is on only if every other edition of the org has it on, so a new
 edition never runs a code path none of its siblings run; an org with no D1
 editions gets the column defaults (off). The custom domain stays in Sanity,
@@ -202,7 +212,8 @@ unverified until DNS, as with `createOrganization`.
 `createOrganization` and `provisionConference` add `extensions.reason` to
 every `BAD_USER_INPUT`, and `extensions.field` where one input is at fault:
 `SLUG_TAKEN`, `DOMAIN_TAKEN`, `IDEMPOTENCY_KEY_REUSED`, `INVALID_INPUT`,
-`COPY_FROM_NOT_IN_ORG`. The gateway's `maskError` passes `reason` (only these
+`COPY_FROM_NOT_IN_ORG`, `COPY_FROM_NOT_REGISTERED`,
+`PLATFORM_HOST_UNAVAILABLE`. The gateway's `maskError` passes `reason` (only these
 values) and `field` for `BAD_USER_INPUT`, and no other extension.
 
 # Cache Invalidation API

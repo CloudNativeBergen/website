@@ -14,7 +14,10 @@ import { receiptDocId } from '@/lib/onboarding/provision'
 import { clientReadUncached } from '@/lib/sanity/client'
 import { CLONE_FAMILIES } from '@/lib/conference/edition'
 import { DOMAIN_ALREADY_CLAIMED } from '@/lib/conference/domains'
-import { createEditionFromSource } from '@/server/routers/conference'
+import {
+  createEditionFromSource,
+  EDITION_HOST_UNAVAILABLE,
+} from '@/server/routers/conference'
 
 /**
  * `POST /api/provisioning/service/conferences` — the gateway's
@@ -23,13 +26,16 @@ import { createEditionFromSource } from '@/server/routers/conference'
  * an edition of `orgId` was decided in tenant-directory; this route only
  * proves the caller and keeps `copyFrom` inside `orgId`.
  *
- *   body: { idempotencyKey, orgId, input: { title, startDate, endDate,
+ *   body: { idempotencyKey, orgId, host?, input: { title, startDate, endDate,
  *           domain?, copyFrom? } }
+ *         host: the address tenant-directory routes to the edition. Outside
+ *         input, so it never changes the receipt's hash.
  *   200 { conferenceId, domains, replayed }
  *   400 { error: "invalid_request", code }
  *   401 { error: "unauthorized" }
  *   409 { error: "conflict", code }  domain_claimed | idempotency_conflict
  *                                    | copy_from_not_in_org
+ *                                    | platform_host_unavailable
  *   500 { error: "internal_error" }
  */
 
@@ -41,6 +47,7 @@ const Body = z.object({
     .max(MAX_IDEMPOTENCY_KEY_LENGTH)
     .regex(/^[\x20-\x7e]+$/),
   orgId: z.string().min(1).max(128),
+  host: z.string().max(253).optional(),
   input: z
     .object({
       title: z.string().trim().min(1).max(200),
@@ -75,7 +82,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const body = Body.safeParse(json)
     if (!body.success)
       return reply(400, 'invalid_request', 'schema_validation_failed')
-    const { idempotencyKey, orgId, input } = body.data
+    const { idempotencyKey, orgId, host, input } = body.data
 
     // The source edition, always one of orgId's own published conferences:
     // copyFrom when given, else the org's latest (identity only).
@@ -116,6 +123,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
             .update(JSON.stringify([orgId, input, operatorId]))
             .digest('hex'),
         },
+        host,
       )
       console.info(
         `[provisioning/service] ${out.replayed ? 'replayed' : 'created'} edition ${out.conferenceId} of ${orgId} by ${operatorId}`,
@@ -129,6 +137,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       if (!(error instanceof TRPCError)) throw error
       if (error.code === 'CONFLICT')
         return reply(409, 'conflict', 'idempotency_conflict')
+      if (error.message === EDITION_HOST_UNAVAILABLE)
+        return reply(409, 'conflict', 'platform_host_unavailable')
       if (error.code === 'BAD_REQUEST')
         return error.message.startsWith(DOMAIN_ALREADY_CLAIMED)
           ? reply(409, 'conflict', 'domain_claimed')

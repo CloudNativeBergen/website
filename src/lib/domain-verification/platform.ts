@@ -296,8 +296,8 @@ export function derivePlatformHosts(
 }
 
 /**
- * Should a NEW edition take the bare `<org-slug>` host away from the edition
- * that currently holds it? PURE, so the one rule that decides where a moving
+ * Should an edition going live take the bare `<org-slug>` host away from the
+ * edition that currently holds it? PURE, so the one rule that decides where a moving
  * address points is a testable function rather than an inline comparison.
  *
  * "Latest" is by START DATE, not by creation order and not by year alone:

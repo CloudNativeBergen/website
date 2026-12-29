@@ -947,7 +947,7 @@ builder.mutationType({
       type: ConferenceEdition,
       nullable: true,
       description:
-        "Sets the request's Conference lifecycle. `cancelled` or `archived` set the homepage override; null clears it (back to `live`; a draft stays draft). `draft` unpublishes and `live` publishes, a draft included (#2150). Org owner or admin, or an operator acting for the org (#1997).",
+        "Sets the request's Conference lifecycle. `cancelled` or `archived` set the homepage override; null clears it (back to `live`; a draft stays draft). `draft` unpublishes and `live` publishes, a draft included (#2150). Going live also moves the organization's short address (`<org>.konf.run`) to this Conference, unless a later edition has it. Org owner or admin, or an operator acting for the org (#1997).",
       args: { status: t.arg({ type: LifecycleOverride }) },
       resolve: async (_, { status }, ctx) => {
         const e = ctx.envelope
@@ -978,7 +978,12 @@ builder.mutationType({
           )
             requirePlan(e.plan, 'conference.publish_ticketed')
         }
-        return ctx.data.setLifecycle(e.orgId, e.conferenceId, status ?? null)
+        return ctx.data.setLifecycle(
+          e.orgId,
+          e.conferenceId,
+          status ?? null,
+          e.userId!,
+        )
       },
     }),
     claimDomain: t.field({

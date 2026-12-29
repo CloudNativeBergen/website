@@ -115,8 +115,9 @@ export function mapBackfill(
 
   // Custom hostnames, by claimant. A hostname with two claimants is skipped.
   const claims = new Map<string, Set<string>>()
-  // Per org, the newest live edition and the newest archived one.
-  const latest = new Map<string, { live?: Ed; archived?: Ed }>()
+  // Per org, the edition the site serves the short address from, the newest
+  // live edition and the newest archived one.
+  const latest = new Map<string, { holder?: Ed; live?: Ed; archived?: Ed }>()
   const platform: Backfill['domains'] = []
   const confSlugs = new Set<string>()
   for (const c of [...sanityConfs].sort(byId)) {
@@ -155,6 +156,10 @@ export function mapBackfill(
       const eds = latest.get(org.id) ?? {}
       const key = archived ? 'archived' : 'live'
       if (!eds[key] || date > eds[key].date) eds[key] = { id: c._id, date }
+      if (
+        (c.domains ?? []).some((d) => normalizeHost(d) === aliasHost(org.slug))
+      )
+        eds.holder ??= { id: c._id, date }
       latest.set(org.id, eds)
     }
     for (const entry of c.domains ?? []) {
@@ -180,7 +185,7 @@ export function mapBackfill(
     platform.push({
       hostname: aliasHost(orgs.get(orgId)!.slug),
       orgId,
-      conferenceId: (eds.live ?? eds.archived)!.id,
+      conferenceId: (eds.holder ?? eds.live ?? eds.archived)!.id,
       kind: 'platform-alias',
       verification: 'verified',
     })
@@ -240,7 +245,8 @@ const q = (s: string) => `'${s.replace(/'/g, "''")}'`
 
 /**
  * Upserts for the tenant-directory D1 and the identity D1, in FK order. A
- * rerun never moves ownership or slugs, and leaves a domain alone once it
+ * rerun never moves ownership or slugs, never publishes a draft (Sanity has
+ * no draft to say so, #2119), and leaves a domain alone once it
  * has a Cloudflare id or belongs to another org.
  */
 export function toSql(b: Backfill) {
@@ -251,7 +257,7 @@ export function toSql(b: Backfill) {
     ),
     ...b.conferences.map(
       (c) =>
-        `INSERT INTO conferences (id, org_id, slug, name, lifecycle) VALUES (${q(c.id)}, ${q(c.orgId)}, ${q(c.slug)}, ${q(c.name)}, ${q(c.lifecycle)}) ON CONFLICT (id) DO UPDATE SET name = excluded.name, lifecycle = excluded.lifecycle;`,
+        `INSERT INTO conferences (id, org_id, slug, name, lifecycle) VALUES (${q(c.id)}, ${q(c.orgId)}, ${q(c.slug)}, ${q(c.name)}, ${q(c.lifecycle)}) ON CONFLICT (id) DO UPDATE SET name = excluded.name, lifecycle = CASE WHEN conferences.lifecycle = 'draft' THEN 'draft' ELSE excluded.lifecycle END;`,
     ),
     ...b.domains.map(
       (d) =>
