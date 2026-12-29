@@ -145,8 +145,8 @@ There is no undo. What the code supports is: close what is open, put an "archive
    _Check:_ the card shows "Unlisted" after a reload.
 6. **Stop the weekly Slack update.** Under Communication, empty Sales / Weekly Update Channel.
    _Check:_ the field is empty after a reload.
-7. **Stop scheduled social posts.** In `/admin/marketing`, open each task with an approved post and click **Pull back to draft**. Archive does not stop them.
-   _Check:_ no post is still approved with a time to go out.
+7. **Stop scheduled social posts.** In `/admin/marketing/posts`, click **Unschedule** on every post that is scheduled. Archive does not stop them.
+   _Check:_ after a reload, no post in the list is scheduled.
 8. **Look at the homepage** in a private window. Archive does not refresh the site's cached pages. A save in `/admin/settings` does, so steps 3 to 6 come after it. Without a save it can take up to 24 hours.
    _Check:_ the homepage shows the notice "<title> has ended" on the edition's own address, and on the short address if this edition has it. **Rehearsal:** how fast it shows, and which other pages still work.
 
@@ -215,7 +215,7 @@ Fill in the result with the date and what you saw. An empty result means "not te
 | 10  | Look for the proposal from step 5.                                                       | It is still there, for the speaker and the organizer.                             |        |
 | 11  | Publish again.                                                                           | "Conference published." The edit from step 9 is kept.                             |        |
 | 12  | Open `kontainerkonf-2026.konf.run`, and re-check a custom domain of any organization.    | 2026 is shown. The domain check works.                                            |        |
-| 13  | Do [Take an edition down](#steps), steps 2 to 7. Look at more pages than the homepage.   | Every check passes. Note what the other pages show, and how long the notice took. |        |
+| 13  | Do [Take an edition down](#steps), steps 2 to 8. Look at more pages than the homepage.   | Every check passes. Note what the other pages show, and how long the notice took. |        |
 | 14  | Publish again and set the settings back.                                                 | The homepage is back.                                                             |        |
 
 The rehearsal does not show the refusals, a stopped go-live, a mismatch or a ticketed edition. Those stay read from the code.
