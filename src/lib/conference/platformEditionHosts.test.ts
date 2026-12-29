@@ -39,9 +39,17 @@ const fetchMock = vi.fn(async () => holders)
 /** A Sanity transaction over `holders`: revision checked, all or nothing. */
 let beforeCommit: () => void = () => {}
 const commits = vi.fn()
+const locks = new Set<string>()
 function transaction() {
   const staged: ((next: Holder[]) => void)[] = []
   const tx = {
+    create({ _id }: { _id: string }) {
+      staged.push(() => {
+        if (locks.has(_id)) throw new Error('document already exists')
+        locks.add(_id)
+      })
+      return tx
+    },
     patch(id: string, fn: (p: unknown) => unknown) {
       const of = (next: Holder[]) => next.find((h) => h._id === id)!
       const p = {
@@ -92,7 +100,7 @@ vi.mock('@/lib/sanity/client', () => ({
       return (await evaluate(tree, { dataset, params })).get()
     },
   },
-  clientWrite: { transaction: () => transaction() },
+  clientWrite: { transaction: () => transaction(), delete: async () => ({}) },
 }))
 const sync = vi.fn()
 vi.mock('@/lib/domain-verification', async (orig) => ({
@@ -119,6 +127,7 @@ function plan(
 beforeEach(() => {
   vi.clearAllMocks()
   holders = []
+  locks.clear()
   beforeCommit = () => {}
   vi.stubEnv('PLATFORM_DOMAIN_SUFFIX', 'konf.run')
 })
@@ -270,6 +279,21 @@ describe('going live: takeAliasHost (#2119)', () => {
     ]
     expect(await take()).toEqual({ ok: true, moved: false })
     expect(domainsOf('conference-2027')).toEqual(['cnb.konf.run'])
+  })
+
+  it('lets one of two editions claim an address nobody in Sanity holds', async () => {
+    holders = [edition(2025, []), edition(2026, []), edition(2027, [])]
+    const results = await Promise.allSettled([
+      take(),
+      take({ conferenceId: 'conference-2027' }),
+    ])
+    expect(results.map((r) => r.status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ])
+    expect(
+      holders.filter((h) => h.domains.includes('cnb.konf.run')),
+    ).toHaveLength(1)
   })
 
   it('refuses when another organization holds the address', async () => {

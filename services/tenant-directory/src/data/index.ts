@@ -745,17 +745,19 @@ export function createData(
         status === 'live' || !['draft', 'live'].includes(conf.lifecycle)
       if (!goesLive || !alias || alias.conferenceId === id) return setOnly()
 
-      const { moved } = await callSite(
-        siteUrl(),
-        '/api/provisioning/service/alias',
-        {
-          orgId,
-          conferenceId: id,
-          host: alias.hostname,
-          incumbentId: alias.conferenceId,
-        },
-        userId,
-      )
+      const moveOnSite = () =>
+        callSite(
+          siteUrl(),
+          '/api/provisioning/service/alias',
+          {
+            orgId,
+            conferenceId: id,
+            host: alias.hostname,
+            incumbentId: alias.conferenceId,
+          },
+          userId,
+        )
+      const { moved } = await moveOnSite()
       if (typeof moved !== 'boolean')
         throw fail('INTERNAL_SERVER_ERROR', 'the site did not move the address')
       if (!moved) return setOnly()
@@ -771,6 +773,13 @@ export function createData(
               eq(domains.hostname, alias.hostname),
               eq(domains.orgId, orgId),
               eq(domains.conferenceId, alias.conferenceId),
+              // Clearing an override leaves a draft a draft, also one that
+              // became a draft since the read: it must not get the address.
+              ...(status
+                ? []
+                : [
+                    sql`EXISTS (SELECT 1 FROM conferences c WHERE c.id = ${id} AND c.lifecycle <> 'draft')`,
+                  ]),
             ),
           ),
         db
@@ -785,6 +794,14 @@ export function createData(
           .returning(),
       ])
       if (!row) throw fail('CONFLICT', 'another edition went live; try again')
+      // Again, now only to drop what the site cached between the two writes:
+      // the new edition under this host with the old one's API answer.
+      await moveOnSite().catch((error) =>
+        console.error(
+          `[tenant-directory] ${alias.hostname} moved to ${id}, but the site cache was not refreshed`,
+          error,
+        ),
+      )
       return row
     },
 

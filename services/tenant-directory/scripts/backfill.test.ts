@@ -179,6 +179,32 @@ describe('mapBackfill', () => {
     ).toBe('a-26')
   })
 
+  it('a rerun never gives a draft the short address (#2119)', () => {
+    const db = new DatabaseSync(':memory:')
+    db.exec(
+      `CREATE TABLE conferences (id TEXT PRIMARY KEY, org_id, slug, name, lifecycle);
+       CREATE TABLE domains (hostname TEXT PRIMARY KEY, org_id, conference_id, kind, verification, cf_custom_hostname_id);
+       INSERT INTO conferences VALUES ('conf-2026', 'org-acme', '2026', 'x', 'draft');
+       INSERT INTO domains VALUES ('acme.konf.run', 'org-acme', 'conf-2025', 'platform-alias', 'verified', NULL);`,
+    )
+    const rerun = () => {
+      db.exec(
+        toSql(b)
+          .directory.split('\n')
+          .filter((l) => l.startsWith('INSERT INTO domains'))
+          .join('\n'),
+      )
+      return db
+        .prepare(
+          "SELECT conference_id AS id FROM domains WHERE hostname = 'acme.konf.run'",
+        )
+        .get()!.id
+    }
+    expect(rerun()).toBe('conf-2025')
+    db.exec("UPDATE conferences SET lifecycle = 'live'")
+    expect(rerun()).toBe('conf-2026')
+  })
+
   it('a rerun never publishes a draft, and still updates the others (#2119)', () => {
     const db = new DatabaseSync(':memory:')
     db.exec(

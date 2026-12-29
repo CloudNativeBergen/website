@@ -25,6 +25,7 @@
  *    conflict and never transferred.
  */
 
+import { lockDomains } from '@/lib/onboarding/provision'
 import { revalidateTag } from 'next/cache'
 import { conferenceTag, domainTag } from '@/lib/cache/tags'
 import {
@@ -195,6 +196,8 @@ export async function takeAliasHost(input: {
     // Released and claimed in one all-or-nothing transaction, on the revisions
     // the decision was made from, so two editions going live cannot interleave.
     let tx = clientWrite.transaction()
+    // With no holder to revise, two editions would not collide: lock the host.
+    if (holders.length === 0) tx = await lockDomains(tx, [host])
     for (const holder of holders) {
       tx = tx.patch(holder._id, (p) =>
         p.ifRevisionId(holder._rev).unset([`domains[@ == "${host}"]`]),
@@ -211,7 +214,8 @@ export async function takeAliasHost(input: {
     await tx.commit()
   }
 
-  // Also on a repeat: a first call may have stopped after the commit.
+  // Also on a repeat: a first call may have stopped after the commit, and
+  // tenant-directory repeats it once D1 has moved to clear the cache.
   await syncDomainVerifications(conferenceId, [host], [], {
     allocatePlatformHosts: true,
   })

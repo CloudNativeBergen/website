@@ -246,7 +246,7 @@ const q = (s: string) => `'${s.replace(/'/g, "''")}'`
 /**
  * Upserts for the tenant-directory D1 and the identity D1, in FK order. A
  * rerun never moves ownership or slugs, never publishes a draft (Sanity has
- * no draft to say so, #2119), and leaves a domain alone once it
+ * no draft to say so, #2119) or gives one the short address, and leaves a domain alone once it
  * has a Cloudflare id or belongs to another org.
  */
 export function toSql(b: Backfill) {
@@ -261,7 +261,7 @@ export function toSql(b: Backfill) {
     ),
     ...b.domains.map(
       (d) =>
-        `INSERT INTO domains (hostname, org_id, conference_id, kind, verification) VALUES (${q(d.hostname)}, ${q(d.orgId)}, ${q(d.conferenceId)}, ${q(d.kind)}, ${q(d.verification)}) ON CONFLICT (hostname) DO UPDATE SET conference_id = excluded.conference_id, verification = excluded.verification WHERE domains.org_id = excluded.org_id AND domains.cf_custom_hostname_id IS NULL;`,
+        `INSERT INTO domains (hostname, org_id, conference_id, kind, verification) VALUES (${q(d.hostname)}, ${q(d.orgId)}, ${q(d.conferenceId)}, ${q(d.kind)}, ${q(d.verification)}) ON CONFLICT (hostname) DO UPDATE SET conference_id = excluded.conference_id, verification = excluded.verification WHERE domains.org_id = excluded.org_id AND domains.cf_custom_hostname_id IS NULL${d.kind === 'platform-alias' ? " AND NOT EXISTS (SELECT 1 FROM conferences c WHERE c.id = excluded.conference_id AND c.lifecycle = 'draft')" : ''};`,
     ),
   ]
   const identity = b.orgs.map(

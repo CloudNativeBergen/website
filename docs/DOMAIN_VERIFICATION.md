@@ -156,7 +156,8 @@ tenant-directory through `POST /api/provisioning/service/alias`:
 - **Two stores hold it.** The site routes on Sanity `domains[]`, the API on
   tenant-directory's `platform-alias` row. Sanity moves first, D1 second; if the
   second step is lost the edition is still unpublished, and publishing it again
-  finishes the move.
+  finishes the move. The site is asked once more after D1, to drop what it
+  cached in between.
 - **Provisioning an organization never transfers.** It creates the _first_
   edition and nothing else (a second provisioning under the same slug is refused
   by `isOrgSlugTaken`), so the short address is always claimed fresh there.

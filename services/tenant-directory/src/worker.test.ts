@@ -1527,9 +1527,37 @@ describe('going live moves the short address (#2119)', () => {
       lifecycleStatus: 'live',
     })
     expect(alias()).toEqual([NEXT, NEXT])
-    expect(site.operators).toEqual(['u1'])
+    expect(site.operators).toEqual(['u1', 'u1'])
     // The previous edition is otherwise untouched.
     expect(lifecycle(first)).toBe('live')
+  })
+
+  it('asks the site again after D1 moved, so no stale answer stays cached', async () => {
+    const d1Alias: string[] = []
+    site.onAlias = () => void d1Alias.push(alias()[0])
+    await set(NEXT, 'live')
+    expect(d1Alias).toEqual([first, NEXT])
+  })
+
+  it('a failed cache refresh does not undo or refuse the publish', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    site.onAlias = () => {
+      site.fail = alias()[0] === NEXT
+    }
+    const { body } = await set(NEXT, 'live')
+    expect(body.errors).toBeUndefined()
+    expect(lifecycle(NEXT)).toBe('live')
+  })
+
+  it('an edition unpublished while its override is cleared does not get it', async () => {
+    await set(NEXT, 'cancelled')
+    site.onAlias = () =>
+      void sqlite
+        .prepare("UPDATE conferences SET lifecycle = 'draft' WHERE id = ?")
+        .run(NEXT)
+    const { body } = await set(NEXT, null)
+    expect(body.errors[0].extensions.code).toBe('CONFLICT')
+    expect(alias()[0]).toBe(first)
   })
 
   it.each(['draft', 'cancelled', 'archived', null])(
