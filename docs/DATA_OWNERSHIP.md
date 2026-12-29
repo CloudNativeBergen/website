@@ -281,11 +281,12 @@ day, then set `DOMAIN_VERIFICATION_D1_HOST` to a host whose org has no site
 traffic (see the prerequisite above) and `DOMAIN_VERIFICATION_SOURCE=d1` in
 production. The values take effect with the next production build.
 
-Switched on in production 2026-12-29, with `kontainerkonf.konf.run` as the
-lookup host. `PLATFORM_DOMAIN_SUFFIX` is not set in production, so the redirect
-guard, which runs in `enforce` mode there, trusts a `*.konf.run` host only if it
-is on the verified allowlist. None is, so next-auth sign-in is refused on them,
-in both modes. They sign in through identity instead.
+Switched on in production 2026-12-29. Since the build of `ecfb743a` the lookup
+host is `kontainerkonf-2026.konf.run`, an address that belongs to one edition and
+never moves. Every custom domain depends on it, so that edition (KontainerKonf 2026) must never be set back to draft. The same build has
+`PLATFORM_DOMAIN_SUFFIX=konf.run`, so the redirect guard, which runs in `enforce`
+mode in production, trusts hosts under `konf.run`, and next-auth sign-in works on
+them.
 
 ### Hard parts
 
