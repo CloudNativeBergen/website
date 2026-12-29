@@ -526,6 +526,17 @@ describe('identity as the member source (#2101)', () => {
     expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
   })
 
+  it('"not switched" counts for nothing while the request org is unresolved', async () => {
+    h.rights.set('sp-i', ['org-A'])
+    h.org = null
+    expect(await requestMemberSource()).toBe('unknown')
+    const session = await getAuthSession({
+      url: 'http://localhost:3000/',
+      headers: new Headers(),
+    })
+    expect(session?.speaker?.organizerOrgIds).toEqual([])
+  })
+
   it('upload token on a switched org: a Sanity-only organizer gets no organizer access', async () => {
     const { POST } = await import('@/app/api/upload/proposal-attachment/route')
     h.identitySource = true
