@@ -473,9 +473,9 @@ describe('identity as the member source (#2101)', () => {
       clearOrganizerRightsMemo()
       clearOrgAuthorityMemo()
       h.rights.set('sp-i', [...sanity])
-      h.jwt = 'jwt-i'
-      h.konfSpeakers.set('jwt-i', ['sp-i'])
-      h.roles.set('jwt-i', identityRole)
+      h.jwt = 'jwt-cross'
+      h.konfSpeakers.set('jwt-cross', ['sp-i'])
+      h.roles.set('jwt-cross', identityRole)
       expect(await adminCode()).toBe(want)
       expect(await shadowOutcomes()).toEqual(logged)
     }
