@@ -15,7 +15,7 @@ A coherent multi-tenant SaaS. `api.konf.app` is the only door (site, Kontroll, C
 - The site reads domain verification from D1 since 2026-12-29 (#2207).
 - The site asks the API which source an organization's roles come from before it opens `/admin` (#2305, #2314, #2128). No organization has switched.
 - Erasing a speaker also clears the profile copies kept on talks (#2304).
-- The API can take a draft edition live (#2316, #2318, #2321). Kontroll has no button for it yet.
+- The API can take a draft edition live (#2316, #2318, #2321). Organization owners and admins do it in Kontroll (kontroll#131).
 - The next edition is created as a draft on its own `konf.run` address, and the live edition keeps its addresses (#2303).
 - Conference settings phases 1 to 3 are in D1. Phases 4 and 5 remain (see [DATA_OWNERSHIP.md](./DATA_OWNERSHIP.md)).
 
@@ -67,7 +67,7 @@ In this order, all before late January:
 1. Done (#2316). Conference Worker: prepare and publish an edition.
 2. Done (#2318). Site: refresh the caches of every address the edition has, and never remove an edition's last address.
 3. Done (#2321). Tenant directory and gateway: take a draft live. Refuse to set an edition back to draft while it holds the organization's main address or is its only live edition.
-4. In review. Kontroll: the publish button.
+4. Done (kontroll#131). Kontroll: the publish button.
 5. Runbook, with a rehearsal on KontainerKonf.
 
 Fallback: the site can open a CFP on the draft's own address. It is rehearsed on KontainerKonf too.
