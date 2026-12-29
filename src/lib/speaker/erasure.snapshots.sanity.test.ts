@@ -315,6 +315,25 @@ describe('merge, then erase', () => {
     expect(rerun.verification?.clean).toBe(true)
   })
 
+  it('counts it even when a parallel run dropped the merged ids meanwhile', async () => {
+    h.releases = [{ name: 'rel', state: 'active' }]
+    const copy = talk('versions.rel.talk-1', [BOB], {
+      speakerSnapshot: snapshot(DUP),
+    })
+    seed(speaker(DUP), copy)
+    expect((await merge()).err).toBeNull()
+    store().afterNextCommit(() => {
+      const { mergedWith: _dropped, ...rest } = store().doc(ADA)!
+      store().put({ ...rest, _rev: 'rev-parallel' } as typeof copy)
+      store().put(copy)
+    })
+
+    expect((await erase()).verification).toMatchObject({
+      clean: false,
+      residual: { talkSnapshotIds: ['versions.rel.talk-1'] },
+    })
+  })
+
   it('is not CLEAN while the merged ids cannot be dropped, and a re-run drops them', async () => {
     seed(speaker(DUP), talk('talk-1', [DUP]))
     expect((await merge()).err).toBeNull()
