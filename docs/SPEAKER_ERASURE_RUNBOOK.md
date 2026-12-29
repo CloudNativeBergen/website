@@ -426,6 +426,55 @@ therefore report a few `feedbackResponses` that are already gone. Run
 `--verify` a minute later: if they are 0 there, the fold finished; if not,
 re-run `--commit`.
 
+### 3e. The profile snapshot on their talks (#2078)
+
+A talk submitted through the API holds a copy of the submitter's profile as it
+was that day (`speakerSnapshot`: name, bio, links, photo key).
+[Decision 8](./AUTHORIZATION.md) keeps a name and photo only with the speaker's
+consent to archival, and no such consent is recorded, so the snapshot is cleared
+whole **in the erasure transaction**: on the published talk, its draft and every
+version in an `active` release, also one still kept under a duplicate that was
+merged into the person. A co-speaker's snapshot is not touched.
+
+The dry run lists what it cannot clear under
+`Talk profile snapshots NOT cleared`:
+
+- **a version in a release that is not `active`** (Sanity locks it), or
+  **releases that could not be listed**: re-run `--commit` once the release is
+  published or archived, or the releases list again;
+- **a snapshot that names no known speaker, on a talk where the person is not the
+  only speaker on every version.** It may be a co-speaker's, so the run leaves it. Open the talk in Studio and compare
+  the snapshot with the people on it. If it is the erased person's, clear it:
+
+  ```sh
+  npx sanity documents query '*[_id == "<documentId>"]{_id, _rev, speakerSnapshot}'
+  ```
+
+  then remove `speakerSnapshot` from that document with a patch. If it is the
+  co-speaker's, leave it and write in the DSR record that you checked it: the
+  verification keeps counting it.
+
+The verification counts `talkSnapshots` (snapshots left, a locked or unclear one
+included, with their document ids in `talkSnapshotIds`) and
+`talkSnapshotsUnlisted` (talks whose release copies could not be listed, where a
+snapshot would be unseen). It is not `CLEAN` until both are 0.
+
+While a snapshot is held, `mergedWith` is cut down to the bare ids of the
+duplicates merged into the person, so that a re-run can still find a snapshot
+kept under one of them. The re-run that clears the last one drops them too.
+
+Two cases nothing finds. Check the talks by hand when they apply:
+
+- **A mis-merge.** If the dry run redacts an entry in **another** speaker's merge
+  trail, a merge once folded the person's record into that speaker, and a
+  snapshot of the person on a talk moved with it. It now names the other speaker.
+- **More than 10 merges into one speaker.** The trail keeps the last 10. A release
+  copy that still names an older duplicate, on a talk that does not point at the
+  person, is not found.
+
+The photo key only names the photo. The photo itself belongs to the identity
+profile and is not deleted by this step.
+
 ### 4. Invalidate caches
 
 `revalidateTag` needs a Next.js request scope, which the script has none of, so
@@ -674,8 +723,14 @@ placeholder and `knownEmails` is gone. Every **email-keyed** count therefore has
 nothing to select on and comes back **0 whether or not anything is left** —
 invitations, sign-in tokens, ticket entries, and the merge trail.
 
+The ids of duplicates merged into the person go the same way, with
+`mergedWith`, unless the run held a talk snapshot (step 3e): then those ids stay
+until a re-run clears it. After a run that held none, a standalone run misses a
+talk snapshot written later under such a duplicate when nothing else on the talk,
+in any version, points at the person.
+
 The verification that runs **as part of `--commit`** does not have this problem:
-it is handed the match set read before the transaction. So:
+it is handed the match set and the merged ids read before the transaction. So:
 
 - The `CLEAN` line printed by the **commit** run is the one to file with the DSR
   record. It covers the email-keyed residuals.
@@ -818,7 +873,7 @@ RFC 2606 — undeliverable, and it can never be a verified OAuth email.
 `title`, `flags`, `gender`, `genderSelfDescribe`, `country`,
 `pushSubscriptions`, `pushPreferences`, `messagingEmailDefault`, `mergedWith`
 (their own merge trail, dropped whole — it holds copies of other people's deleted
-records), `consent.dataProcessing.ipAddress`.
+records; only its bare ids stay while a talk snapshot is held, step 3e), `consent.dataProcessing.ipAddress`.
 
 **Kept:** `_id` (referential identity — the point of the decision),
 `organizations` (tenancy guards read it; unsetting makes the document
@@ -843,7 +898,8 @@ address replaced, the email itself left standing (see
 post variant loses its records of them, and an unposted one their tag and
 name (see step 3c); and a talk no other live speaker is left on loses its
 Feedback Code, and its Session Feedback responses (colours and comments) are
-folded into totals and deleted (see step 3d).
+folded into totals and deleted (see step 3d); and the profile snapshot on their
+talks (name, bio, links, photo key) is cleared whole (see step 3e).
 
 ### A property worth understanding before you answer questions about it
 

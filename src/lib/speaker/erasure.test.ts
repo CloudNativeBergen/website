@@ -113,6 +113,7 @@ function inputs(overrides: Partial<ErasureInputs> = {}): ErasureInputs {
       linkOnlyShared: [],
     },
     feedback: { talks: [] },
+    snapshots: { copies: [], unlistedTalkIds: [] },
     now: NOW,
     ...overrides,
   }
@@ -428,6 +429,7 @@ describe('idempotency — the whole patch is a fixed point', () => {
         linkOnlyShared: [],
       },
       feedback: { talks: [] },
+      snapshots: { copies: [], unlistedTalkIds: [] },
       now: '2099-12-31T23:59:59.000Z',
     }
   }
@@ -1575,34 +1577,40 @@ describe('buildErasurePlan — Session Feedback (speaker feedback spec §12.3)',
 })
 
 describe('cfp speaker snapshot (#2078)', () => {
-  it("clears the subject's profile snapshot on a talk, and only theirs", () => {
-    const snap = (id: string) => ({
-      speaker: { _type: 'reference', _ref: id, _weak: true },
-      name: 'Real Name',
-      bio: 'bio',
-      photoKey: 'p.jpg',
-    })
+  const copy = (id: string, extra: object = {}) => ({
+    id,
+    rev: `rev-${id}`,
+    locked: false,
+    attributed: true,
+    ...extra,
+  })
+
+  it('clears the reachable copies, and holds a locked one, an unattributed one and an unlisted talk', () => {
     const plan = buildErasurePlan(
       inputs({
-        referencingDocs: [
-          {
-            _id: 'talk-s',
-            _type: 'talk',
-            _rev: 'r1',
-            speakerSnapshot: snap(SPEAKER),
-          },
-          {
-            _id: 'talk-o',
-            _type: 'talk',
-            _rev: 'r2',
-            speakerSnapshot: snap('other'),
-          },
-        ],
+        snapshots: {
+          copies: [
+            copy('talk-s'),
+            copy('versions.r.talk-s', { locked: true }),
+            copy('talk-u', { attributed: false }),
+          ],
+          unlistedTalkIds: ['talk-x'],
+        },
       }),
     )
-    expect(plan.documentPatches.filter((p) => p.id === 'talk-s')).toMatchObject(
-      [{ rev: 'r1', unset: ['speakerSnapshot'] }],
-    )
-    expect(plan.documentPatches.map((p) => p.id)).not.toContain('talk-o')
+    expect(plan.documentPatches).toEqual([
+      {
+        id: 'talk-s',
+        type: 'talk',
+        rev: 'rev-talk-s',
+        unset: ['speakerSnapshot'],
+        reason: 'speaker profile snapshot',
+      },
+    ])
+    expect(plan.snapshotsHeld.map((h) => h.id)).toEqual([
+      'talk-u',
+      'versions.r.talk-s',
+      'talk-x',
+    ])
   })
 })

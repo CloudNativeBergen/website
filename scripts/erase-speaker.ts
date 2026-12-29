@@ -96,6 +96,13 @@ function printPlan(plan: ErasurePlan): void {
     for (const held of plan.feedbackHeld)
       console.log(`  talk ${held.talkId}  ${held.reason}`)
   }
+  if (plan.snapshotsHeld.length > 0) {
+    console.log(
+      `\nTalk profile snapshots NOT cleared (${plan.snapshotsHeld.length}) (runbook, step 3e):`,
+    )
+    for (const held of plan.snapshotsHeld)
+      console.log(`  talk ${held.id}  ${held.reason}`)
+  }
 
   if (plan.refusals.length > 0) {
     console.log('\nREFUSED:')
@@ -138,7 +145,8 @@ async function main(): Promise<number> {
         'addresses, name or Bluesky account: invitations, sign-in tokens, ' +
         'ticket entries, the merge trail by email, and post variants naming ' +
         'them in plain text or recording their account under another ' +
-        'reference. File the verification the commit printed.',
+        'reference; or a talk snapshot kept only under a duplicate merged ' +
+        'into them. File the verification the commit printed.',
     )
     return 0
   }
@@ -174,8 +182,9 @@ async function main(): Promise<number> {
   console.log(
     `\nCommitted: ${result.committed}` +
       (result.plan?.noop && result.repairedPostVariants === 0
-        ? result.plan.feedbackHeld.length > 0
-          ? ' (nothing to write now; Session Feedback still HELD, see above)'
+        ? result.plan.feedbackHeld.length > 0 ||
+          result.plan.snapshotsHeld.length > 0
+          ? ' (nothing to write now; some talks are still HELD, see above)'
           : ' (already erased — nothing to write)'
         : '') +
       (result.repairedPostVariants > 0
