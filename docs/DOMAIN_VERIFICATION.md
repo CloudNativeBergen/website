@@ -139,6 +139,13 @@ previous holder and claimed by the new one **inside the same Sanity
 transaction**, which is all-or-nothing and fails if either document changed since
 it was read.
 
+**Do not take an edition created as a draft live until
+[#2308](https://github.com/CloudNativeBergen/website/issues/2308) is fixed.** The
+move itself works, but the public API then answers `conference: null` on the
+short address, and there is no supported way to move it back: setting the edition
+to `draft` leaves the address on it, and an edition that starts earlier never
+takes it. See docs/EDITION_LIFECYCLE.md §2.
+
 `planEditionPlatformHosts` (`src/lib/conference/platformEditionHosts.ts`) plans
 the creation and `takeAliasHost` in the same file makes the move, called by
 tenant-directory through `POST /api/provisioning/service/alias`:

@@ -10,7 +10,7 @@ Lifecycle state is split across stores:
 - **Sanity homepage override:** Sanity `lifecycleStatus` (`cancelled | archived`, `sanity/schemaTypes/conference.ts:2229-2248`) acts as a homepage presentation toggle (`src/lib/homepage/lifecycle.ts:25-50`). Tenant-directory D1 `lifecycle` is the authoritative source of truth.
 - **Ended editions:** Editions whose `endDate` has passed remain `live` indefinitely until archived. There is no auto-archive timer.
 - **Existing create-edition flow:** The new-edition wizard (`src/app/(admin)/admin/settings/new-edition/page.tsx`) calls `api.conference.createEdition` (`src/server/routers/conference.ts:1520-1685`), cloning Sanity settings into a new document with `visibility: 'unlisted'`. It does not provision tenant-directory D1 or conference D1 rows; the `provisionConference` mutation does (docs/PROVISIONING_API.md). Neither takes the short address from the live edition (#2119).
-- **Tenant provisioning (#1924):** Inserts conferences with `lifecycle: 'draft'`, hiding them from the public API until published.
+- **Tenant provisioning (#1924):** Inserts conferences with `lifecycle: 'draft'`, hiding them from the public API. Going live does not make them fully public there yet (#2308, see §2).
 
 ## 2. Lifecycle State Machine
 
@@ -36,12 +36,12 @@ reopen  │             │            ▼
 ```
 
 - **States:**
-  - `draft`: In preparation. The API hides it unless the caller is signed in as an org member. The website does not read this state: anyone with the `<org>-<year>` address can open the pages, but they are `unlisted` (noindex, no sitemap). Registration closed; CFP closed until its dates are set.
+  - `draft`: In preparation. The edition's own host does not resolve in the API, for signed-in org members either (#2308). The website does not read this state: anyone with the `<org>-<year>` address can open the pages, but they are `unlisted` (noindex, no sitemap). Registration closed; CFP closed until its dates are set.
   - `live`: Active edition. Publicly routed. Exactly one edition holds the bare `<org>.konf.run` alias unless extra concurrent live editions are licensed.
   - `archived`: Ended edition. Permanent historical record at `<org>-<year>.konf.run` and `<year>.<customDomain>`. Admin is read-only; programme and content frozen. Stores `archived_by` and `archived_at`.
   - `cancelled`: Explicit abort before or during event. Public homepage shows cancellation notice.
 - **Transitions and Drivers:**
-  - `draft -> live`: Manual action in Kontroll or `/admin`. Guardrails: valid dates, contact email, verified domain, and quota check against the org's live-edition allowance. If ready, bare platform alias points here.
+  - `draft -> live`: **Does not work end to end yet, see "Known problems" below (#2308).** The design: a manual action in Kontroll or `/admin`. Guardrails: valid dates, contact email, verified domain, and quota check against the org's live-edition allowance. If ready, bare platform alias points here.
   - `live -> archived`: Deliberate guided workflow initiated by an organizer or operator in Kontroll or `/admin`. Never automatic. Requires completing a checklist and explicit confirmation. Records `archived_by` and `archived_at`.
   - `live -> cancelled` / `draft -> cancelled`: Manual action with type-to-confirm dialog (`src/server/routers/conference.ts:471`).
   - `archived -> live`: Restricted to platform operators. Re-evaluates subscription live-edition quota before reopening.
@@ -51,13 +51,24 @@ reopen  │             │            ▼
   - An edition without a `conferences` row in D1 (made by the wizard and not backfilled) cannot be published this way, so the address stays where it is.
   - Archiving edition N locks its content but keeps serving the ended-edition banner on the bare host until edition N+1 transitions from `draft` to `live`.
 
+### Known problems when a draft goes live (#2308)
+
+**An edition created as a draft must not be taken live until [#2308](https://github.com/CloudNativeBergen/website/issues/2308) is fixed.** Creating it and preparing it as a draft is fine.
+
+- **Owners and admins cannot publish a draft.** The gateway does not resolve a draft's host, so they get `FORBIDDEN` there. "Publish" in Kontroll sends `status: null`, which leaves a draft a draft. Only a platform operator can publish one: through a host of the org that resolves, naming the edition, with `status: live`.
+- **The public API answers `conference: null` on `<org>.konf.run` afterwards.** The conference D1 row is created with `published = 0`, and going live does not set it.
+- **There is no supported undo.** Setting the edition back to `draft` leaves the short address on the hidden draft, and publishing the previous edition again does not take it back. `repointAlias` changes D1 only, so Sanity would need a manual edit too.
+- **Edits made while it was a draft can be lost.** They are saved in Sanity only, while D1 keeps the title and dates from creation. With `apiRead` on, the D1 values win once the edition is live.
+
+If `PLATFORM_DOMAIN_SUFFIX` on the site is unset or names another zone, a move of the short address is refused with `PLATFORM_HOST_UNAVAILABLE` and nothing changes.
+
 ## 3. The 'Create Next Edition' Flow
 
 A single idempotent operation callable by organizers or operators:
 
 1. **Sanity write:** Creates `conference` document with `registrationEnabled: false`, `visibility: 'unlisted'`, and `lifecycleStatus: null`.
 2. **Tenant-directory D1:** Inserts `conferences` row with `lifecycle: 'draft'`, `slug: <year>`, and inherits org rollout flags. Adds permanent edition domain `<org>-<year>.konf.run`. The bare alias `<org>.konf.run` stays on the previous edition until edition N+1 goes `live`.
-3. **Conference D1:** Inserts core row if `d1_write` is enabled.
+3. **Conference D1:** Always inserts the core row, with `published = 0`, whatever `d1_write` is.
 4. **Settings copied vs reset:**
    - _Copied:_ Branding, themes, organizers/roles, topics, formats, sponsor tiers, contract templates, and notification channels.
    - _Reset:_ Dates, ticket integrations, proposals, talks, schedule, messages, and reminders.

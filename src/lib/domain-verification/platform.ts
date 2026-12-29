@@ -186,7 +186,7 @@ export type PlatformHostRefusal = 'no-zone' | 'unusable-label' | 'reserved'
  * edition has no start date, in which case the tenant simply has one host.
  */
 export interface PlatformHostSet {
-  /** `acme.konf.run` — the SHORT address of the org's LATEST edition. Moves. */
+  /** `acme.konf.run` — the SHORT address of the org's latest LIVE edition. Moves. */
   bare: string
   /** `acme-2026.konf.run` — this edition's PERMANENT address. Never moves. */
   dated: string
@@ -225,8 +225,9 @@ function mintHost(
  *   `acme-2026.konf.run`  the edition's PERMANENT address. Belongs to that
  *                         edition forever and never moves, so an archived
  *                         edition's links keep resolving after it is retired.
- *   `acme.konf.run`       the SHORT address of the org's LATEST edition. This
- *                         one MOVES: creating a newer edition transfers it.
+ *   `acme.konf.run`       the SHORT address of the org's latest LIVE edition.
+ *                         This one MOVES when a newer edition goes live, not
+ *                         when it is created (#2119).
  *
  * ## Why the edition, not the organization
  *
