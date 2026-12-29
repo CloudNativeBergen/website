@@ -310,6 +310,23 @@ describe('updateConference', () => {
       log.mockRestore()
     })
 
+    it('refuses an operator on a draft: going live would replace the edit (#2308)', async () => {
+      const { body } = await update(
+        as(['platform:operator', 'conference:draft']),
+        { title: 'lost' },
+      )
+      expect(body.errors[0].extensions).toMatchObject({
+        code: 'BAD_USER_INPUT',
+        reason: 'EDITION_IS_DRAFT',
+      })
+      expect(row('conf-a').title).toBe('A 2026')
+      // The mark grants nothing by itself.
+      const alone = await update(as(['conference:draft'], 'member'), {
+        title: 'x',
+      })
+      expect(alone.body.errors[0].extensions.code).toBe('FORBIDDEN')
+    })
+
     it('refuses other or look-alike scopes, and a forged operator envelope', async () => {
       for (const scopes of [
         ['platform:admin'],
@@ -1969,6 +1986,21 @@ describe('Editions going live (#2308)', () => {
     beforeUpdate(() => set("title = 'edit', updated_at = 'now'"))
     await expect(prepare()).rejects.toThrow('changed meanwhile')
     expect(row().title).toBe('edit')
+  })
+
+  it('bindingMismatch names what differs, writes nothing, and only for its own org', async () => {
+    sanityFetch.mockResolvedValue([{ ...doc, titoEventSlug: 'a-2027' }])
+    set('checkin_event_id = 7')
+    const before = row()
+    const ask = async (org: string) => (await rpc()).bindingMismatch(org, ID)
+    expect((await ask('org-a')).sort()).toEqual([
+      'checkinEventId',
+      'titoEventSlug',
+    ])
+    expect(row()).toEqual(before)
+    sanityFetch.mockClear()
+    await expect(ask('org-b')).rejects.toThrow('not found in this org')
+    expect(sanityFetch).not.toHaveBeenCalled()
   })
 
   it('setPublished fails when the row is gone by the time it writes', async () => {

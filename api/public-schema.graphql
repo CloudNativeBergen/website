@@ -380,9 +380,15 @@ type Mutation {
   setComplimentaryPlan(orgId: ID!, plan: Plan!, reason: String!, until: String): Organization
 
   """
-  Sets the request's Conference lifecycle. `cancelled` or `archived` set the homepage override; null clears it (back to `live`; a draft stays draft). `draft` unpublishes and `live` publishes. Going live also moves the organization's short address (`<org>.konf.run`) to this Conference, unless a later edition has it. Org owner or admin, or an operator acting for the org (#1997). A draft can today only be published by a platform operator who names the edition: its own host does not resolve (#2308).
+  Sets the request's Conference lifecycle. `cancelled` or `archived` set the homepage override; null clears it (back to `live`; a draft stays draft). `draft` unpublishes and `live` publishes. Going live also moves the organization's short address (`<org>.konf.run`) to this Conference, unless a later edition has it. Org owner or admin, or an operator acting for the org (#1997). `draft` is refused for the edition that holds the short address, for the only live edition, and once `d1_write` is on (#2308).
   """
-  setConferenceLifecycle(status: ConferenceLifecycleOverride): ConferenceEdition
+  setConferenceLifecycle(
+    """
+    Another Conference of the request's organization to take live (#2308): a draft's own host does not resolve. Only with `status: live`, and only for a draft or an edition that is already live, so a go-live that stopped halfway can be repeated. NOT_FOUND for any id outside the organization.
+    """
+    conferenceId: ID
+    status: ConferenceLifecycleOverride
+  ): ConferenceEdition
 
   """
   Self-serve sign-up in closed preview (#2129): creates an Organization (free, kind customer) with the caller as owner, its first draft edition and the host <slug>.konf.run, and spends one use of `inviteCode`. Returns after the owner membership is written, so `myOrganizations` sees it on the next request. Any signed-in user, on a session with no tenant; attempts are rate-limited per user (RATE_LIMITED). Refusals are BAD_USER_INPUT with `field` inviteCode, then slug, then name.
@@ -687,6 +693,11 @@ type ConferenceEdition {
   startDate: String
   title: String
   visibility: String
+
+  """
+  Only in the answer of `setConferenceLifecycle(status: live)`: the ticketing settings (`checkinEventId`, `titoAccountSlug`, `titoEventSlug`) that differ between Sanity and the new database. They never stop the go-live; show them to whoever published. Empty: none differ. Null: not compared.
+  """
+  bindingMismatch: [String!]
 
   """
   `draft`, `live`, `cancelled` or `archived`. Org members see every value; anyone else only `live`, and null otherwise.

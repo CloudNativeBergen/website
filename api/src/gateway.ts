@@ -15,6 +15,7 @@ import { createRemoteJWKSet, customFetch, jwtVerify } from 'jose'
 import {
   createSigner,
   CALLER_IP_HEADER,
+  DRAFT_SCOPE,
   ENVELOPE_HEADER,
   isPlan,
   toOrgKind,
@@ -107,7 +108,7 @@ const JWT_MAX_SECONDS = 300
 const ENVELOPE_TTL_SECONDS = 60
 
 const TENANT_QUERY =
-  'query($host: String!, $conferenceId: ID) { tenantByHost(host: $host, conferenceId: $conferenceId) { orgId conferenceId flags { apiRead identityLogin d1Write d1Override } plan orgKind } }'
+  'query($host: String!, $conferenceId: ID) { tenantByHost(host: $host, conferenceId: $conferenceId) { orgId conferenceId flags { apiRead identityLogin d1Write d1Override } plan orgKind lifecycle } }'
 
 /** Operator lane: the host of the tenant the operator acts for. */
 export const OPERATOR_TENANT_HEADER = 'x-konf-operator-tenant'
@@ -195,13 +196,16 @@ type Tenant = {
   plan?: string | null
   /** `customer` or `demo` (#2150); verifyEnvelope caps it. */
   orgKind?: string | null
+  lifecycle?: string | null
 }
 
 /**
  * Subgraph codes a public caller may see, with the message that replaces the
  * subgraph's. Only BAD_USER_INPUT keeps detail (see `inputDetail`). NOT_FOUND
  * is safe because every subgraph refuses FORBIDDEN before it looks a row up,
- * and the row is the envelope's own tenant, never one the caller names.
+ * and looks it up within the envelope's own org: an id the caller names
+ * (setConferenceLifecycle, claimDomain) answers the same for another org's
+ * row as for no row.
  */
 const SAFE_CODES: ReadonlyMap<string, string | null> = new Map([
   // A fixed message per code: the code is public already, so this leaks
@@ -229,6 +233,15 @@ export const INPUT_REASONS: ReadonlySet<string> = new Set([
   'PLAN_REQUIRED',
   'SCOPE_NOT_ALLOWED',
   'LIMIT_REACHED',
+  // Edition lifecycle (#2308, docs/EDITION_LIFECYCLE.md).
+  'LAST_ADDRESS',
+  'HOLDS_SHORT_ADDRESS',
+  'ONLY_LIVE_EDITION',
+  'D1_WRITE_ON',
+  'API_READ_WITHOUT_D1_WRITE',
+  'EDITION_CHANGED',
+  'EDITION_IS_DRAFT',
+  'GO_LIVE_INCOMPLETE',
 ])
 
 /** Plans a PLAN_REQUIRED refusal may name in `requiredPlan`. */
@@ -795,7 +808,14 @@ export function createGateway(supergraph: string) {
               conferenceId: tenant.conferenceId,
               userId,
               orgRole: principal!.orgRole,
-              scopes: operator ? [OPERATOR_SCOPE] : [],
+              // Anything but a known other lifecycle counts as a draft.
+              scopes: !operator
+                ? []
+                : ['live', 'cancelled', 'archived'].includes(
+                      tenant.lifecycle ?? '',
+                    )
+                  ? [OPERATOR_SCOPE]
+                  : [OPERATOR_SCOPE, DRAFT_SCOPE],
               plan: isPlan(tenant.plan) ? tenant.plan : 'free',
               orgKind: toOrgKind(tenant.orgKind),
             }

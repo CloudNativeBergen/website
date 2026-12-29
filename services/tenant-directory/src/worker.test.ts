@@ -58,9 +58,22 @@ const createEdition = async (orgId: string, id: string) => {
 const deleteEdition = async (orgId: string, id: string) => {
   if (subgraphRows.get(id) === orgId) subgraphRows.delete(id)
 }
+/** What going live asks konf-conference for, in order (#2308). */
+const prepareEdition = async (
+  ..._: [orgId: string, id: string, lifecycle: string, plan: unknown]
+) => ({ bindingMismatch: ['titoEventSlug'] })
+const setPublished = async (
+  ..._: [orgId: string, id: string, plan: unknown]
+): Promise<void> => undefined
+const bindingMismatch = async (..._: [orgId: string, id: string]) => [
+  'checkinEventId',
+]
 const editionsRpc = {
   createEdition: vi.fn(createEdition),
   deleteEdition: vi.fn(deleteEdition),
+  prepareEdition: vi.fn(prepareEdition),
+  setPublished: vi.fn(setPublished),
+  bindingMismatch: vi.fn(bindingMismatch),
 }
 vi.mock('./data/cloudflare', () => ({ cloudflareHostnames: () => hostnames }))
 
@@ -167,6 +180,7 @@ const site = {
   host: undefined as string | undefined,
   /** Sanity's answer when the site has no usable platform zone (#2119). */
   noZone: false,
+  lastAddress: false,
   /** Runs after the alias moved in Sanity, before the answer is sent. */
   onAlias: () => {},
 }
@@ -222,9 +236,17 @@ const editions = new Map<
 function fakeAliasSite(b: {
   orgId: string
   conferenceId: string
-  host: string
+  host?: string
   incumbentId: string
 }) {
+  if (!b.host) {
+    site.onAlias()
+    if (site.fail) return new Response('gateway timeout', { status: 504 })
+    return Response.json({ moved: false })
+  }
+  const host = b.host
+  if (site.lastAddress)
+    return Response.json({ code: 'last_address' }, { status: 409 })
   if (site.noZone)
     return Response.json({ code: 'platform_host_unavailable' }, { status: 409 })
   const target = sanity.confs[b.conferenceId]
@@ -232,15 +254,15 @@ function fakeAliasSite(b: {
     .filter(
       ([id, c]) =>
         id !== b.conferenceId &&
-        (id === b.incumbentId || c.domains?.includes(b.host)),
+        (id === b.incumbentId || c.domains?.includes(host)),
     )
     .map(([, c]) => c)
   if (target?.orgRef !== b.orgId)
     return Response.json({ code: 'not_an_edition' }, { status: 409 })
   if (holders.some((h) => h.startDate! >= target.startDate!))
     return Response.json({ moved: false })
-  for (const h of holders) h.domains = h.domains!.filter((d) => d !== b.host)
-  target.domains = [...new Set([b.host, ...target.domains!])]
+  for (const h of holders) h.domains = h.domains!.filter((d) => d !== host)
+  target.domains = [...new Set([host, ...target.domains!])]
   site.writes++
   site.onAlias()
   if (site.fail) return new Response('gateway timeout', { status: 504 })
@@ -389,6 +411,7 @@ beforeEach(() => {
   site.operators = []
   site.host = undefined
   site.noZone = false
+  site.lastAddress = false
   site.onAlias = () => {}
   sanityFetch.mockReset()
   sanityHosts.taken.clear()
@@ -459,6 +482,9 @@ beforeEach(() => {
   // Reset, not clear: a queued *Once must never leak into the next test.
   editionsRpc.createEdition.mockReset().mockImplementation(createEdition)
   editionsRpc.deleteEdition.mockReset().mockImplementation(deleteEdition)
+  editionsRpc.prepareEdition.mockReset().mockImplementation(prepareEdition)
+  editionsRpc.setPublished.mockReset().mockImplementation(setPublished)
+  editionsRpc.bindingMismatch.mockReset().mockImplementation(bindingMismatch)
 })
 
 async function gql(
@@ -1464,7 +1490,22 @@ describe('publish and unpublish (#2150)', () => {
 
   it('unpublishes to draft and publishes a draft live', async () => {
     const { confId, admin } = await setup()
-    await gql(SET, { s: 'draft' }, admin)
+    // Another live edition with the short address: this one may go (#2308).
+    sqlite
+      .prepare(
+        "INSERT INTO conferences (id, org_id, slug, name, lifecycle) VALUES ('c-2028', ?, '2028', 'Acme 2028', 'live')",
+      )
+      .run((admin as { orgId: string }).orgId)
+    sqlite.exec(
+      "UPDATE domains SET conference_id = 'c-2028' WHERE hostname = 'acme.konf.run'",
+    )
+    sanity.confs['c-2028'] = {
+      ...sanity.confs[confId],
+      startDate: '2028-10-01',
+      domains: ['acme.konf.run'],
+    }
+    const off = await gql(SET, { s: 'draft' }, admin)
+    expect(off.body.errors).toBeUndefined()
     expect(lifecycle(confId)).toBe('draft')
     const { body } = await gql(SET, { s: 'live' }, admin)
     expect(body.data.setConferenceLifecycle).toEqual({
@@ -1486,7 +1527,7 @@ describe('publish and unpublish (#2150)', () => {
 
   it('refuses publishing a ticketed draft on free, allows it on pro', async () => {
     const { confId, admin } = await setup()
-    await gql(SET, { s: 'draft' }, admin)
+    sqlite.exec("UPDATE conferences SET lifecycle = 'draft'")
     conferenceRpc.ticketed.mockResolvedValue(true)
     const refused = await gql(SET, { s: 'live' }, admin)
     expect(refused.body.errors?.[0]?.extensions).toMatchObject({
@@ -1535,6 +1576,10 @@ describe('going live moves the short address (#2119)', () => {
         .prepare('SELECT lifecycle FROM conferences WHERE id = ?')
         .get(id) as { lifecycle: string }
     ).lifecycle
+  const unpublish = (id: string) =>
+    sqlite
+      .prepare("UPDATE conferences SET lifecycle = 'draft' WHERE id = ?")
+      .run(id)
   let first: string
 
   beforeEach(async () => {
@@ -1579,14 +1624,22 @@ describe('going live moves the short address (#2119)', () => {
     expect(d1Alias).toEqual([first, NEXT])
   })
 
-  it('a failed cache refresh does not undo or refuse the publish', async () => {
+  it('a failed cache refresh is reported, and going live again finishes', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     site.onAlias = () => {
       site.fail = alias()[0] === NEXT
     }
     const { body } = await set(NEXT, 'live')
-    expect(body.errors).toBeUndefined()
+    expect(body.errors[0]).toMatchObject({
+      message: expect.stringContaining('the website was not refreshed'),
+      extensions: { code: 'BAD_USER_INPUT', reason: 'GO_LIVE_INCOMPLETE' },
+    })
     expect(lifecycle(NEXT)).toBe('live')
+    site.onAlias = () => {}
+    site.fail = false
+    site.operators.length = 0
+    expect((await set(NEXT, 'live')).body.errors).toBeUndefined()
+    expect(site.operators).toEqual(['u1'])
   })
 
   it('an edition unpublished while its override is cleared does not get it', async () => {
@@ -1596,7 +1649,7 @@ describe('going live moves the short address (#2119)', () => {
         .prepare("UPDATE conferences SET lifecycle = 'draft' WHERE id = ?")
         .run(NEXT)
     const { body } = await set(NEXT, null)
-    expect(body.errors[0].extensions.code).toBe('CONFLICT')
+    expect(body.errors[0].extensions.reason).toBe('EDITION_CHANGED')
     expect(alias()[0]).toBe(first)
   })
 
@@ -1618,25 +1671,39 @@ describe('going live moves the short address (#2119)', () => {
 
   it('publishing an earlier edition again does not take it back', async () => {
     await set(NEXT, 'live')
-    await set(first, 'draft')
+    expect((await set(first, 'draft')).body.errors).toBeUndefined()
+    expect(lifecycle(first)).toBe('draft')
     const { body } = await set(first, 'live')
     expect(body.errors).toBeUndefined()
     expect(lifecycle(first)).toBe('live')
     expect(alias()).toEqual([NEXT, NEXT])
   })
 
-  it('an edition that has it is published without the site', async () => {
-    await set(first, 'draft')
-    env.SITE_URL = undefined
+  it('refreshes the site also when the address does not move', async () => {
+    unpublish(first)
     const { body } = await set(first, 'live')
     expect(body.errors).toBeUndefined()
     expect(lifecycle(first)).toBe('live')
+    expect(site.operators).toEqual(['u1'])
   })
 
   it('stays unpublished when the site is not configured', async () => {
     env.SITE_URL = undefined
     const { body } = await set(NEXT, 'live')
     expect(body.errors[0].extensions.code).toBe('INTERNAL_SERVER_ERROR')
+    expect(lifecycle(NEXT)).toBe('draft')
+    expect(alias()).toEqual([first, first])
+    // Refused before the copy, not after it.
+    expect(editionsRpc.prepareEdition).not.toHaveBeenCalled()
+  })
+
+  it('says so when the edition that has the address has no other', async () => {
+    site.lastAddress = true
+    const { body } = await set(NEXT, 'live')
+    expect(body.errors[0]).toMatchObject({
+      message: expect.stringContaining('only address of the edition'),
+      extensions: { code: 'BAD_USER_INPUT', reason: 'LAST_ADDRESS' },
+    })
     expect(lifecycle(NEXT)).toBe('draft')
     expect(alias()).toEqual([first, first])
   })
@@ -1664,7 +1731,7 @@ describe('going live moves the short address (#2119)', () => {
     expect(alias()).toEqual([NEXT, NEXT])
   })
 
-  it('another edition going live in between is CONFLICT, with nothing changed in D1', async () => {
+  it('another edition going live in between is EDITION_CHANGED, with nothing changed in D1', async () => {
     sqlite
       .prepare(
         "INSERT INTO conferences (id, org_id, slug, name, lifecycle) VALUES ('c-2028', 'organization.acme', '2028', 'Acme 2028', 'live')",
@@ -1677,9 +1744,280 @@ describe('going live moves the short address (#2119)', () => {
         )
         .run(HOST)
     const { body } = await set(NEXT, 'live')
-    expect(body.errors[0].extensions.code).toBe('CONFLICT')
+    expect(body.errors[0].extensions.reason).toBe('EDITION_CHANGED')
     expect(lifecycle(NEXT)).toBe('draft')
     expect(alias()[0]).toBe('c-2028')
+  })
+
+  describe('in order, repeatably (#2308)', () => {
+    const SET_ID = `mutation($s: ConferenceLifecycleOverride, $id: ID) { setConferenceLifecycle(status: $s, conferenceId: $id) { id lifecycleStatus bindingMismatch } }`
+    const byId = (id: unknown, s: string | null = 'live', over: object = {}) =>
+      gql(SET_ID, { s, id }, { ...as(first), ...over } as Envelope)
+    const flag = (id: string, column: 'api_read' | 'd1_write') =>
+      sqlite
+        .prepare(`UPDATE conferences SET ${column} = 1 WHERE id = ?`)
+        .run(id)
+    /** Every write a go-live makes, with the lifecycle D1 had at the time. */
+    const record = () => {
+      const steps: string[] = []
+      const step = (name: string) => {
+        steps.push(`${name}:${lifecycle(NEXT)}`)
+      }
+      editionsRpc.prepareEdition.mockImplementation(async (...args) => {
+        step(`prepare(${args[2]})`)
+        return prepareEdition(...args)
+      })
+      editionsRpc.setPublished.mockImplementation(async () => step('publish'))
+      site.onAlias = () => step('site')
+      return steps
+    }
+
+    it('copies, moves the address, goes live, publishes, then refreshes', async () => {
+      const steps = record()
+      const { body } = await byId(NEXT)
+      expect(body.data.setConferenceLifecycle).toEqual({
+        id: NEXT,
+        lifecycleStatus: 'live',
+        bindingMismatch: ['titoEventSlug'],
+      })
+      expect(steps).toEqual([
+        'prepare(draft):draft',
+        'site:draft',
+        'publish:live',
+        'site:live',
+      ])
+      expect(editionsRpc.setPublished).toHaveBeenCalledWith(
+        'organization.acme',
+        NEXT,
+        'free',
+      )
+      expect(alias()).toEqual([NEXT, NEXT])
+    })
+
+    it('a repeat on a live edition never copies again', async () => {
+      await byId(NEXT)
+      const steps = record()
+      const { body } = await byId(NEXT)
+      expect(body.data.setConferenceLifecycle).toEqual({
+        id: NEXT,
+        lifecycleStatus: 'live',
+        bindingMismatch: ['checkinEventId'],
+      })
+      expect(steps).toEqual(['publish:live', 'site:live'])
+    })
+
+    it('a binding that cannot be compared is null, never "none differ"', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      await byId(NEXT)
+      editionsRpc.bindingMismatch.mockRejectedValueOnce(new Error('down'))
+      const { body } = await byId(NEXT)
+      expect(body.errors).toBeUndefined()
+      expect(body.data.setConferenceLifecycle.bindingMismatch).toBeNull()
+    })
+
+    it('a failed copy leaves a draft; a failed publish is reported', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      editionsRpc.prepareEdition.mockRejectedValueOnce(new Error('down'))
+      const copy = await byId(NEXT)
+      expect(copy.body.errors[0].extensions.code).toBe('INTERNAL_SERVER_ERROR')
+      expect(lifecycle(NEXT)).toBe('draft')
+      expect(alias()).toEqual([first, first])
+
+      editionsRpc.setPublished.mockRejectedValueOnce(new Error('down'))
+      const publish = await byId(NEXT)
+      expect(publish.body.errors[0]).toMatchObject({
+        message: expect.stringContaining('not published yet'),
+        extensions: { reason: 'GO_LIVE_INCOMPLETE' },
+      })
+      expect(lifecycle(NEXT)).toBe('live')
+      expect((await byId(NEXT)).body.errors).toBeUndefined()
+    })
+
+    it.each([
+      ['prepareEdition', 'draft'],
+      ['setPublished', 'live'],
+    ] as const)(
+      "passes on konf-conference's own refusal from %s",
+      async (step, left) => {
+        // As it arrives over RPC: a plain Error with extensions.
+        editionsRpc[step].mockRejectedValueOnce(
+          Object.assign(new Error('needs a plan'), {
+            extensions: { code: 'BAD_USER_INPUT', reason: 'PLAN_REQUIRED' },
+          }),
+        )
+        const { body } = await byId(NEXT)
+        expect(body.errors[0]).toMatchObject({
+          message: 'needs a plan',
+          extensions: { reason: 'PLAN_REQUIRED' },
+        })
+        expect(lifecycle(NEXT)).toBe(left)
+      },
+    )
+
+    it('cancelling a draft copies its settings too, as D1 then holds them', async () => {
+      const steps = record()
+      const { body } = await set(NEXT, 'cancelled')
+      expect(body.errors).toBeUndefined()
+      expect(steps).toEqual(['prepare(draft):draft'])
+      expect(lifecycle(NEXT)).toBe('cancelled')
+    })
+
+    it('reads the lifecycle again on every call', async () => {
+      unpublish(first)
+      await set(first, 'live')
+      await set(first, 'live')
+      expect(editionsRpc.prepareEdition).toHaveBeenCalledTimes(1)
+    })
+
+    it.each(['api_read', 'd1_write'] as const)(
+      'a %s switched while going live stops it before the lifecycle changes',
+      async (column) => {
+        flag(NEXT, 'd1_write')
+        site.onAlias = () => {
+          const to = column === 'd1_write' ? 0 : 1
+          sqlite.exec(`UPDATE conferences SET ${column} = ${to}`)
+        }
+        const { body } = await byId(NEXT)
+        expect(body.errors[0].extensions.reason).toBe('EDITION_CHANGED')
+        expect(lifecycle(NEXT)).toBe('draft')
+        expect(alias()[0]).toBe(first)
+      },
+    )
+
+    it('an edition cancelled while going live stays cancelled', async () => {
+      site.onAlias = () =>
+        void sqlite
+          .prepare(
+            "UPDATE conferences SET lifecycle = 'cancelled' WHERE id = ?",
+          )
+          .run(NEXT)
+      const { body } = await byId(NEXT)
+      expect(body.errors[0].extensions.reason).toBe('EDITION_CHANGED')
+      expect(lifecycle(NEXT)).toBe('cancelled')
+    })
+
+    it('refuses api_read without d1_write, before the copy', async () => {
+      flag(NEXT, 'api_read')
+      const { body } = await byId(NEXT)
+      expect(body.errors[0].extensions.reason).toBe('API_READ_WITHOUT_D1_WRITE')
+      expect(editionsRpc.prepareEdition).not.toHaveBeenCalled()
+      expect(lifecycle(NEXT)).toBe('draft')
+      flag(NEXT, 'd1_write')
+      expect((await byId(NEXT)).body.errors).toBeUndefined()
+    })
+
+    it("answers the same for another org's id as for no such id", async () => {
+      const other = conferenceOf((await provision('bravo', 'k2')).id)
+      const [foreign, unknown] = [await byId(other), await byId('nope')]
+      expect(foreign.body).toEqual(unknown.body)
+      expect(foreign.body.errors[0].extensions.code).toBe('NOT_FOUND')
+    })
+
+    it.each([
+      ['a member', { orgRole: 'member' }],
+      ['no user', { userId: null, orgRole: null }],
+      [
+        'the site lane',
+        { userId: null, orgRole: null, scopes: ['site:server'] },
+      ],
+    ])('refuses %s by id, whether or not the id exists', async (_, over) => {
+      const [known, unknown] = [
+        await byId(NEXT, 'live', over),
+        await byId('nope', 'live', over),
+      ]
+      expect(known.body).toEqual(unknown.body)
+      expect(known.body.errors[0].extensions.code).toBe('FORBIDDEN')
+      expect(lifecycle(NEXT)).toBe('draft')
+    })
+
+    it.each(['draft', 'cancelled', 'archived', null])(
+      'refuses an id with status %s',
+      async (s) => {
+        const { body } = await byId(NEXT, s)
+        expect(body.errors[0].extensions).toMatchObject({
+          reason: 'INVALID_INPUT',
+          field: 'conferenceId',
+        })
+        expect(lifecycle(NEXT)).toBe('draft')
+      },
+    )
+
+    it('refuses a null id rather than acting on the host edition', async () => {
+      const { body } = await byId(null)
+      expect(body.errors[0].extensions.field).toBe('conferenceId')
+      expect(site.operators).toEqual([])
+    })
+
+    it.each(['cancelled', 'archived'])(
+      'refuses to reopen a %s edition by id',
+      async (s) => {
+        await set(NEXT, s)
+        const { body } = await byId(NEXT)
+        expect(body.errors[0].extensions.field).toBe('conferenceId')
+        expect(lifecycle(NEXT)).toBe(s)
+      },
+    )
+
+    it('asks for a paid plan for the named edition, not the host one', async () => {
+      conferenceRpc.ticketed.mockResolvedValue(true)
+      const { body } = await byId(NEXT)
+      expect(body.errors[0].extensions.reason).toBe('PLAN_REQUIRED')
+      expect(conferenceRpc.ticketed).toHaveBeenCalledWith(
+        'organization.acme',
+        NEXT,
+      )
+      expect(lifecycle(NEXT)).toBe('draft')
+    })
+  })
+
+  describe('refusals to become a draft again (#2308)', () => {
+    const refusal = async (id: string) => {
+      const { body } = await set(id, 'draft')
+      return body.errors?.[0].extensions.reason
+    }
+
+    it('the edition with the short address, live or cancelled', async () => {
+      await set(NEXT, 'live')
+      expect(await refusal(NEXT)).toBe('HOLDS_SHORT_ADDRESS')
+      await set(NEXT, 'cancelled')
+      expect(await refusal(NEXT)).toBe('HOLDS_SHORT_ADDRESS')
+      expect(lifecycle(NEXT)).toBe('cancelled')
+    })
+
+    it('the only live edition, also without the short address', async () => {
+      sqlite.prepare('DELETE FROM domains WHERE hostname = ?').run(HOST)
+      expect(await refusal(first)).toBe('ONLY_LIVE_EDITION')
+      expect(lifecycle(first)).toBe('live')
+    })
+
+    it('an edition that gets the short address in the same moment', async () => {
+      await set(NEXT, 'live')
+      const { prepare } = env.DB
+      env.DB.prepare = (sql) => {
+        if (sql.startsWith('update "conferences"'))
+          sqlite
+            .prepare('UPDATE domains SET conference_id = ? WHERE hostname = ?')
+            .run(first, HOST)
+        return prepare(sql)
+      }
+      expect(await refusal(first)).toBe('EDITION_CHANGED')
+      expect(lifecycle(first)).toBe('live')
+    })
+
+    it('an edition with d1_write on', async () => {
+      await set(NEXT, 'live')
+      sqlite
+        .prepare('UPDATE conferences SET d1_write = 1 WHERE id = ?')
+        .run(first)
+      expect(await refusal(first)).toBe('D1_WRITE_ON')
+      expect(lifecycle(first)).toBe('live')
+    })
+
+    it('a draft stays a draft without a refusal', async () => {
+      const { body } = await set(NEXT, 'draft')
+      expect(body.errors).toBeUndefined()
+      expect(body.data.setConferenceLifecycle.lifecycleStatus).toBe('draft')
+    })
   })
 })
 

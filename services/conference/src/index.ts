@@ -2,7 +2,7 @@
 // services/program binds to (programDate is D1-owned, #2023).
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { createData, isTicketed } from './data'
-import { prepareEdition, setPublished } from './data/go-live'
+import { bindingMismatch, prepareEdition, setPublished } from './data/go-live'
 import worker, { type WorkerEnv } from './worker'
 
 export class ProgramDate extends WorkerEntrypoint<WorkerEnv> {
@@ -142,6 +142,11 @@ export class Editions extends WorkerEntrypoint<WorkerEnv> {
    */
   setPublished(orgId: string, conferenceId: string, plan: unknown) {
     return setPublished(this.env, orgId, conferenceId, plan)
+  }
+
+  /** The vendor binding fields where Sanity and D1 differ. Read-only. */
+  bindingMismatch(orgId: string, conferenceId: string) {
+    return bindingMismatch(this.env, orgId, conferenceId)
   }
 }
 

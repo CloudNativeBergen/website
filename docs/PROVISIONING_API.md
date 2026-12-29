@@ -201,10 +201,8 @@ unless its own `PLATFORM_DOMAIN_SUFFIX` mints that same host
 
 D1 then gets the edition as `draft`, its `<org>-<year>` host, and a receipt.
 The short `<org>` address is not touched until the edition goes live
-(docs/DOMAIN_VERIFICATION.md). **Do not take the draft live until
-[#2308](https://github.com/CloudNativeBergen/website/issues/2308) is fixed**: org
-owners and admins cannot publish it, and the public API would answer
-`conference: null` on the short address (docs/EDITION_LIFECYCLE.md §2).
+(docs/DOMAIN_VERIFICATION.md). Until then its settings are edited in Sanity; an
+owner, admin or operator takes it live by id (docs/EDITION_LIFECYCLE.md §2).
 
 A rollout flag is on only if every other edition of the org has it on, so a new
 edition never runs a code path none of its siblings run; an org with no D1
@@ -218,7 +216,8 @@ every `BAD_USER_INPUT`, and `extensions.field` where one input is at fault:
 `SLUG_TAKEN`, `DOMAIN_TAKEN`, `IDEMPOTENCY_KEY_REUSED`, `INVALID_INPUT`,
 `COPY_FROM_NOT_IN_ORG`, `COPY_FROM_NOT_REGISTERED`,
 `PLATFORM_HOST_UNAVAILABLE`. `setConferenceLifecycle` adds the same reasons when
-the site refuses to move the short address. The gateway's `maskError` passes
+the site refuses to move the short address, and has its own
+(docs/EDITION_LIFECYCLE.md §2). The gateway's `maskError` passes
 `reason` (only these values) and `field` for `BAD_USER_INPUT`, and no other
 extension.
 

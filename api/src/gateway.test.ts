@@ -324,7 +324,7 @@ describe('gateway', () => {
     await gateway.fetch(post(SUBGRAPH_QUERY, { origin: VERIFIED }), env)
     expect(asked).toHaveLength(1)
     expect(asked[0]).toMatch(
-      /tenantByHost\(host: \$host, conferenceId: \$conferenceId\) \{[^}]*\} plan orgKind \}/,
+      /tenantByHost\(host: \$host, conferenceId: \$conferenceId\) \{[^}]*\} plan orgKind lifecycle \}/,
     )
   })
 
@@ -699,6 +699,24 @@ describe('gateway', () => {
         code: 'BAD_USER_INPUT',
         reason: 'LIMIT_REACHED',
       })
+    })
+
+    // docs/EDITION_LIFECYCLE.md §2: each refusal reaches the caller by name.
+    it.each([
+      'LAST_ADDRESS',
+      'HOLDS_SHORT_ADDRESS',
+      'ONLY_LIVE_EDITION',
+      'D1_WRITE_ON',
+      'API_READ_WITHOUT_D1_WRITE',
+      'EDITION_CHANGED',
+      'EDITION_IS_DRAFT',
+      'GO_LIVE_INCOMPLETE',
+    ])('passes the lifecycle reason %s (#2308)', (reason) => {
+      const masked = maskError(
+        subgraphError('BAD_USER_INPUT', 'why', { reason }),
+        'Unexpected error.',
+      ) as GraphQLError
+      expect(masked.extensions).toEqual({ code: 'BAD_USER_INPUT', reason })
     })
 
     it('answers NOT_IMPLEMENTED with a generic message', () => {
@@ -2051,6 +2069,10 @@ describe('operator lane (#1892 phase 4)', () => {
 
   it('mints a tenant envelope with the operator scope and own orgRole for a named tenant', async () => {
     const { env, envelopes } = opsEnv()
+    env.DIRECTORY.fetch = async () =>
+      Response.json({
+        data: { tenantByHost: { ...TENANT, lifecycle: 'live' } },
+      })
     await call(env, {
       origin: OPS,
       authorization: `Bearer ${await opsJwt()}`,
@@ -2068,6 +2090,29 @@ describe('operator lane (#1892 phase 4)', () => {
         orgKind: 'customer',
       },
     )
+  })
+
+  // #2308: conference refuses settings on a draft; unknown counts as one.
+  it.each([
+    ['live', []],
+    ['cancelled', []],
+    ['archived', []],
+    ['draft', ['conference:draft']],
+    [null, ['conference:draft']],
+    [undefined, ['conference:draft']],
+    ['paused', ['conference:draft']],
+  ])('marks a %s edition with %j', async (lifecycle, marks) => {
+    const { env, envelopes } = opsEnv()
+    env.DIRECTORY.fetch = async () =>
+      Response.json({ data: { tenantByHost: { ...TENANT, lifecycle } } })
+    await call(env, {
+      origin: OPS,
+      authorization: `Bearer ${await opsJwt()}`,
+      [OPERATOR_TENANT_HEADER]: 'conf.example',
+    })
+    expect(
+      await verifyEnvelope(envelopes[0]!, envelopeKeys.publicPem),
+    ).toMatchObject({ scopes: [OPERATOR_SCOPE, ...marks] })
   })
 
   // #2168: identity's CLI token is the same JWT plus `cli: true` and a jti.

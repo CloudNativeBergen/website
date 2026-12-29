@@ -5,14 +5,18 @@
 import {
   and,
   eq,
+  exists,
   gt,
   inArray,
   isNotNull,
   isNull,
   lt,
+  ne,
   or,
   sql,
+  type SQL,
 } from 'drizzle-orm'
+import type { GraphQLError } from 'graphql'
 import { createGraphQLError } from 'graphql-yoga'
 import type { OperatorAuditEvent } from '@runkonf/tenancy'
 import { getDomain } from 'tldts'
@@ -94,6 +98,21 @@ export interface DataEnv extends CloudflareEnv {
     ): Promise<void>
     /** Deletes only that org's row, and only while unpublished. */
     deleteEdition(orgId: string, conferenceId: string): Promise<void>
+    /** Going live (#2308): a draft's settings from Sanity to its row. */
+    prepareEdition(
+      orgId: string,
+      conferenceId: string,
+      lifecycle: string,
+      plan: unknown,
+    ): Promise<{ bindingMismatch: string[] }>
+    /** Going live, once the lifecycle here is `live`. */
+    setPublished(
+      orgId: string,
+      conferenceId: string,
+      plan: unknown,
+    ): Promise<void>
+    /** The vendor binding fields where Sanity and D1 differ. Read-only. */
+    bindingMismatch(orgId: string, conferenceId: string): Promise<string[]>
   }
   /** Sanity ids as in services/identity; provisioning verifies against it. */
   SANITY_PROJECT_ID?: string
@@ -174,6 +193,14 @@ type Reason =
   | 'COPY_FROM_NOT_IN_ORG'
   | 'COPY_FROM_NOT_REGISTERED'
   | 'PLATFORM_HOST_UNAVAILABLE'
+  // setConferenceLifecycle (#2308).
+  | 'LAST_ADDRESS'
+  | 'HOLDS_SHORT_ADDRESS'
+  | 'ONLY_LIVE_EDITION'
+  | 'D1_WRITE_ON'
+  | 'API_READ_WITHOUT_D1_WRITE'
+  | 'EDITION_CHANGED'
+  | 'GO_LIVE_INCOMPLETE'
 const refuse = (reason: Reason, message: string, field?: string) =>
   createGraphQLError(message, {
     extensions: { code: 'BAD_USER_INPUT', reason, ...(field && { field }) },
@@ -279,17 +306,39 @@ export interface ProvisionConferenceInput {
 }
 
 /** Site refusal codes (the service routes' 400/409 `code`) to reasons. */
-const SITE_REFUSALS: Record<string, [Reason, string?]> = {
+const SITE_REFUSALS: Record<string, [Reason, string?, string?]> = {
   idempotency_conflict: ['IDEMPOTENCY_KEY_REUSED', 'idempotencyKey'],
   slug_taken: ['SLUG_TAKEN', 'slug'],
   platform_host_taken: ['SLUG_TAKEN', 'slug'],
   domain_claimed: ['DOMAIN_TAKEN', 'domain'],
   copy_from_not_in_org: ['COPY_FROM_NOT_IN_ORG', 'copyFrom'],
   platform_host_unavailable: ['PLATFORM_HOST_UNAVAILABLE', 'domain'],
+  last_address: [
+    'LAST_ADDRESS',
+    undefined,
+    'the short address is the only address of the edition that has it now; give that edition another address first',
+  ],
 }
 const siteRefusal = (code: string | undefined, status: number) => {
-  const [reason, field] = SITE_REFUSALS[code ?? ''] ?? ['INVALID_INPUT']
-  return refuse(reason, `refused by the site (${code ?? status})`, field)
+  const [reason, field, message] = SITE_REFUSALS[code ?? ''] ?? [
+    'INVALID_INPUT',
+  ]
+  return refuse(
+    reason,
+    message ?? `refused by the site (${code ?? status})`,
+    field,
+  )
+}
+
+/** A refusal thrown in konf-conference arrives over RPC as a plain Error. */
+const editions = async <T>(call: Promise<T>): Promise<T> => {
+  try {
+    return await call
+  } catch (error) {
+    const { message, extensions } = error as GraphQLError
+    if (extensions?.code !== 'BAD_USER_INPUT') throw error
+    throw createGraphQLError(message, { extensions })
+  }
 }
 
 /** A tenant-directory assertion over `body` (src/lib/provisioning/service.ts). */
@@ -700,37 +749,25 @@ export function createData(
       }),
 
     /**
-     * Sets or clears the homepage override (#1997) on one of `orgId`'s
-     * conferences. Clearing returns a cancelled or archived edition to
-     * `live`; a draft stays draft. Null when the org has no such conference.
+     * Sets or clears the lifecycle (#1997) of one of `orgId`'s conferences.
+     * Clearing returns a cancelled or archived edition to `live`; a draft
+     * stays draft. Null when the org has no such conference.
      *
-     * Going live also moves the org's short address here (#2119), unless an
-     * edition that starts later has it: first `conference.domains[]` on the
-     * site, then the D1 alias together with the lifecycle. A failure leaves
-     * the edition unpublished, and publishing again finishes the move.
+     * While an edition is a draft, Sanity holds its settings; afterwards D1
+     * does (#2308). So leaving `draft` first copies them, and going live is:
+     * copy, the org's short address (#2119, unless an edition that starts
+     * later has it) and the lifecycle here, publish the row, then drop the
+     * site's caches. Each step repeats safely, so calling again after a
+     * failure finishes the rest.
      */
     async setLifecycle(
       orgId: string,
       id: string,
       status: 'cancelled' | 'archived' | 'draft' | 'live' | null,
       userId: string,
+      plan: unknown,
     ) {
       const where = and(eq(conferences.id, id), eq(conferences.orgId, orgId))
-      const lifecycle = {
-        lifecycle: status
-          ? status
-          : sql`CASE WHEN ${conferences.lifecycle} = 'draft' THEN 'draft' ELSE 'live' END`,
-      }
-      const setOnly = async () => {
-        const [row] = await db
-          .update(conferences)
-          .set(lifecycle)
-          .where(where)
-          .returning()
-        return row ?? null
-      }
-      if (status !== 'live' && status !== null) return setOnly()
-
       const [conf, alias] = await Promise.all([
         db.query.conferences.findFirst({ where }),
         db.query.domains.findFirst({
@@ -741,68 +778,168 @@ export function createData(
         }),
       ])
       if (!conf) return null
-      const goesLive =
-        status === 'live' || !['draft', 'live'].includes(conf.lifecycle)
-      if (!goesLive || !alias || alias.conferenceId === id) return setOnly()
+      const wasDraft = conf.lifecycle === 'draft'
+      const next =
+        status ??
+        (['draft', 'live'].includes(conf.lifecycle) ? conf.lifecycle : 'live')
+      if (next === conf.lifecycle && status !== 'live') return conf
 
-      const moveOnSite = () =>
-        callSite(
-          siteUrl(),
-          '/api/provisioning/service/alias',
-          {
-            orgId,
-            conferenceId: id,
-            host: alias.hostname,
-            incumbentId: alias.conferenceId,
-          },
-          userId,
-        )
-      const { moved } = await moveOnSite()
-      if (typeof moved !== 'boolean')
-        throw fail('INTERNAL_SERVER_ERROR', 'the site did not move the address')
-      if (!moved) return setOnly()
-
-      // Only from the edition the site was asked about: another edition going
-      // live in between wins, and neither the alias nor the lifecycle changes.
-      const [, [row]] = await db.batch([
-        db
-          .update(domains)
-          .set({ conferenceId: id, ...PLATFORM_HOST })
-          .where(
-            and(
-              eq(domains.hostname, alias.hostname),
-              eq(domains.orgId, orgId),
-              eq(domains.conferenceId, alias.conferenceId),
-              // Clearing an override leaves a draft a draft, also one that
-              // became a draft since the read: it must not get the address.
-              ...(status
-                ? []
-                : [
-                    sql`EXISTS (SELECT 1 FROM conferences c WHERE c.id = ${id} AND c.lifecycle <> 'draft')`,
-                  ]),
-            ),
-          ),
+      // Every write below holds only while what was checked here still does.
+      const unchanged = and(
+        where,
+        inArray(conferences.lifecycle, [conf.lifecycle, next]),
+        eq(conferences.apiRead, conf.apiRead),
+        eq(conferences.d1Write, conf.d1Write),
+      )
+      const set = (...more: SQL[]) =>
         db
           .update(conferences)
-          .set(lifecycle)
-          .where(
-            and(
-              where,
-              sql`EXISTS (SELECT 1 FROM domains d WHERE d.hostname = ${alias.hostname} AND d.conference_id = ${id})`,
-            ),
+          .set({ lifecycle: next })
+          .where(and(unchanged, ...more))
+          .returning()
+      const changed = () =>
+        refuse('EDITION_CHANGED', 'the edition changed meanwhile; try again')
+
+      if (next === 'draft') {
+        if (conf.d1Write)
+          throw refuse(
+            'D1_WRITE_ON',
+            'this edition saves its settings in the new database, so it cannot become a draft again',
           )
-          .returning(),
-      ])
-      if (!row) throw fail('CONFLICT', 'another edition went live; try again')
-      // Again, now only to drop what the site cached between the two writes:
-      // the new edition under this host with the old one's API answer.
-      await moveOnSite().catch((error) =>
-        console.error(
-          `[tenant-directory] ${alias.hostname} moved to ${id}, but the site cache was not refreshed`,
-          error,
-        ),
+        if (alias?.conferenceId === id)
+          throw refuse(
+            'HOLDS_SHORT_ADDRESS',
+            `this edition holds the short address ${alias.hostname}; take another edition live first`,
+          )
+        const otherLive = sql`EXISTS (SELECT 1 FROM conferences o WHERE o.org_id = ${orgId} AND o.id <> ${id} AND o.lifecycle = 'live')`
+        const [row] = await set(
+          sql`NOT EXISTS (SELECT 1 FROM domains d WHERE d.conference_id = ${id} AND d.kind = 'platform-alias')`,
+          ...(conf.lifecycle === 'live' ? [otherLive] : []),
+        )
+        if (row) return row
+        const live = await db.query.conferences.findFirst({
+          where: and(
+            eq(conferences.orgId, orgId),
+            ne(conferences.id, id),
+            eq(conferences.lifecycle, 'live'),
+          ),
+        })
+        if (conf.lifecycle === 'live' && !live)
+          throw refuse(
+            'ONLY_LIVE_EDITION',
+            "this is the organization's only live edition; take another edition live first",
+          )
+        throw changed()
+      }
+
+      if (next !== 'live') {
+        // Unpublished, so no plan is needed yet: setPublished asks for one.
+        if (wasDraft)
+          await editions(
+            env.EDITIONS.prepareEdition(orgId, id, conf.lifecycle, 'pro'),
+          )
+        const [row] = await set()
+        if (!row) throw changed()
+        return row
+      }
+
+      // Before any write: without the site, going live cannot be finished.
+      const site = siteUrl()
+      if (wasDraft && conf.apiRead && !conf.d1Write)
+        throw refuse(
+          'API_READ_WITHOUT_D1_WRITE',
+          'this edition reads its settings from the new database but does not save them there; a platform operator must turn on d1_write first',
+        )
+      const prepared = wasDraft
+        ? await editions(
+            env.EDITIONS.prepareEdition(orgId, id, conf.lifecycle, plan),
+          )
+        : null
+
+      const onSite = (move: object) =>
+        callSite(
+          site,
+          '/api/provisioning/service/alias',
+          { orgId, conferenceId: id, ...move },
+          userId,
+        )
+      let moved: boolean | undefined = false
+      if (alias && alias.conferenceId !== id) {
+        ;({ moved } = await onSite({
+          host: alias.hostname,
+          incumbentId: alias.conferenceId,
+        }))
+        if (typeof moved !== 'boolean')
+          throw fail(
+            'INTERNAL_SERVER_ERROR',
+            'the site did not move the address',
+          )
+      }
+      let row
+      if (alias && moved) {
+        // Only from the edition the site was asked about: another edition
+        // going live in between wins, and neither row changes.
+        ;[, [row]] = await db.batch([
+          db
+            .update(domains)
+            .set({ conferenceId: id, ...PLATFORM_HOST })
+            .where(
+              and(
+                eq(domains.hostname, alias.hostname),
+                eq(domains.orgId, orgId),
+                eq(domains.conferenceId, alias.conferenceId),
+                exists(
+                  db
+                    .select({ id: conferences.id })
+                    .from(conferences)
+                    .where(unchanged),
+                ),
+              ),
+            ),
+          set(
+            sql`EXISTS (SELECT 1 FROM domains d WHERE d.hostname = ${alias.hostname} AND d.conference_id = ${id})`,
+          ),
+        ])
+      } else [row] = await set()
+      if (!row) throw changed()
+
+      // The edition is live here from now on: what fails below is reported,
+      // and going live again finishes it.
+      const finish = async (step: Promise<unknown>, message: string) => {
+        try {
+          await step
+        } catch (error) {
+          const { reason } = (error as GraphQLError).extensions ?? {}
+          if (reason === 'PLAN_REQUIRED') throw error
+          console.error(
+            `[tenant-directory] go-live of ${id}: ${message}`,
+            error,
+          )
+          throw refuse('GO_LIVE_INCOMPLETE', message)
+        }
+      }
+      await finish(
+        editions(env.EDITIONS.setPublished(orgId, id, plan)),
+        'the edition is live, but its settings are not published yet; go live again to finish',
       )
-      return row
+      await finish(
+        onSite({}),
+        'the edition is live, but the website was not refreshed and may show old content; go live again to finish',
+      )
+      if (status !== 'live') return row
+      return {
+        ...row,
+        // A repeat copies nothing, so it asks. Null is "unknown", not "none".
+        bindingMismatch:
+          prepared?.bindingMismatch ??
+          (await env.EDITIONS.bindingMismatch(orgId, id).catch((error) => {
+            console.error(
+              `[tenant-directory] go-live of ${id}: binding not compared`,
+              error,
+            )
+            return null
+          })),
+      }
     },
 
     /** Whether the edition sells tickets (`sellsTickets`). */

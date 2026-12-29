@@ -98,6 +98,7 @@ describe('seedDemoD1', () => {
     expect(count('provisionConference')).toBe(2)
     expect(count('updateConference')).toBe(3)
     expect(count('setConferenceLifecycle')).toBe(3)
+    expect(first.counts.lifecycle).toBe(3)
     expect(count('seedDemoInvitation')).toBe(fixtures.d1.invites.length)
     expect(first.skipped).toEqual([])
     // Every invite state the fixtures hold is seeded, terminal ones included.
@@ -126,12 +127,13 @@ describe('seedDemoD1', () => {
             : [HOST, expect.stringMatching(/^conf-\d$/)],
         ),
       ])
-    // Draft and live are set like any other state.
+    // Live first: a draft refuses settings, and going live replaces them.
+    const perEdition = firstWrites.filter((c) =>
+      ['updateConference', 'setConferenceLifecycle'].includes(c.op),
+    )
     expect(
-      firstWrites
-        .filter((c) => c.op === 'setConferenceLifecycle')
-        .map((c) => (c.vars as { status: string }).status),
-    ).toEqual(fixtures.d1.editions.map((e) => e.lifecycle))
+      perEdition.map((c) => (c.vars as { status?: string }).status ?? 'input'),
+    ).toEqual(fixtures.d1.editions.flatMap(() => ['live', 'input']))
     // Ticket orders always name the demo provider and the org as account.
     for (const c of firstWrites.filter((c) => c.op === 'seedTicketOrders'))
       expect(c.vars).toMatchObject({
@@ -149,5 +151,39 @@ describe('seedDemoD1', () => {
       ws.filter((c) => c.op !== 'provisionConference')
     expect(upserts(secondWrites)).toEqual(upserts(firstWrites))
     expect(second.counts.editions).toBe(0)
+  })
+
+  it('leaves a draft alone, and cancels only after the settings (#2308)', async () => {
+    const [first, ...rest] = fixtures.d1.editions
+    const mixed = {
+      ...fixtures,
+      d1: {
+        ...fixtures.d1,
+        editions: [
+          { ...first, lifecycle: 'draft' as const },
+          ...rest.map((e) =>
+            e.key === 'edition-live'
+              ? e
+              : { ...e, lifecycle: 'cancelled' as const },
+          ),
+        ],
+      },
+    }
+    const g = fakeGateway()
+    const r = await seedDemoD1(mixed, g.client, { host: HOST })
+    expect(
+      g
+        .writes()
+        .filter((c) =>
+          ['updateConference', 'setConferenceLifecycle'].includes(c.op),
+        )
+        .map((c) => (c.vars as { status?: string }).status ?? 'input'),
+    ).toEqual(['live', 'input', 'live', 'input', 'cancelled'])
+    expect(r.counts).toMatchObject({ settings: 2, lifecycle: 2 })
+    expect(r.skipped).toEqual([
+      `edition ${first.key}: a draft keeps its settings in Sanity`,
+    ])
+    const dry = await seedDemoD1(mixed, g.client, { host: HOST, dryRun: true })
+    expect(dry.counts).toMatchObject({ settings: 2, lifecycle: 2 })
   })
 })

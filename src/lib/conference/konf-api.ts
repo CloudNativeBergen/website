@@ -228,7 +228,9 @@ async function readRolloutFlags(
  * is replaced by one direct, uncached read. Without it, a stale entry is
  * returned at once, marked `unverified`, so page renders never block on it.
  * A read failure uses the host's last good flags if under LAST_GOOD_MS old;
- * else all off, marked `unverified` so a D1 write can refuse.
+ * else all off, marked `unverified` so a D1 write can refuse. With `verify`, a
+ * last good "no d1Write" is not trusted either: the edition may have gone live
+ * since (#2308), and a save to Sanity alone would then be lost.
  */
 export async function rolloutFlags(
   host: string | null,
@@ -262,10 +264,13 @@ export async function rolloutFlags(
     return read.flags
   } catch (err) {
     const good = lastGood.get(host)
-    const fresh = good && Date.now() - good.at < LAST_GOOD_MS
+    const fresh =
+      good &&
+      Date.now() - good.at < LAST_GOOD_MS &&
+      (!verify || good.flags.d1Write)
     console.warn(
       `[konf-api] rollout flags unavailable for ${conference._id}` +
-        (fresh ? ', using last good' : ', none recent') +
+        (fresh ? ', using last good' : ', no usable last good') +
         `: ${(err as Error).message}`,
     )
     return fresh ? good.flags : { ...OFF, unverified: true }

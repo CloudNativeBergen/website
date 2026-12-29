@@ -103,11 +103,20 @@ export async function prepareEdition(
     })
   if (!written.length)
     throw new Error(`conference ${conferenceId} changed meanwhile; try again`)
-  return {
-    bindingMismatch: BINDING.filter(
-      (k) => (sanity[k] ?? null) !== (row[k] ?? null),
-    ),
-  }
+  return { bindingMismatch: differing(sanity, row) }
+}
+
+const differing = (a: ConferencePatch, b: ConferencePatch) =>
+  BINDING.filter((k) => (a[k] ?? null) !== (b[k] ?? null))
+
+/** prepareEdition's `bindingMismatch` for a repeat, which copies nothing. */
+export async function bindingMismatch(
+  env: ScheduledEnv,
+  orgId: string,
+  conferenceId: string,
+): Promise<(typeof BINDING)[number][]> {
+  const row = await stored(env, orgId, conferenceId)
+  return differing(await fromSanity(env, orgId, conferenceId), row)
 }
 
 /**

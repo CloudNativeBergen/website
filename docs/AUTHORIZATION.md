@@ -392,7 +392,7 @@ These are the only gated paths:
 | Gate                          | Needs | Gated path                                                                                                                                                       |
 | ----------------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `conference.publish_ticketed` | basic | Site `conference.updateVisibility` to `live` from an explicit non-live visibility, when the edition's `ticketingProvider` is set (the real publish)              |
-| `conference.publish_ticketed` | basic | Gateway `setConferenceLifecycle(null)` putting a cancelled or archived ticketed edition back live                                                                |
+| `conference.publish_ticketed` | basic | Gateway `setConferenceLifecycle` taking a ticketed edition live, from any other lifecycle                                                                        |
 | `conference.publish_ticketed` | basic | Binding a vendor event to an edition that sold no tickets, published or not: site `conference.updateTicketingIds` and the D1 write in `updateConference` (#2141) |
 | `domain.connect_custom`       | basic | Site `conference.updateDomains` adding an entry that was not in the list and is not a platform-zone host                                                         |
 | `domain.connect_custom`       | basic | Gateway `provisionConference` with a `domain`, tenant lane                                                                                                       |
