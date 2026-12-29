@@ -46,7 +46,7 @@ A, B, C and D run in parallel. E can start when a lane is free. F fills a free l
 
 | Stream                 | Now                                           | Next                                                               | Waiting for                                                 | Milestones         |
 | ---------------------- | --------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------- | ------------------ |
-| A. Access              | One week without other drift; #2108 meanwhile | First organization switches (owner decides), then #2110            | #2309                                                       | Platform 7         |
+| A. Access              | One week without other drift; #2108 meanwhile | First organization switches (owner decides); #2110 after #2108     | #2309                                                       | Platform 7         |
 | B. CFP                 | #2302, after #2309                            | #2220, then submit, edit and withdraw together (#2210), then #2079 | One contract PR at a time; secrets for `konf-notifications` | Platform 8, 9      |
 | C. Onboarding, revenue | 2027 draft and #2308, top priority            | #2312, #2179, #2254, then checkout (#2129)                         | Dates for the next edition; Stripe keys for checkout        | Platform 3, 10, 14 |
 | D. Operations          | Uptime and Sanity-fallback alerts (#1895)     | First cron moves (#1769)                                           | Workers Paid                                                | Platform 4, 5, 12  |
