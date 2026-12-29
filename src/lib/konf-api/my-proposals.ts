@@ -1,11 +1,11 @@
 import 'server-only'
 // Speaker portal proposal reads through the Konf gateway (#2078).
-// User-scoped: authenticated as the user via identityJwt(), never cached.
+// User-scoped: authenticated as the user, never cached. The API answers for the
+// JWT's user, so pass one from identityJwtForSpeaker(), never identityJwt().
 // Maps the API shape back to the ProposalExisting shape the CFP pages consume.
 import { headers } from 'next/headers'
 import type { Topic } from '@/lib/topic/types'
 import { konfApiHeaders, konfApiUrl } from './client'
-import { identityJwt } from './conference-write'
 import { graphql, type ResultOf } from './graphql'
 import type {
   Audience,
@@ -265,15 +265,13 @@ async function userRead<T>(
  */
 export async function fetchMyProposals(
   host: string,
-  userJwt?: string,
+  userJwt: string,
 ): Promise<ProposalExisting[]> {
-  const jwt = userJwt ?? (await identityJwt())
-  if (!jwt) throw new Error('no identity token')
   const json = await userRead<ResultOf<typeof MY_PROPOSALS_DOC>>(
     host,
     MY_PROPOSALS,
     undefined,
-    jwt,
+    userJwt,
   )
   if (json.errors?.length) {
     throw new Error(json.errors.map((e) => e.message).join('; '))

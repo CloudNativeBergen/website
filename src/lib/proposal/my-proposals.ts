@@ -1,10 +1,11 @@
 import 'server-only'
 // The speaker dashboard's own-proposal list through the Konf gateway (#2078):
 // cfp subgraph `myProposals`, authenticated as the user. Sanity stays the
-// fallback on any error, without an identity token, with KONF_API_DISABLED=1,
-// or for a tenant without apiRead. Not cached: the result is per user.
+// fallback on any error, without an identity token, when that token is not the
+// session speaker's (#2156), with KONF_API_DISABLED=1, or for a tenant without
+// apiRead. Not cached: the result is per user.
 import { apiHost } from '@/lib/konf-api/program'
-import { identityJwt } from '@/lib/konf-api/conference-write'
+import { identityJwtForSpeaker } from '@/lib/auth/identity-speaker'
 import { fetchMyProposal, fetchMyProposals } from '@/lib/konf-api/my-proposals'
 import * as store from './data/sanity'
 import type { ProposalExisting } from './types'
@@ -15,7 +16,7 @@ export async function getMyProposals({
   conference,
   includeSchedule = true,
 }: {
-  /** Session speaker; used for the Sanity fallback only, never sent to the API. */
+  /** Session speaker: must match the identity user; never sent to the API. */
   speakerId: string
   /** Server-resolved conference; picks the API host, never sent as an id. */
   conference: Parameters<typeof apiHost>[0]
@@ -24,7 +25,7 @@ export async function getMyProposals({
   // KONF_API_DISABLED=1: rolloutFlags answers OFF, so apiHost is null.
   try {
     const host = await apiHost(conference)
-    const jwt = host ? await identityJwt() : null
+    const jwt = host ? await identityJwtForSpeaker(speakerId) : null
     if (host && jwt) {
       return {
         proposals: await fetchMyProposals(host, jwt),
@@ -49,8 +50,9 @@ export async function getMyProposals({
 /**
  * The speaker's proposal detail page and editor (#2135): `myProposal` on the
  * proposal's OWN conference host (tenant-scoped on purpose), as the user.
- * Sanity serves it on NOT_FOUND, any error, no identity token, a tenant
- * without apiRead, KONF_API_DISABLED=1, and for an impersonating organizer.
+ * Sanity serves it on NOT_FOUND, any error, no identity token or one that is
+ * not the session speaker's (#2156), a tenant without apiRead,
+ * KONF_API_DISABLED=1, and for an impersonating organizer.
  * The id comes from the route; ownership is the API's speaker predicate and,
  * on the fallback, the Sanity read's own. Not cached.
  */
@@ -61,7 +63,7 @@ export async function getMyProposal(
     try {
       const ctx = await store.getProposalApiContext(args.id, args.speakerId)
       const host = ctx?.conference ? await apiHost(ctx.conference) : null
-      const jwt = host ? await identityJwt() : null
+      const jwt = host ? await identityJwtForSpeaker(args.speakerId) : null
       const proposal =
         host && jwt && (await fetchMyProposal(host, args.id, jwt))
       if (proposal && ctx?.conference) {

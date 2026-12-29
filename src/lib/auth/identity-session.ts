@@ -20,6 +20,7 @@ import {
 } from '@/lib/speaker/sanity'
 import { IDENTITY_SESSION_COOKIE } from './identity-cookie'
 import { isIdentityTenant } from './identity-handoff'
+import { identityGET } from './identity-speaker'
 
 const PROVIDERS = ['github', 'linkedin']
 const TTL_MS = 60_000
@@ -78,18 +79,6 @@ export async function identitySessionFor(
   } catch {
     return null
   }
-}
-
-async function identityGET<T>(path: string, token: string): Promise<T | null> {
-  const res = await fetch(new URL(path, process.env.IDENTITY_URL), {
-    headers: { authorization: `Bearer ${token}` },
-    cache: 'no-store',
-    signal: AbortSignal.timeout(5000),
-  })
-  if (res.ok) return (await res.json()) as T
-  // 4xx is identity's answer (no such session); anything else is not.
-  if (res.status >= 400 && res.status < 500) return null
-  throw new Error(`identity ${res.status}`)
 }
 
 async function resolve(token: string, origin: string): Promise<Session | null> {
