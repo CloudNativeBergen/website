@@ -1688,6 +1688,23 @@ describe('proposal drafts and late links (#2302)', () => {
     expect(doc('t_sub').tos).toBe(true)
   })
 
+  it('refuses a format the conference does not offer, stored or sent', async () => {
+    const error = [
+      {
+        message: 'This conference does not offer that session format',
+        code: 'BAD_USER_INPUT',
+      },
+    ]
+    const input = { format: 'presentation_45' }
+    expect(errOf(await send({ input }))).toEqual(error)
+    doc('t_draft').format = 'presentation_45'
+    expect(errOf(await send())).toEqual(error)
+    expect(status()).toBe('draft')
+    expect(
+      (await send({ input: { format: 'presentation_25' } })).errors,
+    ).toBeUndefined()
+  })
+
   it('keeps a stored topic the conference no longer offers, refuses a new one', async () => {
     doc('t_draft').topics = [ref('topic_old')]
     expect(
@@ -1718,6 +1735,7 @@ describe('proposal drafts and late links (#2302)', () => {
   })
 
   it('refuses capacity below the confirmed sign-ups', async () => {
+    doc('conf_a').formats = ['workshop_120']
     Object.assign(doc('t_draft'), { format: 'workshop_120', capacity: 30 })
     dataset.push({
       _id: 'signup',

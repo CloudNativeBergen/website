@@ -857,14 +857,18 @@ export class MyProposals {
         )
     }
     const conf = await this.conference(w)
-    if (!strs(conf?.formats).length)
+    const formats = strs(conf?.formats)
+    if (!formats.length)
       refuse(
         'FORMATS_NOT_ANNOUNCED',
         'This conference has not announced its session formats',
       )
     checkInput(raw)
     const input = withDescription(raw, cur.description)
-    validate({ ...cur, ...input }, cur.capacity)
+    const next = { ...cur, ...input }
+    validate(next, cur.capacity)
+    if (!formats.includes(next.format!))
+      no('BAD_USER_INPUT', 'This conference does not offer that session format')
     // The site lets a draft hold topics the conference does not offer.
     const ok = new Set([...strs(conf?.topicIds), ...cur.topicIds])
     if (!(input.topicIds ?? []).every((t) => ok.has(t)))
