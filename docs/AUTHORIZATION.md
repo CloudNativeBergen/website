@@ -576,30 +576,67 @@ answer is enforced. The comparison only logs one JSON line with `event`,
 `outcome`, `orgId` and `speakerId` (`logShadow` in
 `src/lib/authz/live-organizer.ts`):
 
-| Event                   | Outcome           | Meaning                                                                       |
-| ----------------------- | ----------------- | ----------------------------------------------------------------------------- |
-| `authz.shadow.mismatch` | `sanity_only`     | Organizer in Sanity, not owner or admin in identity: would lose access        |
-| `authz.shadow.mismatch` | `identity_only`   | Owner or admin in identity, not organizer in Sanity: would gain access        |
-| `authz.shadow.compared` | `match`           | Organizer in both                                                             |
-| `authz.shadow.compared` | `no_konf_sign_in` | Organizer in Sanity without a Konf sign-in: refused after a switch until then |
-| `authz.shadow.compared` | `unknown`         | Organizer in Sanity, but the identity role could not be read                  |
+| Event                   | Outcome              | Meaning                                                                                         |
+| ----------------------- | -------------------- | ----------------------------------------------------------------------------------------------- |
+| `authz.shadow.mismatch` | `sanity_only`        | Organizer in Sanity, not owner or admin in identity: would lose access                          |
+| `authz.shadow.mismatch` | `identity_only`      | Owner or admin in identity, not organizer in Sanity: would gain access                          |
+| `authz.shadow.compared` | `match`              | Organizer in both                                                                               |
+| `authz.shadow.compared` | `no_konf_sign_in`    | Organizer in Sanity without a Konf sign-in: refused after a switch until then                   |
+| `authz.shadow.compared` | `person_not_matched` | The role belongs to a Konf session that is not matched to this speaker, so nothing was compared |
+| `authz.shadow.compared` | `unknown`            | The identity role, or whose Konf session it is, could not be read                               |
 
-Nothing is logged for anyone else, when Sanity could not be read, for a switched
-org, in development and preview builds, or with `KONF_API_DISABLED=1`. Each server
-instance logs the same speaker, org and outcome at most once an hour, so count
-distinct speakers, not lines.
+The site session names the speaker, and the Konf session cookie names whose role
+identity gives. They are separate cookies. `match`, `sanity_only` and
+`identity_only` are logged only when both are the same person: the Konf sign-in
+itself made the site session, or `isSpeaker` in
+`src/lib/auth/identity-speaker.ts` matches the Konf session to the speaker. That
+check runs after the response, so the request does not wait for it.
+`person_not_matched` does not say why: the Konf session can belong to another
+person, to nobody the site knows, or to someone who fits several speakers, or it
+can have ended.
+
+Nothing is logged:
+
+- for a speaker who is not an organizer in Sanity, unless identity says owner or
+  admin. If the identity role could not be read, a possible `identity_only` is
+  missed; the preflight finds it;
+- when Sanity could not be read;
+- when the gateway cannot answer and this instance has not read the host as "not
+  switched" in the last 10 minutes. `/admin` is then refused, with an
+  `[authz-deny]` line;
+- when the request org is unresolved, or the directory and Sanity hold the host
+  for different orgs (also `[authz-deny]`);
+- for a switched org, or by an instance that has seen the switch;
+- in development and preview builds, or with `KONF_API_DISABLED=1`;
+- when the server stops before the check after the response is done.
+
+Each server instance logs the same speaker, org and outcome at most once an hour,
+and checks a Konf session at most once an hour for each of them. Count distinct
+speakers, not lines.
+
+Before the week starts, confirm that the site's logs are kept, and can be
+searched, for the whole period. If they are not, the week cannot be judged.
 
 An org has a clean week when all of this holds for seven days in a row:
 
 - No `authz.shadow.mismatch`, except short-lived ones that are each explained: a
   role changed in both places within the last minute, or a new Sanity organizer
   whom the hourly member sync has not granted yet.
-- At least one `match`. No lines at all proves nothing.
-- Every speaker with `no_konf_sign_in` also has a `match` that week, or is on the
-  owner's list of accepted organizers (#2309).
+- At least one `match` on every day. A day without one proves nothing and does not
+  count, also when no organizer visited the site: the seven days start again.
+- No unexplained `[authz-deny]` for the org's hosts.
+- Every speaker with `no_konf_sign_in` also has a `match` that week, or is an
+  accepted organizer (see below).
+- Every `person_not_matched` is explained. It is never evidence of agreement: an
+  organizer in Sanity with this outcome also needs a `match` that week, or is an
+  accepted organizer.
 - `unknown` is rare, and nobody has only `unknown`.
 - The preflight shows no access drift except the accepted organizers. It also
   covers organizers who did not visit the site that week; the log does not.
+
+Accepted organizers are those on the owner's list, which depends on #2309. Until
+that is in place the switch refuses any access drift, and the preflight cannot
+tell accepted drift from new drift, so there are no exceptions.
 
 A clean week says nothing about the platform operator check, conversations and
 travel claims of another org, code that reads `organizers[]` directly, who

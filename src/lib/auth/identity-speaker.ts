@@ -62,7 +62,12 @@ export async function identityJwtForSpeaker(
   return same ? jwt : null
 }
 
-function isSpeaker(token: string, speakerId: string): Promise<boolean> {
+/**
+ * Whether the identity session `token` is matched to `speakerId`. False means
+ * not matched: another person, no speaker, several, or an ended session.
+ * Rejects when it cannot be read.
+ */
+export function isSpeaker(token: string, speakerId: string): Promise<boolean> {
   const key = `${speakerId} ${token}`
   const hit = memo.get(key)
   if (hit && Date.now() - hit.at < TTL_MS) return hit.same

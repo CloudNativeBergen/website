@@ -2,8 +2,10 @@ import 'server-only'
 import type { Session } from 'next-auth'
 import { cookies } from 'next/headers'
 import { IDENTITY_SESSION_COOKIE } from '@/lib/auth/identity-cookie'
+import { isSpeaker } from '@/lib/auth/identity-speaker'
 import { clientReadUncached } from '@/lib/sanity/client'
 import { requestDomain } from '@/lib/conference/request-domain'
+import { runAfterResponse } from '@/server/runAfterResponse'
 import {
   asksByOrgId,
   type OrgAuthority,
@@ -73,10 +75,10 @@ export async function withLiveOrganizerRights<S extends Session | null>(
   const speaker = session?.speaker
   if (!session || !speaker?._id) return session
   let rights: Rights
-  let shadowFor: string | undefined
+  let shadowFor: ShadowFor | undefined
   try {
     rights = await rightsFor(speaker._id)
-    shadowFor = speaker._id
+    shadowFor = { speakerId: speaker._id, konfSession: !!session.identity }
   } catch (error) {
     const good = lastGood.get(speaker._id)
     if (good && Date.now() - good.at < GRACE_MS) {
@@ -106,6 +108,13 @@ const lastUnswitched = new Map<string, { at: number; orgId: string }>()
 
 /** What identity says while Sanity decides; null = it could not be read. */
 type Shadow = { orgId: string; identity: OrgAuthority | null }
+
+/**
+ * Who to compare. `konfSession`: identitySession() made this session from the
+ * request's Konf cookie, the one `orgAuthority` asks with, so the role is this
+ * speaker's. Any other session names its speaker apart from that cookie.
+ */
+type ShadowFor = { speakerId: string; konfSession: boolean }
 
 type Source =
   | { source: 'sanity'; shadow?: Shadow }
@@ -169,11 +178,10 @@ async function readSource(host: string): Promise<Source> {
     if (a.identitySource) {
       return { source: 'identity', admin: a.admin, signedIn: a.signedIn }
     }
-    // A remembered answer older than a seen switch does not count here.
-    if (!switchedSince(a.askedAt, host, a.orgId)) {
-      if (lastUnswitched.size > 1000) lastUnswitched.clear()
-      lastUnswitched.set(host, { at: Date.now(), orgId: a.orgId })
-    }
+    // A remembered answer older than a seen switch: no grace, no comparison.
+    if (switchedSince(a.askedAt, host, a.orgId)) return { source: 'sanity' }
+    if (lastUnswitched.size > 1000) lastUnswitched.clear()
+    lastUnswitched.set(host, { at: Date.now(), orgId: a.orgId })
     return { source: 'sanity', shadow: { orgId: a.orgId, identity: a } }
   } catch (error) {
     const seen = lastUnswitched.get(host)
@@ -201,32 +209,68 @@ export async function requestMemberSource(): Promise<Source['source']> {
 }
 
 const SHADOW_REPEAT_MS = 60 * 60_000
+// Keys may hold a session token: never log them.
 const shadowLogged = new Map<string, number>()
+
+/** The Konf session token of this request; undefined also if unreadable. */
+async function konfToken(): Promise<string | undefined> {
+  try {
+    return (await cookies()).get(IDENTITY_SESSION_COOKIE)?.value
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * Shadow mode (#2108): logs what a switch to identity would change for this
  * speaker in the request org. Only logs; Sanity's answer stands. Ids only.
+ * Never throws. A role counts only when the Konf session is this speaker's;
+ * that is looked up after the response, so the request does not wait for it.
  */
-function logShadow(speakerId: string, rights: Rights, shadow: Shadow): void {
-  const { orgId, identity } = shadow
+async function logShadow(
+  { speakerId, konfSession }: ShadowFor,
+  rights: Rights,
+  { orgId, identity }: Shadow,
+): Promise<void> {
   const organizer = rights.organizerOrgIds.includes(orgId)
   if (!organizer && !identity?.admin) return
   let outcome: string
+  let compared = false
   if (!identity || identity.roleUnknown) outcome = 'unknown'
-  else if (identity.admin) outcome = organizer ? 'match' : 'identity_only'
-  else outcome = identity.signedIn ? 'sanity_only' : 'no_konf_sign_in'
+  else if (!identity.signedIn) outcome = 'no_konf_sign_in'
+  else {
+    compared = true
+    if (identity.admin) outcome = organizer ? 'match' : 'identity_only'
+    else outcome = 'sanity_only'
+  }
+  // Read here: a server component may not read cookies after the response.
+  const token = compared ? await konfToken() : undefined
 
-  // Per outcome, so a changed one is logged at once.
-  const key = `${speakerId} ${orgId} ${outcome}`
+  // Per outcome, so a changed one is logged at once. Per session where a role
+  // was compared, so a new sign-in is checked again. Set before the lookup, so
+  // parallel requests share one.
+  const key = `${speakerId} ${orgId} ${outcome} ${token ?? ''}`
   if (Date.now() - (shadowLogged.get(key) ?? -Infinity) < SHADOW_REPEAT_MS)
     return
   if (shadowLogged.size > 1000) shadowLogged.clear()
   shadowLogged.set(key, Date.now())
-  const mismatch = outcome === 'sanity_only' || outcome === 'identity_only'
-  const event = `authz.shadow.${mismatch ? 'mismatch' : 'compared'}`
-  const line = JSON.stringify({ event, outcome, orgId, speakerId })
-  if (mismatch) console.warn(line)
-  else console.log(line)
+
+  const log = (outcome: string) => {
+    const mismatch = outcome === 'sanity_only' || outcome === 'identity_only'
+    const event = `authz.shadow.${mismatch ? 'mismatch' : 'compared'}`
+    const line = JSON.stringify({ event, outcome, orgId, speakerId })
+    if (mismatch) console.warn(line)
+    else console.log(line)
+  }
+  if (!compared || konfSession) return log(outcome)
+  if (!token) return log('unknown')
+  runAfterResponse(async () => {
+    try {
+      log((await isSpeaker(token, speakerId)) ? outcome : 'person_not_matched')
+    } catch {
+      log('unknown')
+    }
+  })
 }
 
 /**
@@ -235,12 +279,12 @@ function logShadow(speakerId: string, rights: Rights, shadow: Shadow): void {
  * no longer counts for it. In production other orgs are untouched. If identity cannot be read, the request org is withheld (fail
  * closed). If the org itself cannot be resolved, there is nothing to withhold
  * by id, so every org is: a later read in the same request may succeed, and
- * would then find the Sanity claim. `shadowFor` is the speaker to compare for,
+ * would then find the Sanity claim. `shadowFor` is who to compare,
  * given only when `rights` is a successful Sanity read.
  */
 async function identitySource(
   rights: Rights,
-  shadowFor?: string,
+  shadowFor?: ShadowFor,
 ): Promise<Rights & { adminDenyReason?: 'unavailable' | 'konf_sign_in' }> {
   let host: string
   try {
@@ -259,7 +303,7 @@ async function identitySource(
   const a = await readSource(host)
   if (asksByOrgId()) rights = await unswitchedOnly(rights)
   if (a.source === 'sanity') {
-    if (shadowFor && a.shadow) logShadow(shadowFor, rights, a.shadow)
+    if (shadowFor && a.shadow) await logShadow(shadowFor, rights, a.shadow)
     return rights
   }
   const orgId = await resolveCurrentOrgId()

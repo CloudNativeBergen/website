@@ -40,10 +40,30 @@ const h = vi.hoisted(() => ({
   // The request org in Sanity; null = the lookup failed.
   org: 'org-A' as string | null,
   identitySession: vi.fn(),
+  // #2108: the speakers a Konf session is matched to, by its token; null = the
+  // lookup fails. `lookupGate` holds the lookup back.
+  konfSpeakers: new Map<string, string[] | null>(),
+  lookupGate: null as Promise<void> | null,
+  lookups: 0,
+  cookiesFail: false,
+  // Work handed to after(), run by `respond()`; or after() throws.
+  afterThrows: false,
+  deferred: [] as (() => Promise<void>)[],
+}))
+vi.mock('next/server', async (orig) => ({
+  ...(await orig<object>()),
+  after: (task: () => Promise<void>) => {
+    if (h.afterThrows) throw new Error('outside a request scope')
+    h.deferred.push(task)
+  },
 }))
 vi.mock('next/headers', async (orig) => ({
   ...(await orig<object>()),
-  cookies: async () => ({ get: () => (h.jwt ? { value: h.jwt } : undefined) }),
+  cookies: async () => {
+    // Fails once the gateway has been asked: only the comparison reads then.
+    if (h.cookiesFail && h.gatewayReads) throw new Error('no cookies here')
+    return { get: () => (h.jwt ? { value: h.jwt } : undefined) }
+  },
 }))
 vi.mock('@/lib/conference/request-domain', () => ({
   requestDomain: async () => h.host,
@@ -99,7 +119,16 @@ vi.mock('@/lib/sanity/client', async (orig) => {
     ...real,
     clientReadUncached: {
       ...real.clientReadUncached,
-      fetch: async (query: string, params: { id?: string }) => {
+      fetch: async (
+        query: string,
+        params: { id?: string; providers?: string[] },
+      ) => {
+        if (query.includes('providers[@ in $providers]')) {
+          const [account] = params.providers!
+          return (h.konfSpeakers.get(account.replace('github:', '')) ?? []).map(
+            (_id) => ({ _id, providers: [account] }),
+          )
+        }
         if (!query.includes('"organizerOrgIds"')) return []
         h.rightsReads++
         const orgs = h.rights.get(params.id!)
@@ -170,6 +199,12 @@ beforeEach(() => {
   h.identitySource = false
   h.jwt = null
   h.roles.clear()
+  h.konfSpeakers.clear()
+  h.lookupGate = null
+  h.lookups = 0
+  h.cookiesFail = false
+  h.afterThrows = false
+  h.deferred = []
   h.gatewayDown = false
   h.gatewayReads = 0
   h.asked = null
@@ -188,6 +223,17 @@ beforeEach(() => {
     if (String(url) === 'https://identity.test/api/auth/token') {
       if (!h.tokenStatus) throw new DOMException('timeout', 'TimeoutError')
       return Response.json({ token: h.jwt }, { status: h.tokenStatus })
+    }
+    if (String(url).startsWith('https://identity.test/api/auth/')) {
+      const bearer = new Headers(init?.headers).get('authorization')
+      const session = bearer!.replace('Bearer ', '')
+      if (String(url).endsWith('/list-accounts'))
+        return Response.json([{ providerId: 'github', accountId: session }])
+      h.lookups++
+      await h.lookupGate
+      if (h.konfSpeakers.get(session) === null)
+        return new Response('', { status: 503 })
+      return Response.json({ user: {} })
     }
     const body = JSON.parse(String(init?.body))
     if (body.query.includes('identityRoleSource')) {
@@ -393,15 +439,21 @@ async function adminCode(): Promise<string> {
   }
 }
 
+/** Ends the response: runs what was handed to after(). */
+async function respond(): Promise<void> {
+  for (const task of h.deferred.splice(0)) await task()
+}
+
 /** Every shadow comparison logged so far, mismatches included (#2108). */
-function shadowLines(): Record<string, string>[] {
+async function shadowLines(): Promise<Record<string, string>[]> {
+  await respond()
   return [console.log, console.warn]
     .flatMap((log) => vi.mocked(log).mock.calls)
     .map(([line]) => String(line))
     .filter((line) => line.includes('authz.shadow'))
     .map((line) => JSON.parse(line))
 }
-const shadowOutcomes = () => shadowLines().map((l) => l.outcome)
+const shadowOutcomes = async () => (await shadowLines()).map((l) => l.outcome)
 
 describe('identity as the member source (#2101)', () => {
   beforeEach(() => {
@@ -422,9 +474,10 @@ describe('identity as the member source (#2101)', () => {
       clearOrgAuthorityMemo()
       h.rights.set('sp-i', [...sanity])
       h.jwt = 'jwt-i'
+      h.konfSpeakers.set('jwt-i', ['sp-i'])
       h.roles.set('jwt-i', identityRole)
       expect(await adminCode()).toBe(want)
-      expect(shadowOutcomes()).toEqual(logged)
+      expect(await shadowOutcomes()).toEqual(logged)
     }
     expect(h.gatewayReads).toBeGreaterThan(0) // identity was asked, and ignored
   })
@@ -812,13 +865,18 @@ describe('identity as the member source (#2101)', () => {
 })
 
 describe('shadow mode (#2108)', () => {
+  // A new token per test: the person check remembers its answers.
+  let jwt = ''
+  let n = 0
   // A Sanity organizer who is signed in with Konf and an identity admin.
   beforeEach(() => {
     h.host = 'localhost'
     h.auth.mockResolvedValue(token('sp-s'))
     h.rights.set('sp-s', ['org-A'])
-    h.jwt = 'jwt-s'
-    h.roles.set('jwt-s', 'admin')
+    jwt = `jwt-s${++n}`
+    h.jwt = jwt
+    h.konfSpeakers.set(jwt, ['sp-s'])
+    h.roles.set(jwt, 'admin')
   })
   afterEach(() => {
     vi.unstubAllEnvs()
@@ -826,22 +884,24 @@ describe('shadow mode (#2108)', () => {
 
   it('logs ids and the outcome, and nothing else', async () => {
     expect(await adminCode()).toBe('OK')
+    await respond()
     expect(console.log).toHaveBeenCalledWith(
       '{"event":"authz.shadow.compared","outcome":"match","orgId":"org-A","speakerId":"sp-s"}',
     )
-    h.roles.set('jwt-s', 'member')
+    h.roles.set(jwt, 'member')
     vi.advanceTimersByTime(61_000)
     expect(await adminCode()).toBe('OK')
+    await respond()
     expect(console.warn).toHaveBeenCalledWith(
       '{"event":"authz.shadow.mismatch","outcome":"sanity_only","orgId":"org-A","speakerId":"sp-s"}',
     )
-    expect(shadowLines()).toHaveLength(2)
+    expect(await shadowLines()).toHaveLength(2)
   })
 
   it('a Sanity organizer who is a plain member in identity would lose access', async () => {
-    h.roles.set('jwt-s', 'member')
+    h.roles.set(jwt, 'member')
     expect(await adminCode()).toBe('OK')
-    expect(shadowLines()).toEqual([
+    expect(await shadowLines()).toEqual([
       {
         event: 'authz.shadow.mismatch',
         outcome: 'sanity_only',
@@ -854,7 +914,7 @@ describe('shadow mode (#2108)', () => {
   it('an identity admin outside Sanity would gain access, and has none now', async () => {
     h.rights.set('sp-s', [])
     expect(await adminCode()).toBe('FORBIDDEN')
-    expect(shadowLines()).toEqual([
+    expect(await shadowLines()).toEqual([
       {
         event: 'authz.shadow.mismatch',
         outcome: 'identity_only',
@@ -870,7 +930,7 @@ describe('shadow mode (#2108)', () => {
   ])('%s is counted apart, not as a mismatch', async (_, arrange) => {
     arrange()
     expect(await adminCode()).toBe('OK')
-    expect(shadowLines()).toEqual([
+    expect(await shadowLines()).toEqual([
       {
         event: 'authz.shadow.compared',
         outcome: 'no_konf_sign_in',
@@ -886,7 +946,7 @@ describe('shadow mode (#2108)', () => {
   ])('a token call that %s is unknown, not signed out', async (_, status) => {
     h.tokenStatus = status
     expect(await adminCode()).toBe('OK')
-    expect(shadowLines()).toEqual([
+    expect(await shadowLines()).toEqual([
       {
         event: 'authz.shadow.compared',
         outcome: 'unknown',
@@ -898,17 +958,18 @@ describe('shadow mode (#2108)', () => {
 
   it('the grace after a gateway failure is unknown, not a comparison', async () => {
     expect(await adminCode()).toBe('OK')
+    await respond()
     h.gatewayDown = true
     vi.advanceTimersByTime(5 * 60_000)
     expect(await adminCode()).toBe('OK')
-    expect(shadowOutcomes()).toEqual(['match', 'unknown'])
+    expect(await shadowOutcomes()).toEqual(['match', 'unknown'])
   })
 
   it('a failed Sanity read without a recent good one compares nothing', async () => {
     h.rights.set('sp-s', null)
     expect(await adminCode()).toBe('FORBIDDEN')
     expect(h.gatewayReads).toBe(1)
-    expect(shadowLines()).toEqual([])
+    expect(await shadowLines()).toEqual([])
   })
 
   it('a failed Sanity read with a recent good one compares nothing', async () => {
@@ -919,22 +980,22 @@ describe('shadow mode (#2108)', () => {
     vi.advanceTimersByTime(61_000)
     expect(await adminCode()).toBe('OK')
     expect(h.gatewayReads).toBe(1)
-    expect(shadowLines()).toEqual([])
+    expect(await shadowLines()).toEqual([])
   })
 
   it("a claim for another org says nothing on this org's host", async () => {
     h.rights.set('sp-s', ['org-B'])
-    h.roles.set('jwt-s', 'member')
+    h.roles.set(jwt, 'member')
     expect(await adminCode()).toBe('FORBIDDEN')
     expect(h.gatewayReads).toBe(1)
-    expect(shadowLines()).toEqual([])
+    expect(await shadowLines()).toEqual([])
   })
 
   it('a host the directory holds for another org is not compared', async () => {
     h.rights.set('sp-s', ['org-A', 'org-B'])
     h.directoryOrg = 'org-B'
     expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
-    expect(shadowLines()).toEqual([])
+    expect(await shadowLines()).toEqual([])
   })
 
   it.each([
@@ -942,18 +1003,18 @@ describe('shadow mode (#2108)', () => {
     ['with a failed token call', 503],
   ])('an ordinary speaker %s is not logged', async (_, status) => {
     h.rights.set('sp-s', [])
-    h.roles.set('jwt-s', null)
+    h.roles.set(jwt, null)
     h.tokenStatus = status
     expect(await adminCode()).toBe('FORBIDDEN')
     expect(h.gatewayReads).toBe(1)
-    expect(shadowLines()).toEqual([])
+    expect(await shadowLines()).toEqual([])
   })
 
   it('a switched org is not compared', async () => {
     h.identitySource = true
-    h.roles.set('jwt-s', 'member')
+    h.roles.set(jwt, 'member')
     expect(await adminCode()).toBe('FORBIDDEN')
-    expect(shadowLines()).toEqual([])
+    expect(await shadowLines()).toEqual([])
   })
 
   it.each([
@@ -964,7 +1025,7 @@ describe('shadow mode (#2108)', () => {
     for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
     expect(await adminCode()).toBe('OK')
     expect(h.gatewayReads).toBe(0)
-    expect(shadowLines()).toEqual([])
+    expect(await shadowLines()).toEqual([])
   })
 
   it('repeats an outcome once an hour', async () => {
@@ -972,18 +1033,18 @@ describe('shadow mode (#2108)', () => {
     await getAuthSession()
     vi.advanceTimersByTime(59 * 60_000)
     await getAuthSession()
-    expect(shadowOutcomes()).toEqual(['match'])
+    expect(await shadowOutcomes()).toEqual(['match'])
     vi.advanceTimersByTime(60_000)
     await getAuthSession()
-    expect(shadowOutcomes()).toEqual(['match', 'match'])
+    expect(await shadowOutcomes()).toEqual(['match', 'match'])
   })
 
   it('logs a changed outcome at once', async () => {
     await getAuthSession()
-    h.roles.set('jwt-s', 'member')
+    h.roles.set(jwt, 'member')
     vi.advanceTimersByTime(61_000)
     await getAuthSession()
-    expect(shadowOutcomes()).toEqual(['match', 'sanity_only'])
+    expect(await shadowOutcomes()).toEqual(['match', 'sanity_only'])
   })
 
   it('forgets what it logged above 1000 entries', async () => {
@@ -991,22 +1052,142 @@ describe('shadow mode (#2108)', () => {
       h.auth.mockResolvedValue(token(`sp-${i}`))
       h.rights.set(`sp-${i}`, ['org-A'])
       await getAuthSession()
+      await respond()
     }
     h.auth.mockResolvedValue(token('sp-0'))
     await getAuthSession()
-    expect(shadowLines().filter((l) => l.speakerId === 'sp-0')).toHaveLength(2)
+    expect(
+      (await shadowLines()).filter((l) => l.speakerId === 'sp-0'),
+    ).toHaveLength(2)
   })
 
-  it('asks nothing more than the decision already did', async () => {
-    for (let i = 0; i < 3; i++) expect(await adminCode()).toBe('OK')
-    expect(shadowOutcomes()).toEqual(['match'])
-    expect(
-      vi.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url)),
-    ).toEqual([
+  it('asks nothing more before the response, and one person check after', async () => {
+    const asked = () =>
+      vi.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url))
+    const decision = [
       'https://identity.test/api/auth/token',
       'https://gateway.test/graphql',
+    ]
+    for (let i = 0; i < 3; i++) expect(await adminCode()).toBe('OK')
+    expect(asked()).toEqual(decision)
+    expect(await shadowOutcomes()).toEqual(['match'])
+    expect(asked()).toEqual([
+      ...decision,
+      'https://identity.test/api/auth/get-session',
+      'https://identity.test/api/auth/list-accounts',
     ])
     expect(h.rightsReads).toBe(1)
+  })
+
+  it.each([
+    ['match', ['org-A'], 'admin', 'OK'],
+    ['sanity_only', ['org-A'], 'member', 'OK'],
+    ['identity_only', [], 'admin', 'FORBIDDEN'],
+  ])(
+    "another person's Konf session is not a %s",
+    async (_, orgs, role, access) => {
+      h.rights.set('sp-s', orgs)
+      h.roles.set(jwt, role)
+      h.konfSpeakers.set(jwt, ['sp-other'])
+      expect(await adminCode()).toBe(access)
+      expect(await shadowLines()).toEqual([
+        {
+          event: 'authz.shadow.compared',
+          outcome: 'person_not_matched',
+          orgId: 'org-A',
+          speakerId: 'sp-s',
+        },
+      ])
+    },
+  )
+
+  it.each([
+    ['match', ['org-A'], 'admin'],
+    ['sanity_only', ['org-A'], 'member'],
+    ['identity_only', [], 'admin'],
+  ])('a failed person check is unknown, not a %s', async (_, orgs, role) => {
+    h.rights.set('sp-s', orgs)
+    h.roles.set(jwt, role)
+    h.konfSpeakers.set(jwt, null)
+    await getAuthSession()
+    expect(await shadowOutcomes()).toEqual(['unknown'])
+  })
+
+  it('a cookie that cannot be read again is unknown, and refuses nobody', async () => {
+    h.cookiesFail = true
+    expect(await adminCode()).toBe('OK')
+    expect(await shadowOutcomes()).toEqual(['unknown'])
+    expect(h.lookups).toBe(0)
+  })
+
+  it.each([
+    ['with after()', false],
+    ['without after()', true],
+  ])(
+    'a slow person check does not delay the request, %s',
+    async (_, throws) => {
+      h.afterThrows = throws
+      let open = () => {}
+      h.lookupGate = new Promise((resolve) => (open = resolve))
+      expect(await adminCode()).toBe('OK') // hangs if the request waits
+      expect(h.lookups).toBe(throws ? 1 : 0)
+      const logged = () =>
+        vi
+          .mocked(console.log)
+          .mock.calls.filter(([l]) => String(l).includes('authz.shadow'))
+      expect(logged()).toEqual([])
+      open()
+      await respond()
+      await vi.waitFor(() => expect(logged()).toHaveLength(1))
+      expect(await shadowOutcomes()).toEqual(['match'])
+    },
+  )
+
+  it('a new Konf session in the same hour is checked again', async () => {
+    await getAuthSession()
+    expect(await shadowOutcomes()).toEqual(['match'])
+    h.jwt = `${jwt}-new`
+    h.roles.set(h.jwt, 'admin')
+    h.konfSpeakers.set(h.jwt, ['sp-other'])
+    await getAuthSession()
+    expect(await shadowOutcomes()).toEqual(['match', 'person_not_matched'])
+  })
+
+  it('checks a session once an hour, also when the check fails', async () => {
+    h.konfSpeakers.set(jwt, null)
+    for (let i = 0; i < 3; i++) {
+      await getAuthSession()
+      await respond()
+      vi.advanceTimersByTime(19 * 60_000)
+    }
+    expect(h.lookups).toBe(1)
+    vi.advanceTimersByTime(3 * 60_000)
+    await getAuthSession()
+    expect(await shadowOutcomes()).toEqual(['unknown', 'unknown'])
+    expect(h.lookups).toBe(2)
+  })
+
+  it('a session made by the Konf sign-in needs no person check', async () => {
+    h.auth.mockResolvedValue(null)
+    h.identitySession.mockResolvedValue({ ...token('sp-s'), identity: true })
+    expect(await adminCode()).toBe('OK')
+    expect(await shadowOutcomes()).toEqual(['match'])
+    expect(h.lookups).toBe(0)
+  })
+
+  it.each([
+    ['is compared', false, ['match']],
+    ['older than a seen switch is not compared', true, []],
+  ])('a remembered "not switched" %s', async (_, switched, logged) => {
+    expect(await requestMemberSource()).toBe('sanity') // remembered, not logged
+    vi.advanceTimersByTime(10_000)
+    h.identitySource = switched
+    h.jwt = `${jwt}-visitor`
+    expect(await requestMemberSource()).toBe(switched ? 'identity' : 'sanity')
+    h.jwt = jwt
+    expect(await adminCode()).toBe('OK')
+    expect(h.gatewayReads).toBe(2)
+    expect(await shadowOutcomes()).toEqual(logged)
   })
 })
 
