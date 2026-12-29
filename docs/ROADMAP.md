@@ -26,7 +26,7 @@ Migration work paused around 2026-11-10 and restarted on 2026-12-29 with the pla
 ## Work streams
 
 ```text
-A Access      #2128 -> 1 week without drift -> switch orgs
+A Access      Workers part of #2128 -> production deploy -> #2128 (site) -> 1 week without drift -> switch orgs
                 |        #2108 -> 1 week shadow -> #2110 reviewer roles --+
                 +-> E API clients #2115 -> MCP, konfctl                   |
 B CFP         #2120 + #2156 -> #2302 API gaps -> speaker editor #2210 -> #2079 organizer review
@@ -39,15 +39,15 @@ G Retire Sanity for structured data: needs A, B, D and F
 
 A, B, C and D run in parallel. E starts when #2128 merges, because both change identity and `packages/tenancy/src/authz.ts`. F fills a free lane.
 
-| Stream                 | Now                                      | Next                                                               | Waiting for                                          | Milestones         |
-| ---------------------- | ---------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- | ------------------ |
-| A. Access              | #2128: refresh, then security review     | #2108 during the drift week, then #2110                            | Identity login on for each organization              | Platform 7         |
-| B. CFP                 | #2120 and #2156                          | #2302, then submit, edit and withdraw together (#2210), then #2079 | Secrets for `konf-notifications`                     | Platform 8, 9      |
-| C. Onboarding, revenue | #2119                                    | Next edition, #2179, #2254, then checkout (#2129)                  | Dates for the next edition; Stripe keys for checkout | Platform 3, 10, 14 |
-| D. Operations          | Recheck domain records before the switch | Uptime and Sanity-fallback alerts (#1895)                          | The owner sets the domain flag; Workers Paid         | Platform 4, 5, 12  |
-| E. API clients         | Not started                              | #2115, then MCP and konfctl                                        | #2128                                                | Platform 11        |
-| F. Data                | Not started                              | Settings phase 4, #2091, #1868                                     | A free lane                                          | Platform 2, 13     |
-| G. Retire Sanity       | Not started                              | Remove remaining structured reads and writes                       | A, B, D and F                                        | Platform 13        |
+| Stream                 | Now                                                                    | Next                                                               | Waiting for                                          | Milestones         |
+| ---------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- | ------------------ |
+| A. Access              | #2128: split so the Workers ship before the site, then security review | #2108 during the drift week, then #2110                            | Identity login on for each organization              | Platform 7         |
+| B. CFP                 | #2120 and #2156                                                        | #2302, then submit, edit and withdraw together (#2210), then #2079 | Secrets for `konf-notifications`                     | Platform 8, 9      |
+| C. Onboarding, revenue | #2119                                                                  | Next edition, #2179, #2254, then checkout (#2129)                  | Dates for the next edition; Stripe keys for checkout | Platform 3, 10, 14 |
+| D. Operations          | Recheck domain records before the switch                               | Uptime and Sanity-fallback alerts (#1895)                          | The owner sets the domain flag; Workers Paid         | Platform 4, 5, 12  |
+| E. API clients         | Not started                                                            | #2115, then MCP and konfctl                                        | #2128                                                | Platform 11        |
+| F. Data                | Not started                                                            | Settings phase 4, #2091, #1868                                     | A free lane                                          | Platform 2, 13     |
+| G. Retire Sanity       | Not started                                                            | Remove remaining structured reads and writes                       | A, B, D and F                                        | Platform 13        |
 
 ### Where the streams meet
 
