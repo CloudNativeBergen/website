@@ -337,8 +337,8 @@ was.
 `<slug>-<year>.konf.run` (permanent). Both are a single label under the suffix,
 which is what the existing wildcard certificate covers.
 
-Taking a next edition live has no supported undo. See "Taking a draft live" in
-docs/EDITION_LIFECYCLE.md §2 first (#2308).
+Taking a next edition live has no supported undo. Follow
+[EDITION_GO_LIVE_RUNBOOK.md](./EDITION_GO_LIVE_RUNBOOK.md) (#2308).
 
 **Verify:** open both. `konf.run` is delegated to Vercel DNS
 (`ns1/ns2.vercel-dns.com`), and the wildcard is already attached — verified
