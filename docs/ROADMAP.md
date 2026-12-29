@@ -31,7 +31,7 @@ Migration work paused around 2026-11-10 and restarted on 2026-12-29 with the pla
 A Access      #2314 role source -> #2128 (site) -> 1 week without drift -> switch orgs
                 |        #2108 -> 1 week shadow -> #2110 reviewer roles --+
                 +-> E API clients #2115 -> MCP, konfctl                   |
-B CFP         #2302 API gaps -> push #2220 -> speaker editor #2210 -> #2079 organizer review
+B CFP         #2120 (erasure #2304) -> #2302 API gaps -> push #2220 -> speaker editor #2210 -> #2079 organizer review
 C Onboarding  2027 draft -> go-live #2308 -> 2027 CFP (late January)
               #2179 -> self-serve sign-up
               Stripe keys -> #2129 checkout
@@ -42,15 +42,15 @@ G Retire Sanity for structured data: needs A, B, D and F
 
 A, B, C and D run in parallel. E starts when #2128 merges, because both change identity and `packages/tenancy/src/authz.ts`. F fills a free lane.
 
-| Stream                 | Now                                                                    | Next                                                               | Waiting for                                          | Milestones         |
-| ---------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------- | ------------------ |
-| A. Access              | #2314, then #2128 | #2108 during the drift week, then #2110                            | Identity login on for each organization              | Platform 7         |
-| B. CFP                 | #2302                                                        | #2220, then submit, edit and withdraw together (#2210), then #2079 | One contract PR at a time; secrets for `konf-notifications`                     | Platform 8, 9      |
-| C. Onboarding, revenue | 2027 draft and #2308, top priority                                                    | #2312, #2179, #2254, then checkout (#2129)                  | Dates for the next edition; Stripe keys for checkout | Platform 3, 10, 14 |
-| D. Operations          | Uptime and Sanity-fallback alerts (#1895)                              | First cron moves (#1769)                                           | Workers Paid                                         | Platform 4, 5, 12  |
-| E. API clients         | Not started                                                            | #2115, then MCP and konfctl                                        | #2128                                                | Platform 11        |
-| F. Data                | Not started                                                            | Settings phase 4, #2091, #1868                                     | A free lane                                          | Platform 2, 13     |
-| G. Retire Sanity       | Not started                                                            | Remove remaining structured reads and writes                       | A, B, D and F                                        | Platform 13        |
+| Stream                 | Now                                       | Next                                                               | Waiting for                                                 | Milestones         |
+| ---------------------- | ----------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------- | ------------------ |
+| A. Access              | #2314, then #2128                         | #2108 during the drift week, then #2110                            | Identity login on for each organization                     | Platform 7         |
+| B. CFP                 | #2304 (last part of #2120 before #2302)   | #2220, then submit, edit and withdraw together (#2210), then #2079 | One contract PR at a time; secrets for `konf-notifications` | Platform 8, 9      |
+| C. Onboarding, revenue | 2027 draft and #2308, top priority        | #2312, #2179, #2254, then checkout (#2129)                         | Dates for the next edition; Stripe keys for checkout        | Platform 3, 10, 14 |
+| D. Operations          | Uptime and Sanity-fallback alerts (#1895) | First cron moves (#1769)                                           | Workers Paid                                                | Platform 4, 5, 12  |
+| E. API clients         | Not started                               | #2115, then MCP and konfctl                                        | #2128                                                       | Platform 11        |
+| F. Data                | Not started                               | Settings phase 4, #2091, #1868                                     | A free lane                                                 | Platform 2, 13     |
+| G. Retire Sanity       | Not started                               | Remove remaining structured reads and writes                       | A, B, D and F                                               | Platform 13        |
 
 ### Who does what
 
