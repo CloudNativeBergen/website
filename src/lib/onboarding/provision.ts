@@ -1,6 +1,7 @@
 import 'server-only'
 import { createHash } from 'crypto'
 import { revalidateTag } from 'next/cache'
+import type { Transaction } from '@sanity/client'
 import { clientReadUncached, clientWrite } from '@/lib/sanity/client'
 import { generateKey } from '@/lib/sanity/helpers'
 import { DISPLAY_EMAIL_MATCHABLE } from '@/lib/speaker/email'
@@ -142,8 +143,8 @@ export async function findConflictingDomains(
  * provisioning under the same slug outright. So there is never an incumbent
  * edition of this org, and the bare host is always claimed fresh. If some
  * OTHER tenant somehow holds it, that is a collision and is refused below —
- * never stolen. The transfer belongs to the edition-creation path;
- * {@link shouldTakeLatestHost} is the shared rule for it.
+ * never stolen. The transfer happens when a newer edition goes live
+ * (`takeAliasHost` in `@/lib/conference/platformEditionHosts`).
  *
  * ## Coexisting with caller-supplied domains
  *
@@ -241,16 +242,46 @@ function rejectTakenDomains(
  * domain under different slugs collide on this `create`, so only one commits.
  * It only has to outlive the race: once the winner commits, its conference
  * claims the domain and the ordinary read check sees it. So it is never
- * released by hand, and no other path (domain edits, new editions, org
- * erasure) has to know it exists. Expired locks are cleared before each
- * provision and by the daily cleanup cron. Keyed by a hash because a hostname
- * can exceed Sanity's id length and charset.
+ * released by hand, and no other path (domain edits, org erasure) has to know
+ * it exists. New editions take the same locks (#2119). Expired locks are
+ * cleared before each provision and by the daily cleanup cron. Keyed by a hash
+ * because a hostname can exceed Sanity's id length and charset.
  */
 const DOMAIN_LOCK_TTL_MS = 10 * 60 * 1000
 const domainLockId = (domain: string) =>
   `${PROVISIONING_DOMAIN_LOCK_TYPE}.${createHash('sha256')
     .update(normalizeDomain(domain))
     .digest('hex')}`
+
+/**
+ * Stage a {@link domainLockId} lock per domain on `tx`. Clears those domains'
+ * expired locks first, so a domain released since can be claimed again; a
+ * fresh lock is left alone and fails the commit.
+ */
+export async function lockDomains(
+  tx: Transaction,
+  domains: string[],
+): Promise<Transaction> {
+  await clientWrite.delete({
+    // groq-global: platform-internal provisioning lock, keyed by hostname, not tenant-scoped.
+    query: `*[_type == $type && _id in $ids && expiresAt < $now]`,
+    params: {
+      type: PROVISIONING_DOMAIN_LOCK_TYPE,
+      ids: domains.map(domainLockId),
+      now: new Date().toISOString(),
+    },
+  })
+  const expiresAt = new Date(Date.now() + DOMAIN_LOCK_TTL_MS).toISOString()
+  for (const domain of domains) {
+    tx = tx.create({
+      _id: domainLockId(domain),
+      _type: PROVISIONING_DOMAIN_LOCK_TYPE,
+      domain,
+      expiresAt,
+    })
+  }
+  return tx
+}
 
 /** The organization id derived from a slug (#777). */
 const orgIdForSlug = (slug: string) => `organization.${slug}`
@@ -543,30 +574,8 @@ export async function provisionOrganization(
   const speakerId = speaker?._id ?? existingSpeaker!._id
 
   try {
-    // Clear OUR domains' expired locks so a domain released since its last
-    // provision can be claimed again; a fresh lock is left alone and fails the
-    // create below.
-    await clientWrite.delete({
-      // groq-global: platform-internal provisioning lock, keyed by hostname, not tenant-scoped.
-      query: `*[_type == $type && _id in $ids && expiresAt < $now]`,
-      params: {
-        type: PROVISIONING_DOMAIN_LOCK_TYPE,
-        ids: domains.map(domainLockId),
-        now: new Date().toISOString(),
-      },
-    })
     let tx = clientWrite.transaction().create(organization).create(conference)
-    const lockExpiresAt = new Date(
-      Date.now() + DOMAIN_LOCK_TTL_MS,
-    ).toISOString()
-    for (const domain of domains) {
-      tx = tx.create({
-        _id: domainLockId(domain),
-        _type: PROVISIONING_DOMAIN_LOCK_TYPE,
-        domain,
-        expiresAt: lockExpiresAt,
-      })
-    }
+    tx = await lockDomains(tx, domains)
     if (speaker) {
       tx = tx.create(speaker)
     } else if (existingSpeaker) {

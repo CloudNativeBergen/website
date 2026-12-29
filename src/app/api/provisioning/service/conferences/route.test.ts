@@ -19,6 +19,7 @@ vi.mock('jose', async () => {
 vi.mock('next/cache', () => ({ unstable_noStore: () => {} }))
 const createEditionFromSource = vi.fn()
 vi.mock('@/server/routers/conference', () => ({
+  EDITION_HOST_UNAVAILABLE: 'no host',
   createEditionFromSource: (...a: unknown[]) => createEditionFromSource(...a),
 }))
 const fetchSanity = vi.fn()
@@ -110,6 +111,16 @@ describe('POST /api/provisioning/service/conferences', () => {
     })
   })
 
+  it('passes the expected host on, outside the hashed input', async () => {
+    await post()
+    await post(
+      JSON.stringify({ ...JSON.parse(body()), host: 'nova-2028.konf.run' }),
+    )
+    const [without, withHost] = createEditionFromSource.mock.calls
+    expect(withHost[3]).toBe('nova-2028.konf.run')
+    expect(withHost[2].inputHash).toBe(without[2].inputHash)
+  })
+
   it('copyFrom of an own edition clones every family from it', async () => {
     await post(body({ copyFrom: 'conf_2027', domain: 'nova.example' }))
     const [source, input] = createEditionFromSource.mock.calls[0]
@@ -151,6 +162,10 @@ describe('POST /api/provisioning/service/conferences', () => {
         message: 'Already used by another conference: nova.example',
       }),
       'domain_claimed',
+    ],
+    [
+      new TRPCError({ code: 'PRECONDITION_FAILED', message: 'no host' }),
+      'platform_host_unavailable',
     ],
   ])('maps %s to 409 %s', async (error, code) => {
     createEditionFromSource.mockRejectedValue(error)

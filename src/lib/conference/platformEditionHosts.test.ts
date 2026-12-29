@@ -1,11 +1,9 @@
 /**
  * @vitest-environment node
  *
- * The transfer PLAN for the short `<org-slug>` address. The plan is what the
- * caller stages in one transaction, so its two halves — what the new edition
- * claims and what the previous holder releases — are asserted together: a plan
- * that claims without releasing duplicates a globally unique routing claim, and
- * one that releases without claiming loses the address entirely.
+ * The short `<org-slug>` address: creating an edition never claims it, and
+ * going live moves it in one transaction. A half move either duplicates a
+ * globally unique routing claim or loses the address entirely.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 vi.mock('@/lib/conference/konf-api', async (orig) => ({
@@ -13,13 +11,21 @@ vi.mock('@/lib/conference/konf-api', async (orig) => ({
   rolloutFlags: (await import('../../../__tests__/helpers/rolloutFlags'))
     .fakeRolloutFlags,
 }))
+import { evaluate, parse } from 'groq-js'
+import { conferenceTag, domainTag } from '@/lib/cache/tags'
 import { flagTenants } from '../../../__tests__/helpers/rolloutFlags'
 
 vi.mock('server-only', () => ({}))
-vi.mock('next/cache', () => ({ cacheLife: vi.fn(), cacheTag: vi.fn() }))
+const revalidateTag = vi.fn()
+vi.mock('next/cache', () => ({
+  cacheLife: vi.fn(),
+  cacheTag: vi.fn(),
+  revalidateTag: (...a: unknown[]) => revalidateTag(...a),
+}))
 
 interface Holder {
   _id: string
+  _rev?: string
   organization?: { _ref: string } | null
   organizationId: string | null
   startDate: string | null
@@ -29,11 +35,80 @@ interface Holder {
 let holders: Holder[] = []
 
 const fetchMock = vi.fn(async () => holders)
+
+/** A Sanity transaction over `holders`: revision checked, all or nothing. */
+let beforeCommit: () => void = () => {}
+const commits = vi.fn()
+const locks = new Set<string>()
+function transaction() {
+  const staged: ((next: Holder[]) => void)[] = []
+  const tx = {
+    create({ _id }: { _id: string }) {
+      staged.push(() => {
+        if (locks.has(_id)) throw new Error('document already exists')
+        locks.add(_id)
+      })
+      return tx
+    },
+    patch(id: string, fn: (p: unknown) => unknown) {
+      const of = (next: Holder[]) => next.find((h) => h._id === id)!
+      const p = {
+        ifRevisionId(rev: string) {
+          staged.push((next) => {
+            if (of(next)._rev !== rev) throw new Error('revision mismatch')
+          })
+          return p
+        },
+        unset([path]: string[]) {
+          const host = /^domains\[@ == "([^"]+)"\]$/.exec(path)![1]
+          staged.push((next) => {
+            of(next).domains = of(next).domains.filter((d) => d !== host)
+          })
+          return p
+        },
+        setIfMissing: () => p,
+        prepend(_: 'domains', hosts: string[]) {
+          staged.push((next) => {
+            of(next).domains = [...hosts, ...of(next).domains]
+          })
+          return p
+        },
+      }
+      fn(p)
+      return tx
+    },
+    async commit() {
+      beforeCommit()
+      const next = structuredClone(holders)
+      staged.forEach((apply) => apply(next))
+      holders = next
+      commits()
+    },
+  }
+  return tx
+}
 vi.mock('@/lib/sanity/client', () => ({
-  clientReadUncached: { fetch: () => fetchMock() },
+  // The real GROQ over `holders`.
+  clientReadUncached: {
+    fetch: async (query: string, params: Record<string, unknown>) => {
+      const dataset = (await fetchMock()).map((h) => ({
+        ...h,
+        _type: 'conference',
+        organization: h.organizationId ? { _ref: h.organizationId } : null,
+      }))
+      const tree = parse(query, { params })
+      return (await evaluate(tree, { dataset, params })).get()
+    },
+  },
+  clientWrite: { transaction: () => transaction(), delete: async () => ({}) },
+}))
+const sync = vi.fn()
+vi.mock('@/lib/domain-verification', async (orig) => ({
+  ...(await orig<object>()),
+  syncDomainVerifications: async (...a: unknown[]) => sync(...a),
 }))
 
-import { planEditionPlatformHosts } from './platformEditionHosts'
+import { planEditionPlatformHosts, takeAliasHost } from './platformEditionHosts'
 
 const ORG = 'org-cnb'
 
@@ -52,6 +127,8 @@ function plan(
 beforeEach(() => {
   vi.clearAllMocks()
   holders = []
+  locks.clear()
+  beforeCommit = () => {}
   vi.stubEnv('PLATFORM_DOMAIN_SUFFIX', 'konf.run')
 })
 
@@ -61,287 +138,235 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-describe('a first claim (nobody holds the short address)', () => {
-  it('claims both hosts and releases nothing', async () => {
+const edition = (year: number, domains: string[], over = {}): Holder => ({
+  _id: `conference-${year}`,
+  _rev: `rev-${year}`,
+  organization: { _ref: ORG },
+  organizationId: ORG,
+  startDate: `${year}-06-01`,
+  domains,
+  ...over,
+})
+const domainsOf = (id: string) => holders.find((h) => h._id === id)!.domains
+
+describe('creating an edition (#2119)', () => {
+  it('claims its own dated host only, while an older edition holds the short one', async () => {
+    holders = [edition(2025, ['cnb.konf.run', 'cnb-2025.konf.run'])]
     expect(await plan()).toEqual({
-      claim: ['cnb.konf.run', 'cnb-2026.konf.run'],
-      releaseFrom: null,
-      transferring: null,
+      claim: ['cnb-2026.konf.run'],
       conflict: null,
     })
   })
 
-  it('collapses to one host for an undated edition', async () => {
-    expect(await plan({ startDate: null })).toEqual({
-      claim: ['cnb.konf.run'],
-      releaseFrom: null,
-      transferring: null,
+  it('does not claim the short address even when nobody in Sanity holds it', async () => {
+    expect(await plan()).toEqual({
+      claim: ['cnb-2026.konf.run'],
       conflict: null,
     })
   })
-})
 
-describe('a transfer (a previous edition holds the short address)', () => {
-  beforeEach(() => {
+  it('refuses when its permanent host is already held, even by a sibling', async () => {
+    holders = [edition(2026, ['cnb-2026.konf.run'])]
+    expect(await plan({ startDate: '2026-09-01' })).toEqual({
+      claim: [],
+      conflict: 'cnb-2026.konf.run',
+    })
+  })
+
+  it('refuses when another organization holds the short address', async () => {
     holders = [
-      {
-        _id: 'conference-2025',
-        organizationId: ORG,
-        startDate: '2025-06-01',
-        domains: ['cnb.konf.run', 'cnb-2025.konf.run'],
-      },
+      edition(2020, ['cnb.konf.run'], { organizationId: 'org-someone-else' }),
     ]
-  })
-
-  it('claims AND releases — never one without the other', async () => {
-    const result = await plan()
-    expect(result.claim).toContain('cnb.konf.run')
-    expect(result.releaseFrom).toBe('conference-2025')
-    expect(result.transferring).toBe('cnb.konf.run')
-    expect(result.conflict).toBeNull()
-  })
-
-  it('moves ONLY the short address, never the permanent one', async () => {
-    const result = await plan()
-    // The previous edition keeps `cnb-2025.konf.run` forever — that is what
-    // makes retiring it to a static archive safe.
-    expect(result.transferring).not.toBe('cnb-2025.konf.run')
-    expect(result.claim).not.toContain('cnb-2025.konf.run')
-  })
-
-  it('refuses to move it BACKWARDS to an earlier edition', async () => {
-    const result = await plan({ startDate: '2024-06-01' })
-    expect(result.claim).toEqual(['cnb-2024.konf.run'])
-    expect(result.releaseFrom).toBeNull()
-    expect(result.transferring).toBeNull()
-  })
-
-  it('orders two editions in one calendar year by their start dates', async () => {
-    holders = [
-      {
-        _id: 'conference-spring',
-        organizationId: ORG,
-        startDate: '2026-03-01',
-        domains: ['cnb.konf.run', 'cnb-2026.konf.run'],
-      },
-    ]
-    // The autumn edition is later, so it takes the short address — but the
-    // dated host is already held, so the whole thing is a conflict rather than
-    // a silent double-claim of `cnb-2026.konf.run`.
-    expect((await plan({ startDate: '2026-09-01' })).conflict).toBe(
-      'cnb-2026.konf.run',
-    )
-  })
-
-  it('refuses when the edition’s own permanent host is already held', async () => {
-    holders = [
-      {
-        _id: 'conference-other',
-        organizationId: ORG,
-        startDate: '2026-06-01',
-        domains: ['cnb-2026.konf.run'],
-      },
-    ]
-    const result = await plan()
-    expect(result.conflict).toBe('cnb-2026.konf.run')
-    expect(result.claim).toEqual([])
-    expect(result.releaseFrom).toBeNull()
-  })
-})
-
-describe('a foreign holder', () => {
-  it('is a CONFLICT, never a transfer', async () => {
-    holders = [
-      {
-        _id: 'conference-foreign',
-        organizationId: 'org-someone-else',
-        startDate: '2020-01-01',
-        domains: ['cnb.konf.run'],
-      },
-    ]
-    const result = await plan()
-    expect(result.conflict).toBe('cnb.konf.run')
-    // Nothing is claimed and nothing is released: stealing a claim from another
-    // tenant is worse than the new edition having no short address.
-    expect(result.claim).toEqual([])
-    expect(result.releaseFrom).toBeNull()
-  })
-
-  it('is a conflict even when the new edition is newer', async () => {
-    holders = [
-      {
-        _id: 'conference-foreign',
-        organizationId: 'org-someone-else',
-        startDate: '2030-01-01',
-        domains: ['cnb.konf.run'],
-      },
-    ]
-    expect((await plan({ startDate: '2031-01-01' })).conflict).toBe(
-      'cnb.konf.run',
-    )
+    expect(await plan()).toEqual({ claim: [], conflict: 'cnb.konf.run' })
   })
 
   it('refuses a WILDCARD that would serve the minted host', async () => {
     const result = await plan({ claimedDomains: ['*.konf.run'] })
-    expect(result.conflict).not.toBeNull()
-    expect(result.claim).toEqual([])
+    expect(result).toEqual({ claim: [], conflict: 'cnb.konf.run' })
   })
+
+  it.each([
+    ['no platform zone', {}, ''],
+    ['no organization', { organizationId: null }, 'konf.run'],
+    ['no org slug', { orgSlug: null }, 'konf.run'],
+    ['a reserved org slug', { orgSlug: 'admin' }, 'konf.run'],
+    ['no start year', { startDate: null }, 'konf.run'],
+  ])(
+    'mints nothing with %s, without looking for a holder',
+    async (_, over, zone) => {
+      vi.stubEnv('PLATFORM_DOMAIN_SUFFIX', zone)
+      expect(await plan(over)).toEqual({ claim: [], conflict: null })
+      expect(fetchMock).not.toHaveBeenCalled()
+    },
+  )
 })
 
-describe('nothing to mint', () => {
-  it('mints nothing when the platform operates no zone', async () => {
-    vi.stubEnv('PLATFORM_DOMAIN_SUFFIX', '')
-    expect(await plan()).toEqual({
-      claim: [],
-      releaseFrom: null,
-      transferring: null,
-      conflict: null,
+describe('going live: takeAliasHost (#2119)', () => {
+  const take = (over = {}) =>
+    takeAliasHost({
+      organizationId: ORG,
+      conferenceId: 'conference-2026',
+      host: 'cnb.konf.run',
+      incumbentId: 'conference-2025',
+      ...over,
     })
-    // …and does not even look for a holder.
+  beforeEach(() => {
+    holders = [
+      edition(2025, ['cnb.konf.run', 'cnb-2025.konf.run', 'old.cnb.no']),
+      edition(2026, ['cnb-2026.konf.run', 'new.cnb.no']),
+    ]
+  })
+
+  it('moves the short address and nothing else, in one transaction', async () => {
+    expect(await take()).toEqual({ ok: true, moved: true })
+    expect(domainsOf('conference-2025')).toEqual([
+      'cnb-2025.konf.run',
+      'old.cnb.no',
+    ])
+    expect(domainsOf('conference-2026')).toEqual([
+      'cnb.konf.run',
+      'cnb-2026.konf.run',
+      'new.cnb.no',
+    ])
+    expect(commits).toHaveBeenCalledTimes(1)
+    expect(sync).toHaveBeenCalledWith('conference-2026', ['cnb.konf.run'], [], {
+      allocatePlatformHosts: true,
+    })
+  })
+
+  it('drops every cached answer for the host and both editions', async () => {
+    await take()
+    expect(revalidateTag.mock.calls.map(([tag]) => tag)).toEqual([
+      'content:conferences',
+      domainTag('cnb.konf.run'),
+      conferenceTag('conference-2025'),
+      conferenceTag('conference-2026'),
+    ])
+  })
+
+  it('a repeat answers moved without writing, and still syncs and revalidates', async () => {
+    await take()
+    commits.mockClear()
+    sync.mockClear()
+    revalidateTag.mockClear()
+    expect(await take()).toEqual({ ok: true, moved: true })
+    expect(commits).not.toHaveBeenCalled()
+    expect(sync).toHaveBeenCalledTimes(1)
+    expect(revalidateTag).toHaveBeenCalledTimes(4)
+  })
+
+  it('heals an edition that got the address at creation, before #2119', async () => {
+    holders = [
+      edition(2025, ['cnb-2025.konf.run']),
+      edition(2026, ['cnb.konf.run', 'cnb-2026.konf.run']),
+    ]
+    expect(await take()).toEqual({ ok: true, moved: true })
+    expect(commits).not.toHaveBeenCalled()
+  })
+
+  it('never moves the address BACKWARDS from the edition D1 names', async () => {
+    holders[0].startDate = '2027-06-01'
+    expect(await take()).toEqual({ ok: true, moved: false })
+    expect(domainsOf('conference-2025')).toContain('cnb.konf.run')
+    expect(commits).not.toHaveBeenCalled()
+  })
+
+  it('nor from a later edition only Sanity names', async () => {
+    holders = [
+      edition(2025, []),
+      edition(2026, []),
+      edition(2027, ['cnb.konf.run']),
+    ]
+    expect(await take()).toEqual({ ok: true, moved: false })
+    expect(domainsOf('conference-2027')).toEqual(['cnb.konf.run'])
+  })
+
+  it('lets one of two editions claim an address nobody in Sanity holds', async () => {
+    holders = [edition(2025, []), edition(2026, []), edition(2027, [])]
+    const results = await Promise.allSettled([
+      take(),
+      take({ conferenceId: 'conference-2027' }),
+    ])
+    expect(results.map((r) => r.status).sort()).toEqual([
+      'fulfilled',
+      'rejected',
+    ])
+    expect(
+      holders.filter((h) => h.domains.includes('cnb.konf.run')),
+    ).toHaveLength(1)
+  })
+
+  it('refuses when another organization holds the address', async () => {
+    holders[0].organizationId = 'org-someone-else'
+    expect(await take()).toEqual({ ok: false, code: 'domain_claimed' })
+    expect(domainsOf('conference-2025')).toContain('cnb.konf.run')
+  })
+
+  it('refuses a draft document id', async () => {
+    holders[1]._id = 'drafts.conference-2026'
+    expect(await take({ conferenceId: 'drafts.conference-2026' })).toEqual({
+      ok: false,
+      code: 'not_an_edition',
+    })
+  })
+
+  it('refuses an edition of another organization', async () => {
+    holders[1].organizationId = 'org-someone-else'
+    expect(await take()).toEqual({ ok: false, code: 'not_an_edition' })
+    expect(commits).not.toHaveBeenCalled()
+  })
+
+  it('refuses a host outside the platform zone before reading', async () => {
+    expect(await take({ host: 'old.cnb.no' })).toEqual({
+      ok: false,
+      code: 'platform_host_unavailable',
+    })
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  it('mints nothing for a conference with no organization', async () => {
-    expect((await plan({ organizationId: null })).claim).toEqual([])
-    expect((await plan({ orgSlug: null })).claim).toEqual([])
+  it('an unset platform zone is said as such, not as a taken domain', async () => {
+    vi.stubEnv('PLATFORM_DOMAIN_SUFFIX', '')
+    expect(await take()).toEqual({
+      ok: false,
+      code: 'platform_host_unavailable',
+    })
+    expect(commits).not.toHaveBeenCalled()
   })
 
-  it('mints nothing for a reserved org slug', async () => {
-    expect((await plan({ orgSlug: 'admin' })).claim).toEqual([])
-  })
-})
+  it.each(['conference-2025', 'conference-2026'])(
+    'writes nothing when %s changed since the read',
+    async (id) => {
+      const before = holders.map((h) => h.domains)
+      beforeCommit = () => {
+        holders.find((h) => h._id === id)!._rev = 'rev-newer'
+      }
+      await expect(take()).rejects.toThrow('revision mismatch')
+      expect(holders.map((h) => h.domains)).toEqual(before)
+      expect(sync).not.toHaveBeenCalled()
+    },
+  )
 
-describe('D1 gateway values and fallbacks (#1997)', () => {
-  beforeEach(() => {
+  // D1 owns the dates of a flagged tenant (#1997).
+  it('decides on the D1 start date when the tenant reads from D1', async () => {
+    vi.stubEnv('KONF_API_URL', 'https://api.example.com')
+    flagTenants('apiRead', 'conference-2025')
+    const gateway = vi.fn(async () =>
+      Response.json({
+        data: {
+          conference: { id: 'conference-2025', startDate: '2027-06-01' },
+        },
+      }),
+    )
+    vi.stubGlobal('fetch', gateway)
+    expect(await take()).toEqual({ ok: true, moved: false })
+    expect(gateway).toHaveBeenCalled()
+  })
+
+  it('falls back to the Sanity date when the gateway fails', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-  })
-
-  it('flagged: differing D1 startDate wins over Sanity (D1 later blocks transfer)', async () => {
     vi.stubEnv('KONF_API_URL', 'https://api.example.com')
     flagTenants('apiRead', 'conference-2025')
-
-    // In Sanity, conference-2025 starts 2025-06-01 (earlier than the new 2026-06-01 edition).
-    // In D1, conference-2025 starts 2027-06-01 (later than the new 2026-06-01 edition).
-    holders = [
-      {
-        _id: 'conference-2025',
-        organization: { _ref: ORG },
-        organizationId: ORG,
-        startDate: '2025-06-01',
-        domains: ['cnb.konf.run', 'cnb-2025.konf.run'],
-      },
-    ]
-
-    const gatewayFetch = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          data: {
-            conference: {
-              id: 'conference-2025',
-              startDate: '2027-06-01',
-            },
-          },
-        }),
-      ),
-    )
-    vi.stubGlobal('fetch', gatewayFetch)
-
-    const result = await plan()
-    // Because D1 has startDate: '2027-06-01', the 2026 edition is earlier than the holder.
-    // Bare host cnb.konf.run should NOT be claimed or transferred!
-    expect(result.claim).toEqual(['cnb-2026.konf.run'])
-    expect(result.releaseFrom).toBeNull()
-    expect(result.transferring).toBeNull()
-    expect(gatewayFetch).toHaveBeenCalled()
-  })
-
-  it('flagged: differing D1 startDate wins over Sanity (D1 earlier enables transfer)', async () => {
-    vi.stubEnv('KONF_API_URL', 'https://api.example.com')
-    flagTenants('apiRead', 'conference-2025')
-
-    // In Sanity, conference-2025 starts 2027-06-01 (later than 2026-06-01).
-    // In D1, conference-2025 was rescheduled to 2025-06-01 (earlier than 2026-06-01).
-    holders = [
-      {
-        _id: 'conference-2025',
-        organization: { _ref: ORG },
-        organizationId: ORG,
-        startDate: '2027-06-01',
-        domains: ['cnb.konf.run', 'cnb-2025.konf.run'],
-      },
-    ]
-
-    const gatewayFetch = vi.fn().mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          data: {
-            conference: {
-              id: 'conference-2025',
-              startDate: '2025-06-01',
-            },
-          },
-        }),
-      ),
-    )
-    vi.stubGlobal('fetch', gatewayFetch)
-
-    const result = await plan()
-    // Because D1 has startDate: '2025-06-01', the 2026 edition is later than the holder.
-    // Bare host cnb.konf.run IS claimed and transferred from conference-2025!
-    expect(result.claim).toContain('cnb.konf.run')
-    expect(result.releaseFrom).toBe('conference-2025')
-    expect(result.transferring).toBe('cnb.konf.run')
-    expect(gatewayFetch).toHaveBeenCalled()
-  })
-
-  it('unflagged: gives Sanity with no gateway call', async () => {
-    vi.stubEnv('KONF_API_URL', 'https://api.example.com')
-    flagTenants('apiRead', 'other-conf')
-
-    holders = [
-      {
-        _id: 'conference-2025',
-        organization: { _ref: ORG },
-        organizationId: ORG,
-        startDate: '2025-06-01',
-        domains: ['cnb.konf.run', 'cnb-2025.konf.run'],
-      },
-    ]
-
-    const gatewayFetch = vi.fn()
-    vi.stubGlobal('fetch', gatewayFetch)
-
-    const result = await plan()
-    expect(gatewayFetch).not.toHaveBeenCalled()
-    // Sanity's 2025-06-01 is earlier than 2026-06-01 -> transfers bare host
-    expect(result.claim).toContain('cnb.konf.run')
-    expect(result.releaseFrom).toBe('conference-2025')
-    expect(result.transferring).toBe('cnb.konf.run')
-  })
-
-  it('error: falls back to Sanity on gateway failure', async () => {
-    vi.stubEnv('KONF_API_URL', 'https://api.example.com')
-    flagTenants('apiRead', 'conference-2025')
-
-    holders = [
-      {
-        _id: 'conference-2025',
-        organization: { _ref: ORG },
-        organizationId: ORG,
-        startDate: '2025-06-01',
-        domains: ['cnb.konf.run', 'cnb-2025.konf.run'],
-      },
-    ]
-
-    const gatewayFetch = vi
-      .fn()
-      .mockRejectedValue(new DOMException('timed out', 'TimeoutError'))
-    vi.stubGlobal('fetch', gatewayFetch)
-
-    const result = await plan()
-    // Falls back to Sanity startDate 2025-06-01 -> transfers bare host
-    expect(result.claim).toContain('cnb.konf.run')
-    expect(result.releaseFrom).toBe('conference-2025')
-    expect(result.transferring).toBe('cnb.konf.run')
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('down')))
+    expect(await take()).toEqual({ ok: true, moved: true })
   })
 })

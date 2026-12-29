@@ -172,6 +172,8 @@ type Reason =
   | 'IDEMPOTENCY_KEY_REUSED'
   | 'INVALID_INPUT'
   | 'COPY_FROM_NOT_IN_ORG'
+  | 'COPY_FROM_NOT_REGISTERED'
+  | 'PLATFORM_HOST_UNAVAILABLE'
 const refuse = (reason: Reason, message: string, field?: string) =>
   createGraphQLError(message, {
     extensions: { code: 'BAD_USER_INPUT', reason, ...(field && { field }) },
@@ -283,6 +285,7 @@ const SITE_REFUSALS: Record<string, [Reason, string?]> = {
   platform_host_taken: ['SLUG_TAKEN', 'slug'],
   domain_claimed: ['DOMAIN_TAKEN', 'domain'],
   copy_from_not_in_org: ['COPY_FROM_NOT_IN_ORG', 'copyFrom'],
+  platform_host_unavailable: ['PLATFORM_HOST_UNAVAILABLE', 'domain'],
 }
 const siteRefusal = (code: string | undefined, status: number) => {
   const [reason, field] = SITE_REFUSALS[code ?? ''] ?? ['INVALID_INPUT']
@@ -486,6 +489,7 @@ export function createData(
       organizationId?: string
       conferenceId?: string
       domains?: unknown[]
+      moved?: boolean
       code?: string
     }
     if (res.status === 400 || res.status === 409)
@@ -699,23 +703,106 @@ export function createData(
      * Sets or clears the homepage override (#1997) on one of `orgId`'s
      * conferences. Clearing returns a cancelled or archived edition to
      * `live`; a draft stays draft. Null when the org has no such conference.
+     *
+     * Going live also moves the org's short address here (#2119), unless an
+     * edition that starts later has it: first `conference.domains[]` on the
+     * site, then the D1 alias together with the lifecycle. A failure leaves
+     * the edition unpublished, and publishing again finishes the move.
      */
     async setLifecycle(
       orgId: string,
       id: string,
       status: 'cancelled' | 'archived' | 'draft' | 'live' | null,
+      userId: string,
     ) {
       const where = and(eq(conferences.id, id), eq(conferences.orgId, orgId))
-      const [row] = await db
-        .update(conferences)
-        .set({
-          lifecycle: status
-            ? status
-            : sql`CASE WHEN ${conferences.lifecycle} = 'draft' THEN 'draft' ELSE 'live' END`,
-        })
-        .where(where)
-        .returning()
-      return row ?? null
+      const lifecycle = {
+        lifecycle: status
+          ? status
+          : sql`CASE WHEN ${conferences.lifecycle} = 'draft' THEN 'draft' ELSE 'live' END`,
+      }
+      const setOnly = async () => {
+        const [row] = await db
+          .update(conferences)
+          .set(lifecycle)
+          .where(where)
+          .returning()
+        return row ?? null
+      }
+      if (status !== 'live' && status !== null) return setOnly()
+
+      const [conf, alias] = await Promise.all([
+        db.query.conferences.findFirst({ where }),
+        db.query.domains.findFirst({
+          where: and(
+            eq(domains.orgId, orgId),
+            eq(domains.kind, 'platform-alias'),
+          ),
+        }),
+      ])
+      if (!conf) return null
+      const goesLive =
+        status === 'live' || !['draft', 'live'].includes(conf.lifecycle)
+      if (!goesLive || !alias || alias.conferenceId === id) return setOnly()
+
+      const moveOnSite = () =>
+        callSite(
+          siteUrl(),
+          '/api/provisioning/service/alias',
+          {
+            orgId,
+            conferenceId: id,
+            host: alias.hostname,
+            incumbentId: alias.conferenceId,
+          },
+          userId,
+        )
+      const { moved } = await moveOnSite()
+      if (typeof moved !== 'boolean')
+        throw fail('INTERNAL_SERVER_ERROR', 'the site did not move the address')
+      if (!moved) return setOnly()
+
+      // Only from the edition the site was asked about: another edition going
+      // live in between wins, and neither the alias nor the lifecycle changes.
+      const [, [row]] = await db.batch([
+        db
+          .update(domains)
+          .set({ conferenceId: id, ...PLATFORM_HOST })
+          .where(
+            and(
+              eq(domains.hostname, alias.hostname),
+              eq(domains.orgId, orgId),
+              eq(domains.conferenceId, alias.conferenceId),
+              // Clearing an override leaves a draft a draft, also one that
+              // became a draft since the read: it must not get the address.
+              ...(status
+                ? []
+                : [
+                    sql`EXISTS (SELECT 1 FROM conferences c WHERE c.id = ${id} AND c.lifecycle <> 'draft')`,
+                  ]),
+            ),
+          ),
+        db
+          .update(conferences)
+          .set(lifecycle)
+          .where(
+            and(
+              where,
+              sql`EXISTS (SELECT 1 FROM domains d WHERE d.hostname = ${alias.hostname} AND d.conference_id = ${id})`,
+            ),
+          )
+          .returning(),
+      ])
+      if (!row) throw fail('CONFLICT', 'another edition went live; try again')
+      // Again, now only to drop what the site cached between the two writes:
+      // the new edition under this host with the old one's API answer.
+      await moveOnSite().catch((error) =>
+        console.error(
+          `[tenant-directory] ${alias.hostname} moved to ${id}, but the site cache was not refreshed`,
+          error,
+        ),
+      )
+      return row
     },
 
     /** Whether the edition sells tickets (`sellsTickets`). */
@@ -1460,13 +1547,27 @@ export function createData(
         receipt(),
       ])
       if (!org) throw invalid('orgId', 'no such organization')
-      // Same answer for a missing and a foreign edition: no existence oracle.
-      if (input.copyFrom && source?.orgId !== orgId)
-        throw refuse(
-          'COPY_FROM_NOT_IN_ORG',
-          'copyFrom is not an edition of this organization',
-          'copyFrom',
+      if (input.copyFrom && source?.orgId !== orgId) {
+        // Refused either way; Sanity only tells the org's own edition that D1
+        // does not know (#2119) apart. A missing and a foreign edition get the
+        // same answer: no existence oracle.
+        const { id } = await sanityQuery<{ id: string | null }>(
+          env,
+          `{"id": *[_type == "conference" && _id == $copyFrom && organization._ref == $orgId && !(_id in path("drafts.**"))][0]._id}`,
+          { copyFrom: input.copyFrom, orgId },
         )
+        throw id
+          ? refuse(
+              'COPY_FROM_NOT_REGISTERED',
+              'copyFrom is an edition of this organization that is not registered in the API yet; ask the platform operator to register it',
+              'copyFrom',
+            )
+          : refuse(
+              'COPY_FROM_NOT_IN_ORG',
+              'copyFrom is not an edition of this organization',
+              'copyFrom',
+            )
+      }
       if (done && done.orgId !== orgId)
         throw refuse(
           'IDEMPOTENCY_KEY_REUSED',
@@ -1480,10 +1581,32 @@ export function createData(
         if (taken)
           throw refuse('DOMAIN_TAKEN', 'that domain is claimed', 'domain')
       }
+      const year = input.startDate.slice(0, 4)
+      const host = editionHost(org.slug, year)
+      if (!done) {
+        // The D1 rows below could never land, so refuse before the site
+        // writes an edition that would be left in Sanity alone.
+        const [sameYear, hostRow] = await Promise.all([
+          db.query.conferences.findFirst({
+            where: and(
+              eq(conferences.orgId, orgId),
+              eq(conferences.slug, year),
+            ),
+          }),
+          db.query.domains.findFirst({ where: eq(domains.hostname, host) }),
+        ])
+        // Not when a twin with this key landed them since the first read.
+        if ((sameYear || hostRow) && !(await receipt()))
+          throw refuse(
+            'DOMAIN_TAKEN',
+            `this organization already has a ${year} edition, or ${host} is claimed`,
+            'startDate',
+          )
+      }
       const out = await callSite(
         site,
         '/api/provisioning/service/conferences',
-        { idempotencyKey, orgId, input },
+        { idempotencyKey, orgId, host, input },
         createdBy,
       )
       const conferenceId = out.conferenceId
@@ -1516,8 +1639,6 @@ export function createData(
           (f) => [f, siblings.length > 0 && siblings.every((c) => c[f])],
         ),
       )
-      const year = input.startDate.slice(0, 4)
-      const host = editionHost(org.slug, year)
       const minted = (out.domains ?? []).some(
         (d: unknown) => typeof d === 'string' && normalizeHost(d) === host,
       )
@@ -1562,7 +1683,11 @@ export function createData(
       return { conferenceId }
     },
 
-    /** Points the Organization's latest-edition alias at this Conference. */
+    /**
+     * Points the Organization's latest-edition alias at this Conference. D1
+     * only, for operator repair: the site keeps its own copy in Sanity, so
+     * the normal move is `setLifecycle` going live.
+     */
     async repointAlias(conferenceId: string) {
       const conf = await conference(conferenceId)
       if (!conf) throw fail('NOT_FOUND', 'conference not found')

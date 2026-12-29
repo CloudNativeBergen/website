@@ -104,7 +104,7 @@ label** — which is the whole reason this needs no per-tenant provider work:
 
 ```
 acme-2026.konf.run    PERMANENT. This edition's own address, forever.
-acme.konf.run         The SHORT address of the org's LATEST edition. It MOVES.
+acme.konf.run         The SHORT address of the org's latest LIVE edition. It MOVES.
 ```
 
 `*.konf.run` and its alias already cover both. A nested form
@@ -131,28 +131,45 @@ the conference that holds it. Being in the zone still grants nothing on its own.
 ### The short address moves — as a transfer, never as two writes
 
 `domains[]` is a globally unique routing claim, so the short address cannot sit
-on two editions at once and must never sit on none. Creating a newer edition
-therefore **transfers** it: released from the previous holder and claimed by the
-new one **inside the same Sanity transaction**, which is all-or-nothing. Two
-separate writes would have an interleaving that leaves the address duplicated (a
-routing collision) or lost (an address that resolves nowhere).
+on two editions at once and must never sit on none. **Creating an edition does
+not touch it** (#2119): the new edition gets its dated host only, and the short
+address keeps serving the previous edition. It moves when the new edition goes
+live (`setConferenceLifecycle`, docs/EDITION_LIFECYCLE.md §2): released from the
+previous holder and claimed by the new one **inside the same Sanity
+transaction**, which is all-or-nothing and fails if either document changed since
+it was read.
 
-`planEditionPlatformHosts` (`src/lib/conference/platformEditionHosts.ts`) decides
-it, and `createEdition` stages both halves:
+**Do not take an edition created as a draft live until
+[#2308](https://github.com/CloudNativeBergen/website/issues/2308) is fixed.** The
+move itself works, but the public API then answers `conference: null` on the
+short address, and there is no supported way to move it back: setting the edition
+to `draft` leaves the address on it, and an edition that starts earlier never
+takes it. See docs/EDITION_LIFECYCLE.md §2.
 
-- **Later start date wins** (`shouldTakeLatestHost`). Back-filling a 2024 edition
-  after 2026 exists does **not** drag the short address backwards; it gets its own
-  dated host and nothing else. Two editions in one calendar year are ordered by
-  their actual start dates; an exact tie keeps the incumbent, because a live
-  address does not churn without evidence.
+`planEditionPlatformHosts` (`src/lib/conference/platformEditionHosts.ts`) plans
+the creation and `takeAliasHost` in the same file makes the move, called by
+tenant-directory through `POST /api/provisioning/service/alias`:
+
+- **Later start date wins** (`shouldTakeLatestHost`). Publishing a back-filled
+  2024 edition after 2026 exists does **not** drag the short address backwards.
+  Two editions in one calendar year are ordered by their actual start dates; an
+  exact tie keeps the incumbent, because a live address does not churn without
+  evidence.
 - **The dated host never moves.** Only the bare host is ever released, which is
   what makes retiring an old edition to a static archive safe.
 - **A foreign holder is a conflict, not a transfer.** The label derives from a
   globally unique org slug, so a holder in another organization is an anomaly and
   the edition is refused rather than the claim stolen.
-- **Provisioning never transfers.** It creates an organization's _first_ edition
-  and nothing else (a second provisioning under the same slug is refused by
-  `isOrgSlugTaken`), so the short address is always claimed fresh there.
+- **Two stores hold it.** The site routes on Sanity `domains[]`, the API on
+  tenant-directory's `platform-alias` row. Sanity moves first, D1 second; if the
+  second step is lost the edition is still unpublished, and publishing it again
+  finishes the move. The site is asked once more after D1, to drop what it
+  cached in between.
+- **Provisioning an organization never transfers.** It creates the _first_
+  edition and nothing else (a second provisioning under the same slug is refused
+  by `isOrgSlugTaken`), so the short address is always claimed fresh there.
+- **`repointAlias` is an operator repair for D1 only.** It does not change what
+  the site serves.
 
 ### An edition's canonical host
 

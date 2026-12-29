@@ -108,6 +108,8 @@ const fetchMock = vi.fn(async (query: string) => {
 vi.mock('@/lib/sanity/client', () => ({
   clientWrite: {
     transaction: () => makeTransaction(),
+    // Clears expired domain locks (lockDomains).
+    delete: async () => ({}),
     patch: (id: string) => {
       patchSpy(id)
       return { set: () => ({ commit: () => Promise.resolve({}) }) }
@@ -145,7 +147,11 @@ vi.mock('@/lib/domain-verification', async () => {
   }
 })
 
-import { conferenceRouter, createEditionFromSource } from './conference'
+import {
+  conferenceRouter,
+  createEditionFromSource,
+  EDITION_HOST_UNAVAILABLE,
+} from './conference'
 import { DOMAIN_ALREADY_CLAIMED } from '@/lib/conference/domains'
 
 /**
@@ -293,7 +299,9 @@ describe('createEdition — writes', () => {
     const created = createSpy.mock.calls.map(
       (c) => c[0] as { _type: string; conference?: { _ref: string } },
     )
-    const nonConf = created.filter((d) => d._type !== 'conference')
+    const nonConf = created.filter(
+      (d) => !['conference', 'provisioningDomainLock'].includes(d._type),
+    )
     for (const doc of nonConf) {
       expect(doc.conference?._ref).toBe(res.conferenceId)
     }
@@ -357,16 +365,15 @@ describe('createEdition — platform hosts', () => {
     sourceOrgSlug = 'cnb'
   })
 
-  it('claims the edition’s own permanent host and the short one', async () => {
+  it('claims the edition’s own permanent host, not the short one', async () => {
     await makeCaller({ isOrganizer: true }).createEdition(input())
     expect(createdConference().domains).toEqual([
-      'cnb.konf.run',
       'cnb-2026.konf.run',
       '2026.cnb.no',
     ])
   })
 
-  it('TRANSFERS the short address off the previous edition, in the same transaction', async () => {
+  it('leaves the short address on the live edition (#2119)', async () => {
     platformHostHolders = [
       {
         _id: 'conference-2025',
@@ -379,35 +386,32 @@ describe('createEdition — platform hosts', () => {
 
     await makeCaller({ isOrganizer: true }).createEdition(input())
 
-    // Exactly one of the two halves is not enough: the new edition claims it…
-    expect(createdConference().domains).toContain('cnb.konf.run')
-    // …and the previous holder is released, in the SAME all-or-nothing
-    // transaction. Two separate writes could leave it on both (a routing
-    // collision) or on neither (an address that resolves nowhere).
-    expect(txPatchSpy).toHaveBeenCalledWith('conference-2025', [
-      'domains[@ == "cnb.konf.run"]',
+    expect(createdConference().domains).toEqual([
+      'cnb-2026.konf.run',
+      '2026.cnb.no',
     ])
+    // The live edition is not written to at all.
+    expect(txPatchSpy).not.toHaveBeenCalled()
     expect(commitMock).toHaveBeenCalledTimes(1)
   })
 
-  it('leaves the previous edition’s PERMANENT host alone', async () => {
-    platformHostHolders = [
-      {
-        _id: 'conference-2025',
-        organizationId: ORG_ID,
-        startDate: '2025-06-01',
-        domains: ['cnb.konf.run', 'cnb-2025.konf.run'],
-      },
-    ]
-    claimedDomains = ['cnb.konf.run', 'cnb-2025.konf.run']
-
+  it('locks every host in the same transaction, so a racing creation fails', async () => {
+    const locks = () =>
+      createSpy.mock.calls
+        .map((c) => c[0] as { _id: string; _type: string; domain?: string })
+        .filter((d) => d._type === 'provisioningDomainLock')
     await makeCaller({ isOrganizer: true }).createEdition(input())
-
-    // Retirement depends on this: the dated host is what archive links use, and
-    // only the bare host is ever unset.
-    const unsets = txPatchSpy.mock.calls.flatMap(([, fields]) => fields)
-    expect(unsets).toEqual(['domains[@ == "cnb.konf.run"]'])
-    expect(createdConference().domains).not.toContain('cnb-2025.konf.run')
+    const first = locks()
+    expect(first.map((l) => l.domain)).toEqual([
+      'cnb-2026.konf.run',
+      '2026.cnb.no',
+    ])
+    expect(commitMock).toHaveBeenCalledTimes(1)
+    // Another creation of the same year collides on the same lock id.
+    await makeCaller({ isOrganizer: true }).createEdition(
+      input({ domains: ['other.cnb.no'] }),
+    )
+    expect(locks()[2]._id).toBe(first[0]._id)
   })
 
   it('does NOT let a PAST-year edition steal the short address', async () => {
@@ -440,11 +444,11 @@ describe('createEdition — platform hosts', () => {
     expect(txPatchSpy).not.toHaveBeenCalled()
   })
 
-  it('allocates every minted host to the NEW edition (#778 write-time grant)', async () => {
+  it('allocates the minted host to the NEW edition (#778 write-time grant)', async () => {
     await makeCaller({ isOrganizer: true }).createEdition(input())
     expect(syncDomainVerificationsMock).toHaveBeenCalledWith(
       expect.any(String),
-      ['cnb.konf.run', 'cnb-2026.konf.run'],
+      ['cnb-2026.konf.run'],
       [],
       { allocatePlatformHosts: true },
     )
@@ -552,6 +556,56 @@ describe('createEdition — D1 merge of the source', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('D1 down')))
     await makeCaller({ isOrganizer: true }).createEdition(input())
     expect(created().city).toBe('Bergen')
+  })
+})
+
+describe('createEditionFromSource — an edition with no domain of its own (#2119)', () => {
+  const bare = () => input({ domains: [] })
+  beforeEach(() => {
+    vi.stubEnv('PLATFORM_DOMAIN_SUFFIX', 'konf.run')
+    sourceOrgSlug = 'cnb'
+  })
+
+  it('is created on its platform host', async () => {
+    await createEditionFromSource(
+      SOURCE_ID,
+      bare(),
+      undefined,
+      'cnb-2026.konf.run',
+    )
+    expect(createdConference().domains).toEqual(['cnb-2026.konf.run'])
+  })
+
+  it.each([
+    ['the platform zone is not configured', '', undefined],
+    [
+      'the platform zone is another than the API routes',
+      'other.example',
+      'cnb-2026.konf.run',
+    ],
+  ])('is refused before any write when %s', async (_, zone, expected) => {
+    vi.stubEnv('PLATFORM_DOMAIN_SUFFIX', zone)
+    await expect(
+      createEditionFromSource(SOURCE_ID, bare(), undefined, expected),
+    ).rejects.toMatchObject({
+      code: 'PRECONDITION_FAILED',
+      message: EDITION_HOST_UNAVAILABLE,
+    })
+    expect(createSpy).not.toHaveBeenCalled()
+    expect(commitMock).not.toHaveBeenCalled()
+  })
+
+  it('a retry still replays after the zone broke', async () => {
+    vi.stubEnv('PLATFORM_DOMAIN_SUFFIX', '')
+    receiptDoc = { conferenceId: 'conf_first', domains: [], inputHash: 'h1' }
+    await expect(
+      createEditionFromSource(SOURCE_ID, bare(), {
+        id: 'provisioningRequest.abc',
+        organizationId: ORG_ID,
+        inputHash: 'h1',
+        createdBy: 'u_1',
+      }),
+    ).resolves.toMatchObject({ conferenceId: 'conf_first' })
   })
 })
 

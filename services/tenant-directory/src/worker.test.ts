@@ -14,6 +14,7 @@ import {
   generateEnvelopeKeyPair,
   type Envelope,
 } from '@runkonf/tenancy'
+import { evaluate, parse } from 'groq-js'
 import { exportJWK, exportSPKI, generateKeyPair } from 'jose'
 import type { CustomHostnames } from './data/cloudflare'
 import { createData, hashSignupCode } from './data'
@@ -162,6 +163,12 @@ const site = {
   /** Fail AFTER the Sanity write, as a lost response would. */
   fail: false,
   operators: [] as string[],
+  /** The expected host the last edition request named. */
+  host: undefined as string | undefined,
+  /** Sanity's answer when the site has no usable platform zone (#2119). */
+  noZone: false,
+  /** Runs after the alias moved in Sanity, before the answer is sent. */
+  onAlias: () => {},
 }
 async function fakeSite(req: Request): Promise<Response> {
   const raw = await req.text()
@@ -174,6 +181,8 @@ async function fakeSite(req: Request): Promise<Response> {
   site.operators.push(op)
   if (new URL(req.url).pathname === '/api/provisioning/service/conferences')
     return fakeEditionSite(JSON.parse(raw), op)
+  if (new URL(req.url).pathname === '/api/provisioning/service/alias')
+    return fakeAliasSite(JSON.parse(raw))
   const { idempotencyKey, input } = JSON.parse(raw)
   let out = site.receipts.get(idempotencyKey)
   if (!out) {
@@ -209,14 +218,44 @@ const editions = new Map<
   string,
   { hash: string; out: { conferenceId: string; domains: string[] } }
 >()
+/** The site's alias route (takeAliasHost): the later edition gets the host. */
+function fakeAliasSite(b: {
+  orgId: string
+  conferenceId: string
+  host: string
+  incumbentId: string
+}) {
+  if (site.noZone)
+    return Response.json({ code: 'platform_host_unavailable' }, { status: 409 })
+  const target = sanity.confs[b.conferenceId]
+  const holders = Object.entries(sanity.confs)
+    .filter(
+      ([id, c]) =>
+        id !== b.conferenceId &&
+        (id === b.incumbentId || c.domains?.includes(b.host)),
+    )
+    .map(([, c]) => c)
+  if (target?.orgRef !== b.orgId)
+    return Response.json({ code: 'not_an_edition' }, { status: 409 })
+  if (holders.some((h) => h.startDate! >= target.startDate!))
+    return Response.json({ moved: false })
+  for (const h of holders) h.domains = h.domains!.filter((d) => d !== b.host)
+  target.domains = [...new Set([b.host, ...target.domains!])]
+  site.writes++
+  site.onAlias()
+  if (site.fail) return new Response('gateway timeout', { status: 504 })
+  return Response.json({ moved: true })
+}
 function fakeEditionSite(
   {
     idempotencyKey,
     orgId,
+    host,
     input,
   }: {
     idempotencyKey: string
     orgId: string
+    host?: string
     input: Record<string, string | null>
   },
   op: string,
@@ -232,6 +271,9 @@ function fakeEditionSite(
   const claimed = Object.values(sanity.confs).flatMap((c) => c.domains ?? [])
   if (input.domain && claimed.includes(input.domain))
     return Response.json({ code: 'domain_claimed' }, { status: 409 })
+  site.host = host
+  if (site.noZone)
+    return Response.json({ code: 'platform_host_unavailable' }, { status: 409 })
   const slug = sanity.orgs[orgId]!.slug
   const out = {
     conferenceId: `conference-e${editions.size}`,
@@ -345,6 +387,9 @@ beforeEach(() => {
   site.writes = 0
   site.fail = false
   site.operators = []
+  site.host = undefined
+  site.noZone = false
+  site.onAlias = () => {}
   sanityFetch.mockReset()
   sanityHosts.taken.clear()
   sanityHosts.fail = false
@@ -378,7 +423,18 @@ beforeEach(() => {
       })
     }
     const { params } = (await req.json()) as {
-      params: { orgId: string; conferenceId: string }
+      params: { orgId: string; conferenceId: string; copyFrom?: string }
+    }
+    // The real GROQ over the documents: its org filter is the guard (#2119).
+    if (params.copyFrom) {
+      const dataset = Object.entries(sanity.confs).map(([_id, c]) => ({
+        _id,
+        _type: 'conference',
+        organization: { _ref: c.orgRef },
+      }))
+      const tree = parse(peek.query, { params })
+      const result = await (await evaluate(tree, { dataset, params })).get()
+      return Response.json({ result })
     }
     const org = sanity.orgs[params.orgId] ?? null
     const conf = sanity.confs[params.conferenceId] ?? null
@@ -1446,6 +1502,187 @@ describe('publish and unpublish (#2150)', () => {
   })
 })
 
+describe('going live moves the short address (#2119)', () => {
+  const SET = `mutation($s: ConferenceLifecycleOverride) { setConferenceLifecycle(status: $s) { lifecycleStatus } }`
+  const PC = `mutation($input: ProvisionConferenceInput!, $key: String!) {
+    provisionConference(input: $input, idempotencyKey: $key) { conferenceId }
+  }`
+  const HOST = 'acme.konf.run'
+  const NEXT = 'conference-e0'
+  const as = (conferenceId: string): Envelope => ({
+    typ: 'tenant',
+    orgId: 'organization.acme',
+    conferenceId,
+    userId: 'u1',
+    orgRole: 'owner',
+    scopes: [],
+  })
+  const set = (id: string, s: string | null) => gql(SET, { s }, as(id))
+  /** Which edition each store gives the short address: [D1, Sanity]. */
+  const alias = () => [
+    (
+      sqlite
+        .prepare('SELECT conference_id AS id FROM domains WHERE hostname = ?')
+        .get(HOST) as { id: string }
+    ).id,
+    ...Object.entries(sanity.confs)
+      .filter(([, c]) => c.domains?.includes(HOST))
+      .map(([id]) => id),
+  ]
+  const lifecycle = (id: string) =>
+    (
+      sqlite
+        .prepare('SELECT lifecycle FROM conferences WHERE id = ?')
+        .get(id) as { lifecycle: string }
+    ).lifecycle
+  let first: string
+
+  beforeEach(async () => {
+    first = conferenceOf((await provision()).id)
+    const { body } = await gql(
+      PC,
+      {
+        input: {
+          title: 'Acme 2027',
+          startDate: '2027-10-01',
+          endDate: '2027-10-02',
+        },
+        key: 'edition-key-00001',
+      },
+      as(first),
+    )
+    expect(body.data.provisionConference.conferenceId).toBe(NEXT)
+    site.operators.length = 0
+  })
+
+  it('creating the next edition leaves it on the live one, in both stores', () => {
+    expect(alias()).toEqual([first, first])
+    expect(lifecycle(first)).toBe('live')
+    expect(lifecycle(NEXT)).toBe('draft')
+  })
+
+  it('publishing the next edition moves it in both stores', async () => {
+    const { body } = await set(NEXT, 'live')
+    expect(body.data.setConferenceLifecycle).toEqual({
+      lifecycleStatus: 'live',
+    })
+    expect(alias()).toEqual([NEXT, NEXT])
+    expect(site.operators).toEqual(['u1', 'u1'])
+    // The previous edition is otherwise untouched.
+    expect(lifecycle(first)).toBe('live')
+  })
+
+  it('asks the site again after D1 moved, so no stale answer stays cached', async () => {
+    const d1Alias: string[] = []
+    site.onAlias = () => void d1Alias.push(alias()[0])
+    await set(NEXT, 'live')
+    expect(d1Alias).toEqual([first, NEXT])
+  })
+
+  it('a failed cache refresh does not undo or refuse the publish', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    site.onAlias = () => {
+      site.fail = alias()[0] === NEXT
+    }
+    const { body } = await set(NEXT, 'live')
+    expect(body.errors).toBeUndefined()
+    expect(lifecycle(NEXT)).toBe('live')
+  })
+
+  it('an edition unpublished while its override is cleared does not get it', async () => {
+    await set(NEXT, 'cancelled')
+    site.onAlias = () =>
+      void sqlite
+        .prepare("UPDATE conferences SET lifecycle = 'draft' WHERE id = ?")
+        .run(NEXT)
+    const { body } = await set(NEXT, null)
+    expect(body.errors[0].extensions.code).toBe('CONFLICT')
+    expect(alias()[0]).toBe(first)
+  })
+
+  it.each(['draft', 'cancelled', 'archived', null])(
+    'status %s on a draft never asks the site to move it',
+    async (s) => {
+      await set(NEXT, s)
+      expect(site.operators).toEqual([])
+      expect(alias()).toEqual([first, first])
+    },
+  )
+
+  it('clearing an override that returns an edition to live moves it too', async () => {
+    await set(NEXT, 'cancelled')
+    await set(NEXT, null)
+    expect(lifecycle(NEXT)).toBe('live')
+    expect(alias()).toEqual([NEXT, NEXT])
+  })
+
+  it('publishing an earlier edition again does not take it back', async () => {
+    await set(NEXT, 'live')
+    await set(first, 'draft')
+    const { body } = await set(first, 'live')
+    expect(body.errors).toBeUndefined()
+    expect(lifecycle(first)).toBe('live')
+    expect(alias()).toEqual([NEXT, NEXT])
+  })
+
+  it('an edition that has it is published without the site', async () => {
+    await set(first, 'draft')
+    env.SITE_URL = undefined
+    const { body } = await set(first, 'live')
+    expect(body.errors).toBeUndefined()
+    expect(lifecycle(first)).toBe('live')
+  })
+
+  it('stays unpublished when the site is not configured', async () => {
+    env.SITE_URL = undefined
+    const { body } = await set(NEXT, 'live')
+    expect(body.errors[0].extensions.code).toBe('INTERNAL_SERVER_ERROR')
+    expect(lifecycle(NEXT)).toBe('draft')
+    expect(alias()).toEqual([first, first])
+  })
+
+  it('a site without the platform zone is PLATFORM_HOST_UNAVAILABLE, with nothing changed', async () => {
+    site.noZone = true
+    const { body } = await set(NEXT, 'live')
+    expect(body.errors[0].extensions).toMatchObject({
+      code: 'BAD_USER_INPUT',
+      reason: 'PLATFORM_HOST_UNAVAILABLE',
+    })
+    expect(lifecycle(NEXT)).toBe('draft')
+    expect(alias()).toEqual([first, first])
+  })
+
+  it('a lost answer leaves it unpublished; publishing again heals D1', async () => {
+    site.fail = true
+    const lost = await set(NEXT, 'live')
+    expect(lost.body.errors[0].extensions.code).toBe('INTERNAL_SERVER_ERROR')
+    expect(lifecycle(NEXT)).toBe('draft')
+    expect(alias()).toEqual([first, NEXT])
+    site.fail = false
+    await set(NEXT, 'live')
+    expect(lifecycle(NEXT)).toBe('live')
+    expect(alias()).toEqual([NEXT, NEXT])
+  })
+
+  it('another edition going live in between is CONFLICT, with nothing changed in D1', async () => {
+    sqlite
+      .prepare(
+        "INSERT INTO conferences (id, org_id, slug, name, lifecycle) VALUES ('c-2028', 'organization.acme', '2028', 'Acme 2028', 'live')",
+      )
+      .run()
+    site.onAlias = () =>
+      void sqlite
+        .prepare(
+          "UPDATE domains SET conference_id = 'c-2028' WHERE hostname = ?",
+        )
+        .run(HOST)
+    const { body } = await set(NEXT, 'live')
+    expect(body.errors[0].extensions.code).toBe('CONFLICT')
+    expect(lifecycle(NEXT)).toBe('draft')
+    expect(alias()[0]).toBe('c-2028')
+  })
+})
+
 describe('migration 0005', () => {
   it('rebuilds conferences keeping rows, flags and domain references', () => {
     const db = new DatabaseSync(':memory:')
@@ -1952,17 +2189,57 @@ describe('provisionConference (kontroll#85)', () => {
     expect(site.operators).toEqual(['op'])
   })
 
-  it('copyFrom of another org, or of no edition, is COPY_FROM_NOT_IN_ORG before the site is called', async () => {
-    for (const copyFrom of ['conference-bravo', 'conference-nope']) {
+  it.each([
+    ['another org', 'conference-bravo', 'COPY_FROM_NOT_IN_ORG'],
+    ['no edition', 'conference-nope', 'COPY_FROM_NOT_IN_ORG'],
+    // #2119: in Sanity but not in D1. Told apart only for the org's own.
+    ['an own edition', 'conference-wizard', 'COPY_FROM_NOT_REGISTERED'],
+    ["another org's", 'conference-bravo-wizard', 'COPY_FROM_NOT_IN_ORG'],
+  ])(
+    'copyFrom of %s that D1 does not give the org (%s) is %s before the site is called',
+    async (_, copyFrom, reason) => {
+      const { 'conference-acme': own } = tenantDocs().confs
+      sanity.confs['conference-wizard'] = own
+      sanity.confs['conference-bravo-wizard'] = {
+        ...own,
+        orgRef: 'organization.bravo',
+      }
       const { body } = await pc(owner, { copyFrom })
-      expect(reasonOf(body)).toMatchObject({
+      expect(reasonOf(body)).toEqual({
         code: 'BAD_USER_INPUT',
-        reason: 'COPY_FROM_NOT_IN_ORG',
+        reason,
         field: 'copyFrom',
       })
-    }
-    expect(sanityFetch).not.toHaveBeenCalled()
+      expect(site.operators).toEqual([])
+      expect(editionRows()).toEqual([])
+      expect(count('conferences')).toBe(2)
+    },
+  )
+
+  it('no usable platform host is PLATFORM_HOST_UNAVAILABLE with nothing written', async () => {
+    site.noZone = true
+    const { body } = await pc(owner)
+    expect(reasonOf(body)).toEqual({
+      code: 'BAD_USER_INPUT',
+      reason: 'PLATFORM_HOST_UNAVAILABLE',
+      field: 'domain',
+    })
+    // The site compares its own zone with the host D1 would route.
+    expect(site.host).toBe('acme-2027.konf.run')
     expect(editionRows()).toEqual([])
+    expect(count('provisioning_requests')).toBe(2)
+  })
+
+  it('a second edition of one year under another key is refused before the site is called', async () => {
+    await pc(owner)
+    const { body } = await pc(owner, {}, 'edition-key-00002')
+    expect(reasonOf(body)).toMatchObject({
+      reason: 'DOMAIN_TAKEN',
+      field: 'startDate',
+    })
+    expect(site.operators).toEqual(['u1'])
+    expect(site.writes).toBe(1)
+    expect(editionRows()).toHaveLength(1)
   })
 
   it('copyFrom of an own edition reaches the site', async () => {

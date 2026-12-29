@@ -336,9 +336,13 @@ was.
 
 ### 4.1 The platform host — **[AUTO]**
 
-`<slug>.konf.run` (short, moves to the org's latest edition) and
+`<slug>.konf.run` (short, moves to a new edition when it goes live) and
 `<slug>-<year>.konf.run` (permanent). Both are a single label under the suffix,
 which is what the existing wildcard certificate covers.
+
+Do not take a next edition that was created as a draft live until
+[#2308](https://github.com/CloudNativeBergen/website/issues/2308) is fixed
+(docs/EDITION_LIFECYCLE.md §2).
 
 **Verify:** open both. `konf.run` is delegated to Vercel DNS
 (`ns1/ns2.vercel-dns.com`), and the wildcard is already attached — verified

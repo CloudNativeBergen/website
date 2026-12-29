@@ -215,31 +215,38 @@ describe('provisionConference (kontroll#85)', () => {
     )
   })
 
-  it('passes reason and field of a BAD_USER_INPUT through, and nothing else', async () => {
-    data.provisionConference.mockRejectedValue(
-      createGraphQLError('copyFrom is not an edition of this organization', {
-        extensions: {
-          code: 'BAD_USER_INPUT',
-          reason: 'COPY_FROM_NOT_IN_ORG',
-          field: 'copyFrom',
-          orgId: 'org_secret',
-          http: { status: 418 },
+  it.each([
+    'COPY_FROM_NOT_IN_ORG',
+    'COPY_FROM_NOT_REGISTERED',
+    'PLATFORM_HOST_UNAVAILABLE',
+  ])(
+    'passes reason %s and its field through, and nothing else',
+    async (reason) => {
+      data.provisionConference.mockRejectedValue(
+        createGraphQLError('copyFrom is not an edition of this organization', {
+          extensions: {
+            code: 'BAD_USER_INPUT',
+            reason,
+            field: 'copyFrom',
+            orgId: 'org_secret',
+            http: { status: 418 },
+          },
+        }),
+      )
+      const res = await call(...(await tenant('owner')))
+      expect(((await res.json()) as { errors: unknown }).errors).toEqual([
+        {
+          message: 'copyFrom is not an edition of this organization',
+          path: ['provisionConference'],
+          extensions: {
+            code: 'BAD_USER_INPUT',
+            reason,
+            field: 'copyFrom',
+          },
         },
-      }),
-    )
-    const res = await call(...(await tenant('owner')))
-    expect(((await res.json()) as { errors: unknown }).errors).toEqual([
-      {
-        message: 'copyFrom is not an edition of this organization',
-        path: ['provisionConference'],
-        extensions: {
-          code: 'BAD_USER_INPUT',
-          reason: 'COPY_FROM_NOT_IN_ORG',
-          field: 'copyFrom',
-        },
-      },
-    ])
-  })
+      ])
+    },
+  )
 
   it.each([
     ['an unknown reason on BAD_USER_INPUT', 'BAD_USER_INPUT', 'ORG_EXISTS'],
