@@ -591,27 +591,48 @@ before that: the sync would stop granting while the site still reads Sanity.
    with Konf"; so are CLI bearer tokens.
 2. Watch the preflight for a week (owner decision 2): no access drift for the
    org on any day. Fix drift in Kontroll or Sanity, not by switching.
-3. Check that the org has no draft edition in preparation. After the switch nobody
-   can open `/admin` on a draft's address: identity gives no session, and so no
-   role, on a host that does not resolve publicly. An edition without a directory
-   row, such as one made by the site's new-edition wizard, has the same limit. So
-   compare two lists, both read-only. All the org's editions, from Sanity (`[]` can
-   also mean that you are not logged in):
+3. Check that every address the organizers use for `/admin` resolves publicly.
+   Identity gives a session, and so a role, only on a host that is verified, of an
+   active org, and of an edition that is not a draft. On any other host nobody can
+   open `/admin` after the switch. Compare two lists, both read-only. All the org's
+   editions, from Sanity:
 
    ```bash
    npx sanity documents query '*[_type == "conference" && organization._ref == "<org id>" && !(_id in path("drafts.**"))]{_id, title, visibility, domains}'
    ```
 
-   And their lifecycle, from tenant-directory D1 (`konf-tenant-directory`):
+   And their addresses, from tenant-directory D1 (`konf-tenant-directory`), one row
+   for each address:
 
    ```sql
-   SELECT id, slug, lifecycle FROM conferences WHERE org_id = '<org id>';
+   SELECT o.status AS org_status, c.id, c.slug, c.lifecycle,
+          d.hostname, d.verification
+   FROM organizations AS o
+   LEFT JOIN conferences AS c ON c.org_id = o.id
+   LEFT JOIN domains AS d ON d.conference_id = c.id AND d.org_id = o.id
+   WHERE o.id = '<org id>'
+   ORDER BY c.slug, d.hostname;
    ```
 
-   Every `_id` from Sanity must be an `id` in D1, and no `lifecycle` may be `draft`.
-   Otherwise take the draft live first (`docs/EDITION_LIFECYCLE.md`; it needs a
-   directory row), or wait with the switch. An edition created after the switch has the same limit until it is
-   live.
+   Switch only if all of these are true:
+   - Neither list is empty. An empty list is never a pass: the org id can be
+     mistyped, you may not be logged in to Sanity, or `SANITY_STUDIO_DATASET` can
+     name another dataset.
+   - `org_status` is `active`.
+   - Every `_id` from Sanity is an `id` in D1. The site's new-edition wizard makes
+     editions without a directory row. Production already refuses `/admin` on their
+     addresses, but development and preview builds stop working for them too.
+   - No `lifecycle` is `draft`.
+   - Every address the organizers use for `/admin` is a `hostname` with
+     `verification` = `verified`. `pending`, `failed` or a missing row does not
+     pass. Read `verification`, not the column `domains.status`.
+
+   Otherwise wait with the switch. Do not take a draft live only to pass this step:
+   that publishes the edition, can move the org's short address to it, and has no
+   supported undo. When the organizers are ready to publish it anyway, follow
+   [EDITION_GO_LIVE_RUNBOOK.md](EDITION_GO_LIVE_RUNBOOK.md) and run this check again.
+   An edition or address added after the switch has the same limit until it
+   resolves publicly.
 
 4. Read the latest preflight report for the org. Read-only, in identity D1
    (`konf-identity`):
@@ -630,11 +651,15 @@ before that: the sync would stop granting while the site still reads Sanity.
    - `status` covers all orgs and must be `ok` or `drift`. No row means that the
      sync has never run.
    - `counts` is null when the report has no access drift for the org. It is also
-     null for a mistyped org id, or an org the sync has not seen yet. If it is
-     set, `missingInSanity` and `roleMismatch` must be 0, or the switch refuses.
+     null for a mistyped org id, an org the sync has not seen yet, and an org that
+     has already switched. If it is set, `missingInSanity` and `roleMismatch` must
+     be 0, or the switch refuses.
    - `missing_ids` are the `_id`s of `speaker` documents in Sanity, not user ids.
      Look up each one before you accept it. The person loses `/admin` at the
-     switch. `[]` in the answer can also mean that you are not logged in to Sanity:
+     switch. If `missing_ids` is null while `missingInIdentity` in `counts` is above
+     0, the report is from an older version and the switch refuses: wait for the
+     next hourly sync. `[]` from the lookup can also mean that you are not logged in
+     to Sanity, or that `SANITY_STUDIO_DATASET` names another dataset:
 
      ```bash
      npx sanity documents query '*[_type == "speaker" && _id in ["<speaker id>"]]{_id, name}'
