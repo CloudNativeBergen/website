@@ -30,7 +30,7 @@ Migration work paused around 2026-11-10 and restarted on 2026-12-29 with the pla
 ## Work streams
 
 ```text
-A Access      1 week without other drift + #2309 -> switch orgs
+A Access      2027 live (C) + 1 week without other drift -> switch orgs
                 |        #2108 -> #2110 reviewer roles ------------------+
                 +-> E API clients #2115 -> MCP, konfctl                   |
 B CFP         #2302 API gaps -> push #2220 -> speaker editor #2210 -> #2079 organizer review
@@ -44,21 +44,21 @@ G Retire Sanity for structured data: needs A, B, D and F
 
 A, B, C and D run in parallel. E can start when a lane is free. F fills a free lane.
 
-| Stream                 | Now                                           | Next                                                               | Waiting for                                                 | Milestones         |
-| ---------------------- | --------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------- | ------------------ |
-| A. Access              | One week without other drift; #2108 meanwhile | First organization switches (owner decides); #2110 after #2108     | #2309                                                       | Platform 7         |
-| B. CFP                 | #2302, after #2309                            | #2220, then submit, edit and withdraw together (#2210), then #2079 | One contract PR at a time; secrets for `konf-notifications` | Platform 8, 9      |
-| C. Onboarding, revenue | 2027 draft and #2308, top priority            | #2312, #2179, #2254, then checkout (#2129)                         | Dates for the next edition; Stripe keys for checkout        | Platform 3, 10, 14 |
-| D. Operations          | Uptime and Sanity-fallback alerts (#1895)     | First cron moves (#1769)                                           | Workers Paid                                                | Platform 4, 5, 12  |
-| E. API clients         | Not started                                   | #2115, then MCP and konfctl                                        | A free lane                                                 | Platform 11        |
-| F. Data                | Not started                                   | Settings phase 4, #2091, #1868                                     | A free lane                                                 | Platform 2, 13     |
-| G. Retire Sanity       | Not started                                   | Remove remaining structured reads and writes                       | A, B, D and F                                               | Platform 13        |
+| Stream                 | Now                                          | Next                                                               | Waiting for                                                 | Milestones         |
+| ---------------------- | -------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------- | ------------------ |
+| A. Access              | #2108 and #2331; the hourly drift check runs | First organization switches (owner decides); #2110 after #2108     | The 2027 edition is live                                    | Platform 7         |
+| B. CFP                 | #2302                                        | #2220, then submit, edit and withdraw together (#2210), then #2079 | One contract PR at a time; secrets for `konf-notifications` | Platform 8, 9      |
+| C. Onboarding, revenue | 2027 draft and #2308, top priority           | #2312, #2325, #2332, #2179, #2254, then checkout (#2129)           | Dates for the next edition; Stripe keys for checkout        | Platform 3, 10, 14 |
+| D. Operations          | Uptime and Sanity-fallback alerts (#1895)    | First cron moves (#1769)                                           | Workers Paid                                                | Platform 4, 5, 12  |
+| E. API clients         | Not started                                  | #2115, then MCP and konfctl                                        | A free lane                                                 | Platform 11        |
+| F. Data                | Not started                                  | Settings phase 4, #2091, #1868                                     | A free lane                                                 | Platform 2, 13     |
+| G. Retire Sanity       | Not started                                  | Remove remaining structured reads and writes                       | A, B, D and F                                               | Platform 13        |
 
 ### Who does what
 
 - **Øyvind (`randax`):** stream D (#1895, #1870, #2307, then #1769 after Workers Paid) and the remaining Sanity reads in stream F (#1868).
 - **Hans (`Starefossen`):** streams A, B and C, then E. The rest of stream F has no owner yet.
-- `api/src/gateway.ts` and the generated schema files belong to #2309 until it has merged, then to #2302. Draft and go-live code in `services/conference` and `services/tenant-directory` belongs to #2308.
+- `api/src/gateway.ts` and the generated schema files belong to #2302. Draft and go-live code in `services/conference` and `services/tenant-directory` belongs to #2308.
 
 ### Taking the 2027 edition live (#2308)
 
@@ -76,6 +76,7 @@ Fallback: the site can open a CFP on the draft's own address. It is rehearsed on
 
 ### Where the streams meet
 
+- Cloud Native Days switches role source only after its 2027 edition is live. After a switch, nobody has an organizer role on the address of a draft (AUTHORIZATION.md §5.1), so organizers could not prepare the draft or see its proposals. The same goes for any organization that is preparing a draft.
 - The speaker editor does not need stream A. Organizer review can start on organization roles, but reviewers from outside the organization need #2110.
 - The API still lacks drafts, late-submission links and other things the form relies on (#2302).
 - The 2027 CFP opens on the current speaker editor, expected in late January. The editor moves to the API after that CFP closes.
@@ -93,7 +94,9 @@ Fallback: the site can open a CFP on the draft's own address. It is rehearsed on
 - If the API is down for more than 10 minutes, `/admin` refuses organizers, also in organizations that have not switched role source. There is no fallback to Sanity, because that could give removed organizers their access back.
 - If settings such as the ticketing connection differ between Sanity and D1 when an edition goes live, it goes live anyway and the organizer sees which ones differ. A mismatch must not delay the CFP.
 - An organization can switch role source without the organizers who have no Konf account. They lose `/admin` until they are invited in Kontroll (#2309).
-- Going live has no self-service undo in January. An operator follows a written procedure.
+- Going live has no self-service undo in January. An operator follows a written procedure: archive the edition, close its CFP and registration, and hide it. The short address stays on the new edition.
+- The 2027 edition goes live before Cloud Native Days switches role source.
+- The rehearsal takes KontainerKonf 2028 live. `kontainerkonf.konf.run` then stays on 2028.
 - `/admin` on localhost and previews asks the production API which source an organization's roles come from (#2314), and refuses without an answer. That includes offline work.
 - The 2027 edition starts with the placeholder dates 25-26 October 2027.
 - Keep the one-week wait before an organization switches role source. The hourly drift check is the evidence. There is no shadow log of sign-ins (#2324 was closed), so someone whose Konf sign-in does not work finds out after the switch. The aggressive mode from 2026-11-06 covers D1 data, not admin rights.
