@@ -19,6 +19,7 @@ import { createMembers } from './members'
 export { MemberError, type MemberRole } from './members'
 import { syncMembers, type SyncEnv } from './member-sync'
 import {
+  identityRoleSource,
   isIdentitySource,
   memberSyncStatus,
   setMemberSource,
@@ -94,6 +95,8 @@ export function createData(env: DataEnv) {
     memberSyncStatus: () => memberSyncStatus(env.DB),
     /** Whether identity owns the org's roles (#2101). */
     isIdentitySource: (orgId: string) => isIdentitySource(env.DB, orgId),
+    /** The same for an org the caller names; null when identity does not hold it. */
+    identityRoleSource: (orgId: string) => identityRoleSource(env.DB, orgId),
     /** Operator switch (#2101). Returns a refusal reason, or null. */
     setMemberSource: (orgId: string, identity: boolean, actorId: string) =>
       setMemberSource(env.DB, orgId, identity, actorId),

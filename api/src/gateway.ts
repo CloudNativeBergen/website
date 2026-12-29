@@ -86,6 +86,7 @@ export interface Env {
       orgId: string,
     ): Promise<{ orgRole: string | null; platformOperator: boolean } | null>
     isIdentitySource(orgId: string): Promise<boolean>
+    identityRoleSource(orgId: string): Promise<boolean | null>
   }
 }
 
@@ -405,6 +406,21 @@ async function memberAuthority({ env, site }: GatewayContext) {
   return { orgId, identitySource, role: principal?.orgRole ?? null }
 }
 
+const PRODUCTION_ISSUER = 'https://id.konf.app'
+
+/**
+ * `identityRoleSource` (#2101): public, by org id, a yes or no and nothing
+ * else. Only production answers: another environment has its own
+ * member_source table, whose "no" says nothing about an org switched in
+ * production. A failure throws: unknown is never "not switched". The caller is
+ * anyone, so an id too long to exist never reaches identity.
+ */
+async function identityRoleSource(env: Env, orgId: string) {
+  if (env.IDENTITY_ISSUER !== PRODUCTION_ISSUER || orgId.length > 200)
+    return null
+  return env.MEMBERSHIP.identityRoleSource(orgId)
+}
+
 /** @override labels that d1_override switches to the native subgraph. */
 export const D1_OVERRIDE_LABELS = new Set(['conference', 'conference-settings'])
 
@@ -589,6 +605,11 @@ export function createGateway(supergraph: string) {
           ctx.siteFlags,
         memberAuthority: (_: unknown, __: unknown, ctx: GatewayContext) =>
           memberAuthority(ctx),
+        identityRoleSource: (
+          _: unknown,
+          { orgId }: { orgId: string },
+          { env }: GatewayContext,
+        ) => identityRoleSource(env, orgId),
       },
     },
     plugins: () => [

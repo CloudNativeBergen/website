@@ -6,9 +6,12 @@ vi.mock('cloudflare:workers', () => ({ WorkerEntrypoint: class {} }))
 vi.mock('./handoff', () => ({ handoff: () => new Response('handoff') }))
 const syncMembers = vi.fn(async () => 'synced')
 const isIdentitySource = vi.fn(async (org: string) => org === 'org_s')
+const identityRoleSource = vi.fn(async (org: string) =>
+  org === 'org_s' ? true : null,
+)
 vi.mock('./data', () => ({
   createAuth: () => ({ handler: () => new Response('auth') }),
-  createData: () => ({ syncMembers, isIdentitySource }),
+  createData: () => ({ syncMembers, isIdentitySource, identityRoleSource }),
 }))
 
 const recordOperatorWrite = vi.fn(async () => undefined)
@@ -72,6 +75,12 @@ describe('member source RPC (#2101)', () => {
     const rpc = new Membership({} as never, {} as never)
     expect(await rpc.isIdentitySource('org_s')).toBe(true)
     expect(await rpc.isIdentitySource('org_a')).toBe(false)
+  })
+
+  it('Membership.identityRoleSource keeps null for an unknown org', async () => {
+    const rpc = new Membership({} as never, {} as never)
+    expect(await rpc.identityRoleSource('org_s')).toBe(true)
+    expect(await rpc.identityRoleSource('nope')).toBeNull()
   })
 })
 

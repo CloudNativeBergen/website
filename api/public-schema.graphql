@@ -671,6 +671,11 @@ type Query {
   Who owns the roles of the org on the site's asserted host, also when the host is unverified, inactive or a draft (#2101). Null for a host the directory does not hold, and for every caller but the site's signed server lane.
   """
   memberAuthority: MemberAuthority
+
+  """
+  Whether identity, not Sanity, owns the org's roles (#2101): true or false. Public, for development and preview sites, whose hosts the directory does not hold. Null when the org is unknown or the gateway is not production; treat null and any error as unknown, never as false.
+  """
+  identityRoleSource(orgId: ID!): Boolean
 }
 
 type ConferenceEdition {
