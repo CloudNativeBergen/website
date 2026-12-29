@@ -412,10 +412,12 @@ const PRODUCTION_ISSUER = 'https://id.konf.app'
  * `identityRoleSource` (#2101): public, by org id, a yes or no and nothing
  * else. Only production answers: another environment has its own
  * member_source table, whose "no" says nothing about an org switched in
- * production. A failure throws: unknown is never "not switched".
+ * production. A failure throws: unknown is never "not switched". The caller is
+ * anyone, so an id too long to exist never reaches identity.
  */
 async function identityRoleSource(env: Env, orgId: string) {
-  if (env.IDENTITY_ISSUER !== PRODUCTION_ISSUER) return null
+  if (env.IDENTITY_ISSUER !== PRODUCTION_ISSUER || orgId.length > 200)
+    return null
   return env.MEMBERSHIP.identityRoleSource(orgId)
 }
 

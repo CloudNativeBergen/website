@@ -1812,6 +1812,18 @@ describe('gateway', () => {
         expect(made.identityRoleSource).not.toHaveBeenCalled()
       })
 
+      it('an id over 200 characters is null, and never reaches identity', async () => {
+        const made = setup()
+        const query = (n: number) =>
+          `{ identityRoleSource(orgId: "${'a'.repeat(n)}") }`
+        await ask(made, query(200))
+        expect(made.identityRoleSource).toHaveBeenCalledTimes(1)
+        expect(await ask(made, query(201))).toEqual({
+          data: { identityRoleSource: null },
+        })
+        expect(made.identityRoleSource).toHaveBeenCalledTimes(1)
+      })
+
       it.each([
         ['no id', '{ identityRoleSource }'],
         ['a null id', '{ identityRoleSource(orgId: null) }'],
