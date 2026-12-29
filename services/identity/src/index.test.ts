@@ -5,9 +5,10 @@ vi.mock('cloudflare:workers', () => ({ WorkerEntrypoint: class {} }))
 // The auth handler is not under test here; stub it to see what reaches it.
 vi.mock('./handoff', () => ({ handoff: () => new Response('handoff') }))
 const syncMembers = vi.fn(async () => 'synced')
+const isIdentitySource = vi.fn(async (org: string) => org === 'org_s')
 vi.mock('./data', () => ({
   createAuth: () => ({ handler: () => new Response('auth') }),
-  createData: () => ({ syncMembers }),
+  createData: () => ({ syncMembers, isIdentitySource }),
 }))
 
 const recordOperatorWrite = vi.fn(async () => undefined)
@@ -63,6 +64,14 @@ describe('identity routing', () => {
     expect(prod).toBeDefined()
     expect(prod).not.toContain('LOGIN_TEST_PAGE')
     expect(cfg.split('"production": {')[0]).toContain('"LOGIN_TEST_PAGE": "1"')
+  })
+})
+
+describe('member source RPC (#2101)', () => {
+  it('Membership.isIdentitySource answers per org', async () => {
+    const rpc = new Membership({} as never, {} as never)
+    expect(await rpc.isIdentitySource('org_s')).toBe(true)
+    expect(await rpc.isIdentitySource('org_a')).toBe(false)
   })
 })
 

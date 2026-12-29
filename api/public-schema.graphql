@@ -296,6 +296,11 @@ type Mutation {
   seedDemoUser(email: String!, name: String!, profile: SpeakerProfileInput, role: MemberRole): ID
 
   """
+  Platform operators only (#2101). identity: true makes identity the source of the org's roles: the hourly sync stops granting and the site reads organizers from identity. Refused unless the latest member sync (under two hours old, not failed) reported no access drift for the org. identity: false rolls back. Audited.
+  """
+  setMemberSource(identity: Boolean!, orgId: ID!): Boolean
+
+  """
   Stores a web push subscription for the session user. An endpoint another user held moves to the caller.
   """
   subscribePush(input: PushSubscriptionInput!): Boolean
@@ -661,6 +666,11 @@ type Query {
   ticketSales: TicketSales
   health: String!
   rolloutFlags: SiteRolloutFlags
+
+  """
+  Who owns the roles of the org on the site's asserted host, also when the host is unverified, inactive or a draft (#2101). Null for a host the directory does not hold, and for every caller but the site's signed server lane.
+  """
+  memberAuthority: MemberAuthority
 }
 
 type ConferenceEdition {
@@ -1866,4 +1876,19 @@ type SiteRolloutFlags {
   apiRead: Boolean!
   identityLogin: Boolean!
   d1Write: Boolean!
+}
+
+type MemberAuthority {
+  """The org that holds the asserted host in the directory."""
+  orgId: ID!
+
+  """
+  True when identity owns this org's roles (#2101): the site reads its organizers from here, not Sanity.
+  """
+  identitySource: Boolean!
+
+  """
+  The caller's live org role; null without a signed-in user or membership.
+  """
+  role: String
 }

@@ -6,7 +6,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { evaluate, parse } from 'groq-js'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memberId, syncMembers, type SyncEnv } from './member-sync'
-import { memberSyncStatus } from './job-status'
+import { memberSyncStatus, PREFLIGHT_JOB, switchRefusal } from './job-status'
 
 const emit = vi.fn()
 vi.mock('./push', () => ({ emit: (e: unknown) => emit(e) }))
@@ -188,7 +188,7 @@ describe('syncMembers', () => {
       expect(q).not.toMatch(/\b(UPDATE|DELETE|REPLACE|UPSERT)\b/i)
     expect(seen.filter((q) => q.startsWith('INSERT INTO member '))).toEqual(
       Array(6).fill(
-        'INSERT INTO member (id, organizationId, userId, role) VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING',
+        'INSERT INTO member (id, organizationId, userId, role) SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM member_source WHERE organizationId = ?2) ON CONFLICT DO NOTHING',
       ),
     )
   })
@@ -339,6 +339,84 @@ describe('syncMembers drift mode (MEMBER_SOURCE_ORGS)', () => {
         .map((l) => JSON.parse(l))
         .filter((e) => e.event === 'identity.membership.granted'),
     ).toEqual([expect.objectContaining({ orgId: 'org-b', userId: 'u-ok' })])
+  })
+
+  it('an org switched by an operator (member_source row) is never granted (#2101)', async () => {
+    const { d1, seed, env } = await freshDb()
+    await seed(
+      "INSERT INTO member_source (organizationId, switchedAt, switchedBy) VALUES ('org-b', 1, 'op')",
+    )
+    await syncMembers(env)
+    expect(
+      (await members(d1)).filter((m) => m.organizationId === 'org-b'),
+    ).toEqual([])
+    // org-a still grants: only the switched org stopped.
+    expect(
+      (await members(d1)).some(
+        (m) => m.organizationId === 'org-a' && m.role === 'admin',
+      ),
+    ).toBe(true)
+    // Its drift is alerted as an identity-source org's, not as preflight.
+    const orgs = async (job?: string) =>
+      JSON.parse((await memberSyncStatus(d1, job))!.detail!).map(
+        (d: { orgId: string }) => d.orgId,
+      )
+    expect(await orgs()).toContain('org-b')
+    expect(await orgs(PREFLIGHT_JOB)).not.toContain('org-b')
+  })
+
+  it('an org switched while a sync is running is not granted by it (#2101)', async () => {
+    const { d1, env } = await freshDb()
+    // The switch lands after the run has read member_source.
+    const DB = new Proxy(d1, {
+      get(target, property) {
+        if (property !== 'prepare') {
+          const v = Reflect.get(target, property)
+          return typeof v === 'function' ? v.bind(target) : v
+        }
+        return (sql: string) => {
+          const stmt = target.prepare(sql)
+          if (sql !== 'SELECT organizationId FROM member_source') return stmt
+          return {
+            all: async () => {
+              const before = await stmt.all()
+              await target
+                .prepare(
+                  "INSERT INTO member_source (organizationId, switchedAt, switchedBy) VALUES ('org-b', 1, 'op')",
+                )
+                .run()
+              return before
+            },
+          }
+        }
+      },
+    })
+    await syncMembers({ ...env, DB })
+    const orgs = (await members(d1)).map((m) => m.organizationId)
+    expect(orgs).not.toContain('org-b')
+    expect(orgs).toContain('org-a')
+  })
+
+  it("records granting orgs' access drift as preflight, the switch gate's evidence (#2101)", async () => {
+    const { d1, user, env } = await freshDb()
+    await user('u-only-identity', 'x@example.com', 1)
+    await d1
+      .prepare(
+        "INSERT INTO member (id, organizationId, userId, role) VALUES ('m-x', 'org-b', 'u-only-identity', 'admin')",
+      )
+      .run()
+    await syncMembers(env)
+    const pre = await memberSyncStatus(d1, PREFLIGHT_JOB)
+    expect(pre?.status).toBe('drift')
+    expect(JSON.parse(pre!.detail!)).toContainEqual(
+      expect.objectContaining({
+        orgId: 'org-b',
+        counts: expect.objectContaining({ missingInSanity: 1 }),
+      }),
+    )
+    expect(await switchRefusal(d1, 'org-b')).toMatch(/drift/)
+    // The main status keeps meaning drift in identity-source orgs only.
+    expect((await memberSyncStatus(d1))?.status).toBe('ok')
   })
 
   it('computes drift both ways plus role mismatches, by id', async () => {
@@ -850,9 +928,10 @@ describe('member sync status', () => {
         granted: 0,
         detail: '[]',
       })
+      // One row per job, replaced on each run: the status and the preflight.
       expect(
         (await d1.prepare('SELECT * FROM job_status').all()).results,
-      ).toHaveLength(1)
+      ).toHaveLength(2)
     } finally {
       now.mockRestore()
     }
@@ -946,8 +1025,9 @@ describe('member sync status', () => {
       'identity.membership.granted',
       'identity.membership.synced',
       'job_status.write_failed',
+      'job_status.write_failed',
     ])
-    expect(JSON.parse(logs.at(-1)!)).toEqual({
+    expect(JSON.parse(logs.at(-2)!)).toEqual({
       event: 'job_status.write_failed',
       job: 'identity.member_sync',
     })

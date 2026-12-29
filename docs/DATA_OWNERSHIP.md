@@ -259,7 +259,14 @@ call is exempt. `DOMAIN_VERIFICATION_D1_HOST` has no default; unset, the d1
 source fails closed. Platform rows (method `platform`) read as
 `platform-owned`, so they route and are allowlisted as before. Writers
 (the domain router, `sync.ts`, the daily check) stay on Sanity with the phase 5
-dual write. Roll back by unsetting the variable.
+dual write.
+
+Roll back with Vercel's instant rollback to `konf-e62gb6z2n`, the last build
+from before the switch, then unset the variable. Unsetting alone changes nothing
+until the next build, and redeploying a commit that is already live does not
+build: `scripts/vercel-ignore.sh` finds no changed files and Vercel cancels it.
+Vercel keeps the production domains on the rolled-back build, so promote the
+next build by hand once it is ready.
 
 Phase 6 (read flip, #2248) prerequisite: routing reads in
 `DOMAIN_VERIFICATION_SOURCE=d1` mode go through the gateway's signed site
@@ -272,7 +279,13 @@ bucket fails routing for every custom host until the minute drains.
 Flip, owner only: run `mise run domains:import -- production --verify` the same
 day, then set `DOMAIN_VERIFICATION_D1_HOST` to a host whose org has no site
 traffic (see the prerequisite above) and `DOMAIN_VERIFICATION_SOURCE=d1` in
-production.
+production. The values take effect with the next production build.
+
+Switched on in production 2026-12-29, with `kontainerkonf.konf.run` as the
+lookup host. `PLATFORM_DOMAIN_SUFFIX` is not set in production, so the redirect
+guard, which runs in `enforce` mode there, trusts a `*.konf.run` host only if it
+is on the verified allowlist. None is, so next-auth sign-in is refused on them,
+in both modes. They sign in through identity instead.
 
 ### Hard parts
 

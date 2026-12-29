@@ -24,6 +24,11 @@ export class Membership extends WorkerEntrypoint<Env> {
   principal(userId: string, orgId: string) {
     return createData(this.env).principal(userId, orgId)
   }
+
+  /** Whether identity owns the org's roles (#2101), for `memberAuthority`. */
+  isIdentitySource(orgId: string) {
+    return createData(this.env).isIdentitySource(orgId)
+  }
 }
 
 /**
