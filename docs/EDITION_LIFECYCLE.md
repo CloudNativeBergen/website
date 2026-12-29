@@ -10,7 +10,7 @@ Lifecycle state is split across stores:
 - **Sanity homepage override:** Sanity `lifecycleStatus` (`cancelled | archived`, `sanity/schemaTypes/conference.ts:2229-2248`) acts as a homepage presentation toggle (`src/lib/homepage/lifecycle.ts:25-50`). Tenant-directory D1 `lifecycle` is the authoritative source of truth.
 - **Ended editions:** Editions whose `endDate` has passed remain `live` indefinitely until archived. There is no auto-archive timer.
 - **Existing create-edition flow:** The new-edition wizard (`src/app/(admin)/admin/settings/new-edition/page.tsx`) calls `api.conference.createEdition` (`src/server/routers/conference.ts:1520-1685`), cloning Sanity settings into a new document with `visibility: 'unlisted'`. It does not provision tenant-directory D1 or conference D1 rows; the `provisionConference` mutation does (docs/PROVISIONING_API.md). Neither takes the short address from the live edition (#2119).
-- **Tenant provisioning (#1924):** Inserts conferences with `lifecycle: 'draft'`, hiding them from public routing until published.
+- **Tenant provisioning (#1924):** Inserts conferences with `lifecycle: 'draft'`, hiding them from the public API until published.
 
 ## 2. Lifecycle State Machine
 
@@ -36,7 +36,7 @@ reopen  │             │            ▼
 ```
 
 - **States:**
-  - `draft`: In preparation. Hidden from public routing unless signed in as org member. Registration closed; CFP/programme unlisted.
+  - `draft`: In preparation. The API hides it unless the caller is signed in as an org member. The website does not read this state: anyone with the `<org>-<year>` address can open the pages, but they are `unlisted` (noindex, no sitemap). Registration closed; CFP closed until its dates are set.
   - `live`: Active edition. Publicly routed. Exactly one edition holds the bare `<org>.konf.run` alias unless extra concurrent live editions are licensed.
   - `archived`: Ended edition. Permanent historical record at `<org>-<year>.konf.run` and `<year>.<customDomain>`. Admin is read-only; programme and content frozen. Stores `archived_by` and `archived_at`.
   - `cancelled`: Explicit abort before or during event. Public homepage shows cancellation notice.
