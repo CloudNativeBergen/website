@@ -28,6 +28,7 @@
  * erase step re-runs it and never takes a plan from the client.
  */
 
+import { getPublishedId } from '@sanity/client/csm'
 import {
   mergeConferences,
   type ConferenceCandidate,
@@ -53,6 +54,7 @@ const MAX_SPEAKERS = 5
 export type ErasureKind =
   | 'speaker'
   | 'talks'
+  | 'heldSnapshots'
   | 'invitations'
   | 'sponsorContacts'
   | 'agreements'
@@ -372,6 +374,37 @@ export async function planOrgErasure(
       items: [
         ...talks.map((t) => ({ id: t._id, label: t.title ?? t._id })),
         ...(byKind.get('talks') ?? []),
+      ],
+    })
+  }
+
+  // What the erasure leaves on a talk (`speaker/erasure-snapshots.ts`). Reached
+  // through merged duplicates too, so a talk not known to be this
+  // organization's is counted, not named.
+  const held = full.flatMap((s) => s.plan!.snapshotsHeld)
+  if (held.length > 0) {
+    const items = held.flatMap(({ id, reason }) => {
+      const talk = talks.find(
+        (t) => getPublishedId(t._id) === getPublishedId(id),
+      )
+      return talk ? [{ id, label: `${talk.title ?? talk._id}: ${reason}` }] : []
+    })
+    const unnamed = held.length - items.length
+    groups.push({
+      kind: 'heldSnapshots',
+      title: 'Profile copies on talks that cannot be cleared now',
+      action: 'keep',
+      note: 'A talk keeps a copy of the speaker’s profile from when it was submitted. These copies stay, and the verification will not say CLEAN. Do what each line says and run the preview again before you erase: afterwards only the platform operator can finish, with the CLI.',
+      items: [
+        ...items,
+        ...(unnamed > 0
+          ? [
+              {
+                id: '',
+                label: `${unnamed} on talks this page cannot name. Ask the platform operator, who sees them with the CLI.`,
+              },
+            ]
+          : []),
       ],
     })
   }

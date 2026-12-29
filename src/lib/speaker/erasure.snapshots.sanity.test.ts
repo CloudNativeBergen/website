@@ -68,6 +68,9 @@ const DUP = 'spkdup0002'
 const BOB = 'spkbob0003'
 const GONE = 'spkgone004'
 
+/** What an erasure leaves of a merge with DUP until no snapshot is found. */
+const BARE_TRAIL = [{ _key: DUP, _type: 'speakerMergeRecord', loserId: DUP }]
+
 const ref = (id: string, key?: string) => ({
   _type: 'reference',
   _ref: id,
@@ -262,9 +265,7 @@ describe('merge, then erase', () => {
 
       expect(result.err).toBeNull()
       // Only the opaque id is left of the trail while the copy is held.
-      expect(store().doc(ADA)?.mergedWith).toEqual([
-        { _key: DUP, _type: 'speakerMergeRecord', loserId: DUP },
-      ])
+      expect(store().doc(ADA)?.mergedWith).toEqual(BARE_TRAIL)
       expect(result.verification).toMatchObject({
         clean: false,
         residual: releasesFail
@@ -293,17 +294,73 @@ describe('merge, then erase', () => {
     })
     seed(speaker(DUP), copy)
     expect((await merge()).err).toBeNull()
-    // The commit drops the trail, so only the ids read before it lead here.
     store().afterNextCommit(() => store().put(copy))
 
     const result = await erase()
 
     expect(result.err).toBeNull()
-    expect(store().doc(ADA)?.mergedWith).toBeUndefined()
+    // Only this id leads a re-run to the copy.
+    expect(store().doc(ADA)?.mergedWith).toEqual(BARE_TRAIL)
     expect(result.verification).toMatchObject({
       clean: false,
       residual: { talkSnapshotIds: ['versions.rel.talk-1'] },
     })
+    expect((await verifySpeakerErasure(ADA))?.clean).toBe(false)
+
+    const rerun = await erase()
+
+    expect(rerun.err).toBeNull()
+    expect(snapshotOf('versions.rel.talk-1')).toBeUndefined()
+    expect(store().doc(ADA)?.mergedWith).toBeUndefined()
+    expect(rerun.verification?.clean).toBe(true)
+  })
+
+  it('is not CLEAN while the merged ids cannot be dropped, and a re-run drops them', async () => {
+    seed(speaker(DUP), talk('talk-1', [DUP]))
+    expect((await merge()).err).toBeNull()
+    store().afterNextCommit(() => store().failPatchesOf(ADA))
+
+    const result = await erase()
+
+    expect(result.err).toBeNull()
+    expect(store().doc(ADA)?.mergedWith).toEqual(BARE_TRAIL)
+    expect(result.verification).toMatchObject({
+      clean: false,
+      residual: { speakerFields: ['mergedWith'], talkSnapshots: 0 },
+    })
+
+    store().allowPatchesOf(ADA)
+    const rerun = await erase()
+
+    expect(rerun.committed).toBe(true)
+    expect(store().doc(ADA)?.mergedWith).toBeUndefined()
+    expect(rerun.verification?.clean).toBe(true)
+    // Finished: a third run writes nothing.
+    const commits = store().commits.length
+    expect((await erase()).committed).toBe(false)
+    expect(store().commits.length).toBe(commits)
+  })
+
+  it('keeps the merged ids when the speaker changed after the verification read them', async () => {
+    seed(speaker(DUP), talk('talk-1', [DUP]))
+    expect((await merge()).err).toBeNull()
+    const late = { _key: GONE, _type: 'speakerMergeRecord', loserId: GONE }
+    store().afterNextCommit(() =>
+      // Runs before the erasure's next write, which is the drop.
+      store().beforeNextCommit(() => {
+        const doc = store().doc(ADA)!
+        store().put({
+          ...doc,
+          _rev: 'rev-late-merge',
+          mergedWith: [...(doc.mergedWith as object[]), late],
+        })
+      }),
+    )
+
+    const result = await erase()
+
+    expect(store().doc(ADA)?.mergedWith).toEqual([...BARE_TRAIL, late])
+    expect(result.verification?.clean).toBe(false)
   })
 
   it('leaves a snapshot that names a duplicate merged into the CO-SPEAKER', async () => {
@@ -424,8 +481,12 @@ describe('verification', () => {
     expect(result.err).toBeNull()
     expect(snapshotOf('talk-1')).toBeUndefined()
     expect(snapshotOf('versions.rel.talk-1')).toEqual(snapshot(ADA))
-    expect(result.plan?.snapshotsHeld.map((x) => x.id)).toEqual([
-      'versions.rel.talk-1',
+    // Never "archive it, then re-run": that is CLEAN over a kept copy.
+    expect(result.plan?.snapshotsHeld).toEqual([
+      {
+        id: 'versions.rel.talk-1',
+        reason: expect.stringContaining('unschedule the release, re-run'),
+      },
     ])
     expect(result.verification).toMatchObject({
       clean: false,
@@ -452,6 +513,30 @@ describe('verification', () => {
         talkSnapshots: 0,
         talkSnapshotsUnlisted: 1,
       },
+    })
+  })
+
+  it('is not CLEAN when the version lookup answers no list, and still clears what it reads by id', async () => {
+    h.releases = [{ name: 'rel', state: 'active' }]
+    const held = { speakerSnapshot: snapshot(ADA), feedbackCode: 'CODE01' }
+    seed(
+      talk('talk-1', [ADA]),
+      talk('versions.rel.talk-1', [ADA], held),
+      // In a release the list does not name yet: only the lookup finds it.
+      talk('versions.new.talk-1', [ADA], held),
+    )
+    h.nullFor = 'sanity::versionOf'
+
+    const result = await erase()
+
+    expect(result.err).toBeNull()
+    const cleared = store().doc('versions.rel.talk-1')
+    expect(cleared?.speakerSnapshot).toBeUndefined()
+    expect(cleared?.feedbackCode).toBeUndefined()
+    expect(snapshotOf('versions.new.talk-1')).toEqual(snapshot(ADA))
+    expect(result.verification).toMatchObject({
+      clean: false,
+      residual: { talkSnapshotsUnlisted: 1, feedbackHeld: 1 },
     })
   })
 

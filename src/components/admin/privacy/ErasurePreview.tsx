@@ -47,8 +47,10 @@ export function ErasurePreview({
         </ul>
         {!result.clean && (
           <p className="text-sm text-red-700 dark:text-red-400">
-            Something is left. Run the preview again, or ask the platform
-            operator to use the CLI.
+            Something is left. If a speaker line above says so, send that line
+            to the platform operator, who finishes with the CLI: the address is
+            erased, so this page cannot find the speaker again. For any other
+            line, run the preview again.
           </p>
         )}
       </section>

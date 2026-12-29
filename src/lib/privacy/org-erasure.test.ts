@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { clientReadUncached } from '@/lib/sanity/client'
 import { mergeKonfApiConference, rolloutFlags } from '@/lib/conference/konf-api'
+import { eraseSpeakerInPlace } from '@/lib/speaker/erasure'
 import { planOrgErasure } from './org-erasure'
 
 vi.mock('@/lib/sanity/client', () => ({
@@ -113,5 +114,47 @@ describe('planOrgErasure workshop signups (#2011)', () => {
       { id: 'ws-2', label: 'Helm (Sanity conf-a)' },
       { id: 'ws-3', label: 'Workshop (Sanity conf-b)' },
     ])
+  })
+})
+
+describe('planOrgErasure talk profile snapshots that stay', () => {
+  it('lists them as kept with the reason, and only counts one on a talk not known to be ours', async () => {
+    fetchMock.mockImplementation(async (query: string) => {
+      if (query.includes('"signups"')) return { invitations: [], signups: [] }
+      if (query.startsWith('count(')) return 0
+      if (query.includes('_type == "speaker"')) {
+        return [{ _id: 'sp-1', name: 'Name' }]
+      }
+      if (query.includes('_type == "talk"')) {
+        return [{ _id: 'talk-1', title: 'Our talk' }]
+      }
+      return []
+    })
+    vi.mocked(eraseSpeakerInPlace).mockResolvedValue({
+      err: null,
+      plan: {
+        documentPatches: [],
+        documentDeletes: [],
+        refusals: [],
+        sharedByLinkOnly: [],
+        snapshotsHeld: [
+          { id: 'versions.rel.talk-1', reason: 'locked' },
+          { id: 'talk-elsewhere', reason: 'unclear' },
+        ],
+      },
+    } as unknown as Awaited<ReturnType<typeof eraseSpeakerInPlace>>)
+
+    const { preview } = await planOrgErasure('ada@example.test', 'org-a')
+
+    expect(
+      preview.groups.find((g) => g.kind === 'heldSnapshots'),
+    ).toMatchObject({
+      action: 'keep',
+      items: [
+        { id: 'versions.rel.talk-1', label: 'Our talk: locked' },
+        { id: '', label: expect.stringMatching(/^1 on talks/) },
+      ],
+    })
+    expect(JSON.stringify(preview)).not.toContain('talk-elsewhere')
   })
 })

@@ -130,7 +130,7 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
     )
   }
 
-  const lastUpdated = 'November 8, 2026'
+  const lastUpdated = 'December 29, 2026'
   const legal = await resolveLegalConfig(conference)
   const contactEmail = legal.contactEmail
   // EMPTY when no legal entity could be resolved. `legal.controllerResolved`
@@ -2019,9 +2019,11 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
                               </div>
                             </td>
                             <td className="px-6 py-4 text-sm text-gray-700 dark:text-gray-300">
-                              <span className="font-medium">Indefinitely</span>
+                              <span className="font-medium">
+                                Until you ask us to remove it
+                              </span>
                               <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-                                With option to request removal
+                                Talk titles and abstracts are kept indefinitely
                               </div>
                             </td>
                             <td className="px-6 py-4 text-sm text-gray-700 dark:text-gray-300">
@@ -2392,13 +2394,12 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
                         About Archived Speaker Profiles
                       </h3>
                       <p className="text-sm text-blue-700 dark:text-blue-300">
-                        We maintain archived versions of conference programs
-                        with speaker information for historical and community
-                        purposes. This information was previously published with
-                        consent and serves the public interest of documenting
-                        our technology community&rsquo;s history. You can
-                        request removal of your information from archives at any
-                        time by contacting us.
+                        We keep past conference programs as a record of our
+                        technology community&rsquo;s history. Talk titles and
+                        abstracts are kept indefinitely. Your name, bio and
+                        photo are kept until you ask us to erase them, and then
+                        we remove them. You can ask at any time by contacting
+                        us.
                       </p>
                     </div>
                   </div>

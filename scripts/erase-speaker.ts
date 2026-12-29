@@ -181,7 +181,7 @@ async function main(): Promise<number> {
 
   console.log(
     `\nCommitted: ${result.committed}` +
-      (result.plan?.noop && result.repairedPostVariants === 0
+      (result.plan && !result.committed
         ? result.plan.feedbackHeld.length > 0 ||
           result.plan.snapshotsHeld.length > 0
           ? ' (nothing to write now; some talks are still HELD, see above)'

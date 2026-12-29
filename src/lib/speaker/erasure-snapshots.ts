@@ -17,7 +17,10 @@
  *
  * LOCKED VERSIONS. A copy in a release that is not `active` cannot be patched
  * (it would fail the whole transaction, see `./erasure-feedback.ts`). It is
- * reported as held and counted. The same when the releases cannot be listed.
+ * reported as held and counted. The same when the versions cannot be listed.
+ * Archiving a release deletes its documents from the dataset, and unarchiving
+ * restores them (`@sanity/client`, `releases.archive`), so the advice is to
+ * unschedule: a re-run after archiving would say CLEAN over a kept copy.
  *
  * Pure planner plus one read function, split from `./erasure.ts` like its
  * siblings. A failed read throws or is reported, never taken for "none".
@@ -207,12 +210,12 @@ export function planSpeakerSnapshotErasure(inputs: SpeakerSnapshotInputs): {
         .map((c) => ({
           id: c.id,
           reason:
-            'the copy waits in a release that is not active (Sanity locks it); re-run once the release is published or archived',
+            'the copy waits in a release that is not active (Sanity locks it): unschedule the release, re-run, then schedule or archive it again. Do not archive it first: that only hides the copy, and unarchiving brings it back',
         })),
       ...inputs.unlistedTalkIds.map((id) => ({
         id,
         reason:
-          'the releases could not be listed: a release copy may still hold a snapshot; re-run',
+          'the versions of the talk could not be listed: a release copy may still hold a snapshot; re-run',
       })),
     ],
   }

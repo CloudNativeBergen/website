@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
 import { fn } from 'storybook/test'
 import { ErasurePreview } from './ErasurePreview'
-import { sharedSpeakerPreview } from './fixtures'
+import { heldSnapshotPreview, sharedSpeakerPreview } from './fixtures'
 
 const meta = {
   title: 'Systems/Admin/Settings/Privacy Erasure Preview',
@@ -19,6 +19,23 @@ export const Refused: Story = {
     preview: {
       ...sharedSpeakerPreview,
       refusals: ['Speaker speaker-1: sole organizer of Bergen 2026'],
+    },
+  },
+}
+
+export const HeldSnapshot: Story = {
+  args: { preview: heldSnapshotPreview },
+}
+
+export const Residual: Story = {
+  args: {
+    result: {
+      clean: false,
+      verification: [
+        'Speaker speaker-1: RESIDUAL DATA FOUND {"talkSnapshots":1,"talkSnapshotIds":["versions.rAutumn.talk-1"]}',
+        'Sponsor contacts: CLEAN',
+      ],
+      counts: { speakers: 1 },
     },
   },
 }

@@ -62,11 +62,14 @@ exactly as below. Then:
    invitations (also those with no speaker document), sponsor contacts, workshop
    signups and the workshop login, and other references. It shows nothing about
    other organizations: "What remains" is always the one line "Data held by
-   other organizations is neither shown nor touched here".
+   other organizations is neither shown nor touched here". A talk profile
+   snapshot the run cannot clear (step 3e) is listed as kept, with the reason.
 2. Type the email address to confirm, and erase. The server plans again from the
    address; it never uses the plan the page showed.
 3. File the verification it prints (`CLEAN`, or `RESIDUAL DATA FOUND`) with the
-   DSR record, as with the CLI in step 5.
+   DSR record, as with the CLI in step 5. If a speaker is not `CLEAN`, finish
+   with the CLI and the speaker id in that line: the address is gone, so the page
+   cannot find the person again.
 
 **The organization boundary.** The page acts for one organization only:
 
@@ -439,12 +442,18 @@ merged into the person. A co-speaker's snapshot is not touched.
 The dry run lists what it cannot clear under
 `Talk profile snapshots NOT cleared`:
 
-- **a version in a release that is not `active`** (Sanity locks it), or
-  **releases that could not be listed**: re-run `--commit` once the release is
-  published or archived, or the releases list again;
+- **a version in a release that is not `active`** (Sanity locks it): unschedule
+  the release, which makes it active again, re-run `--commit`, then schedule or
+  archive it again. **Do not archive or publish it first.** Archiving deletes the
+  release's documents from the dataset, so the re-run would find nothing and say
+  `CLEAN`, while Sanity still holds the copy and unarchiving brings it back.
+  Publishing puts the snapshot on the public talk;
+- **versions that could not be listed**: re-run `--commit` later;
 - **a snapshot that names no known speaker, on a talk where the person is not the
-  only speaker on every version.** It may be a co-speaker's, so the run leaves it. Open the talk in Studio and compare
-  the snapshot with the people on it. If it is the erased person's, clear it:
+  only speaker on every version.** It may be a co-speaker's, so the run leaves it.
+  Open the talk in Studio and compare the snapshot with the people on it. If it is
+  the erased person's, clear it. Run `npx sanity login` first: a query without a
+  login answers `[]`, which reads as "no such document":
 
   ```sh
   npx sanity documents query '*[_id == "<documentId>"]{_id, _rev, speakerSnapshot}'
@@ -452,19 +461,35 @@ The dry run lists what it cannot clear under
 
   then remove `speakerSnapshot` from that document with a patch. If it is the
   co-speaker's, leave it and write in the DSR record that you checked it: the
-  verification keeps counting it.
+  verification keeps counting it, so it is never `CLEAN` for this person, and the
+  bare ids below stay for good.
 
 The verification counts `talkSnapshots` (snapshots left, a locked or unclear one
 included, with their document ids in `talkSnapshotIds`) and
-`talkSnapshotsUnlisted` (talks whose release copies could not be listed, where a
+`talkSnapshotsUnlisted` (talks whose versions could not be listed, where a
 snapshot would be unseen). It is not `CLEAN` until both are 0.
 
-While a snapshot is held, `mergedWith` is cut down to the bare ids of the
-duplicates merged into the person, so that a re-run can still find a snapshot
-kept under one of them. The re-run that clears the last one drops them too.
+The transaction cuts `mergedWith` down to the bare ids of the duplicates merged
+into the person, so that a re-run can still find a snapshot kept under one of
+them. They are dropped as the last write of the run, once its verification finds
+no snapshot. If it finds one, or that write fails, they stay, `speakerFields`
+lists `mergedWith`, and the next `--commit` looks again.
 
-Two cases nothing finds. Check the talks by hand when they apply:
+Cases nothing finds. Check the talks by hand when they apply:
 
+- **An archived release.** Its documents are not in the dataset, so a snapshot in
+  one is not seen, cleared or counted, and unarchiving the release restores it.
+  If a release that held one of the person's talks was archived before the
+  erasure, unarchive it, re-run `--commit`, and archive it again.
+- **The seconds around the run.** Sanity's queries can lag a write by about a
+  second, so a snapshot written just before or during the run can be missed. Run
+  `--verify` a minute later; it cannot look under a merged duplicate any more. A
+  co-speaker added to another version of the talk between the read and the commit
+  is not seen either, so a snapshot that names nobody can be cleared as the
+  person's.
+- **A snapshot that names nobody, on a talk that no longer points at the person**
+  in any version. The API always writes the reference, so this takes an edit by
+  hand.
 - **A mis-merge.** If the dry run redacts an entry in **another** speaker's merge
   trail, a merge once folded the person's record into that speaker, and a
   snapshot of the person on a talk moved with it. It now names the other speaker.
@@ -511,7 +536,10 @@ residual — but it cannot recount anything keyed on an address. See
 [the limit](#the-limit---verify-on-its-own-cannot-recount-the-trail) before
 quoting its `CLEAN` at anyone.
 
-If it reports residual data, re-run step 2 — the operation converges.
+If it reports residual data, re-run step 2. A re-run finishes what a failed or
+raced run left, but not what is held: for a non-zero `talkSnapshots` or
+`talkSnapshotsUnlisted` do what step 3e says first, and for `feedbackHeld`
+step 3d.
 
 ### 6. Prove the fixed point (first time, and after any change to the operation)
 
@@ -724,10 +752,9 @@ nothing to select on and comes back **0 whether or not anything is left** —
 invitations, sign-in tokens, ticket entries, and the merge trail.
 
 The ids of duplicates merged into the person go the same way, with
-`mergedWith`, unless the run held a talk snapshot (step 3e): then those ids stay
-until a re-run clears it. After a run that held none, a standalone run misses a
-talk snapshot written later under such a duplicate when nothing else on the talk,
-in any version, points at the person.
+`mergedWith`, once a commit's verification has found no talk snapshot (step 3e).
+After that, a standalone run misses a talk snapshot written later under such a
+duplicate when nothing else on the talk, in any version, points at the person.
 
 The verification that runs **as part of `--commit`** does not have this problem:
 it is handed the match set and the merged ids read before the transaction. So:
@@ -873,7 +900,8 @@ RFC 2606 — undeliverable, and it can never be a verified OAuth email.
 `title`, `flags`, `gender`, `genderSelfDescribe`, `country`,
 `pushSubscriptions`, `pushPreferences`, `messagingEmailDefault`, `mergedWith`
 (their own merge trail, dropped whole — it holds copies of other people's deleted
-records; only its bare ids stay while a talk snapshot is held, step 3e), `consent.dataProcessing.ipAddress`.
+records; its bare ids go last, once no talk snapshot is found, step 3e),
+`consent.dataProcessing.ipAddress`.
 
 **Kept:** `_id` (referential identity — the point of the decision),
 `organizations` (tenancy guards read it; unsetting makes the document
