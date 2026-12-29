@@ -15,7 +15,7 @@ A coherent multi-tenant SaaS. `api.konf.app` is the only door (site, Kontroll, C
 - The site reads domain verification from D1 since 2026-12-29 (#2207).
 - The site asks the API which source an organization's roles come from before it opens `/admin` (#2305, #2314, #2128). No organization has switched.
 - Erasing a speaker also clears the profile copies kept on talks (#2304).
-- The conference Worker can prepare and publish a draft edition (#2316), and the site refreshes all its addresses (#2318). Nothing calls these yet.
+- The API can take a draft edition live (#2316, #2318, #2321). Kontroll has no button for it yet.
 - The next edition is created as a draft on its own `konf.run` address, and the live edition keeps its addresses (#2303).
 - Conference settings phases 1 to 3 are in D1. Phases 4 and 5 remain (see [DATA_OWNERSHIP.md](./DATA_OWNERSHIP.md)).
 
@@ -31,7 +31,7 @@ Migration work paused around 2026-11-10 and restarted on 2026-12-29 with the pla
 
 ```text
 A Access      1 week without other drift + #2309 -> switch orgs
-                |        #2108 -> 1 week shadow -> #2110 reviewer roles --+
+                |        #2108 -> #2110 reviewer roles ------------------+
                 +-> E API clients #2115 -> MCP, konfctl                   |
 B CFP         #2302 API gaps -> push #2220 -> speaker editor #2210 -> #2079 organizer review
 C Onboarding  2027 draft -> go-live #2308 -> 2027 CFP (late January)
@@ -46,8 +46,8 @@ A, B, C and D run in parallel. E can start when a lane is free. F fills a free l
 
 | Stream                 | Now                                           | Next                                                               | Waiting for                                                 | Milestones         |
 | ---------------------- | --------------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------- | ------------------ |
-| A. Access              | One week without other drift; #2108 meanwhile | First organization switches (owner decides), then #2110            | #2309, after step 3 of #2308                                | Platform 7         |
-| B. CFP                 | #2302, after step 3 of #2308                  | #2220, then submit, edit and withdraw together (#2210), then #2079 | One contract PR at a time; secrets for `konf-notifications` | Platform 8, 9      |
+| A. Access              | One week without other drift; #2108 meanwhile | First organization switches (owner decides), then #2110            | #2309                                                       | Platform 7         |
+| B. CFP                 | #2302, after #2309                            | #2220, then submit, edit and withdraw together (#2210), then #2079 | One contract PR at a time; secrets for `konf-notifications` | Platform 8, 9      |
 | C. Onboarding, revenue | 2027 draft and #2308, top priority            | #2312, #2179, #2254, then checkout (#2129)                         | Dates for the next edition; Stripe keys for checkout        | Platform 3, 10, 14 |
 | D. Operations          | Uptime and Sanity-fallback alerts (#1895)     | First cron moves (#1769)                                           | Workers Paid                                                | Platform 4, 5, 12  |
 | E. API clients         | Not started                                   | #2115, then MCP and konfctl                                        | A free lane                                                 | Platform 11        |
@@ -58,7 +58,7 @@ A, B, C and D run in parallel. E can start when a lane is free. F fills a free l
 
 - **Øyvind (`randax`):** stream D (#1895, #1870, #2307, then #1769 after Workers Paid) and the remaining Sanity reads in stream F (#1868).
 - **Hans (`Starefossen`):** streams A, B and C, then E. The rest of stream F has no owner yet.
-- `api/src/gateway.ts` and the generated schema files belong to step 3 of #2308 until it has merged. Draft and go-live code in `services/conference` and `services/tenant-directory` belongs to #2308.
+- `api/src/gateway.ts` and the generated schema files belong to #2309 until it has merged, then to #2302. Draft and go-live code in `services/conference` and `services/tenant-directory` belongs to #2308.
 
 ### Taking the 2027 edition live (#2308)
 
@@ -66,8 +66,8 @@ In this order, all before late January:
 
 1. Done (#2316). Conference Worker: prepare and publish an edition.
 2. Done (#2318). Site: refresh the caches of every address the edition has, and never remove an edition's last address.
-3. Tenant directory and gateway: take a draft live. Refuse to set an edition back to draft while it holds the organization's main address or is its only live edition.
-4. Kontroll: the publish button.
+3. Done (#2321). Tenant directory and gateway: take a draft live. Refuse to set an edition back to draft while it holds the organization's main address or is its only live edition.
+4. In review. Kontroll: the publish button.
 5. Runbook, with a rehearsal on KontainerKonf.
 
 Fallback: the site can open a CFP on the draft's own address. It is rehearsed on KontainerKonf too.
@@ -96,7 +96,7 @@ Fallback: the site can open a CFP on the draft's own address. It is rehearsed on
 - Going live has no self-service undo in January. An operator follows a written procedure.
 - `/admin` on localhost and previews asks the production API which source an organization's roles come from (#2314), and refuses without an answer. That includes offline work.
 - The 2027 edition starts with the placeholder dates 25-26 October 2027.
-- Keep both one-week waits in stream A. The aggressive mode from 2026-11-06 covers D1 data, not admin rights.
+- Keep the one-week wait before an organization switches role source. The hourly drift check is the evidence. There is no shadow log of sign-ins (#2324 was closed), so someone whose Konf sign-in does not work finds out after the switch. The aggressive mode from 2026-11-06 covers D1 data, not admin rights.
 - Not now: gateway response cache (#1789), logos in R2 (#1866), task management (#2159), and cron moves other than those Workers Paid unblocks.
 
 2026-11-06:
