@@ -593,15 +593,25 @@ before that: the sync would stop granting while the site still reads Sanity.
    org on any day. Fix drift in Kontroll or Sanity, not by switching.
 3. Check that the org has no draft edition in preparation. After the switch nobody
    can open `/admin` on a draft's address: identity gives no session, and so no
-   role, on a host that does not resolve publicly. Take the draft live first
-   (`docs/EDITION_LIFECYCLE.md`), or wait with the switch. A draft created after
-   the switch has the same limit. Read-only, in tenant-directory D1
-   (`konf-tenant-directory`); it must return no rows:
+   role, on a host that does not resolve publicly. An edition without a directory
+   row, such as one made by the site's new-edition wizard, has the same limit. So
+   compare two lists, both read-only. All the org's editions, from Sanity (`[]` can
+   also mean that you are not logged in):
+
+   ```bash
+   npx sanity documents query '*[_type == "conference" && organization._ref == "<org id>" && !(_id in path("drafts.**"))]{_id, title, visibility, domains}'
+   ```
+
+   And their lifecycle, from tenant-directory D1 (`konf-tenant-directory`):
 
    ```sql
-   SELECT id, slug, name FROM conferences
-   WHERE org_id = '<org id>' AND lifecycle = 'draft';
+   SELECT id, slug, lifecycle FROM conferences WHERE org_id = '<org id>';
    ```
+
+   Every `_id` from Sanity must be an `id` in D1, and no `lifecycle` may be `draft`.
+   Otherwise take the draft live first (`docs/EDITION_LIFECYCLE.md`; it needs a
+   directory row), or wait with the switch. An edition created after the switch has the same limit until it is
+   live.
 
 4. Read the latest preflight report for the org. Read-only, in identity D1
    (`konf-identity`):
