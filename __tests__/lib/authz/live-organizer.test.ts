@@ -610,12 +610,77 @@ describe('identity as the member source (#2101)', () => {
   it('a switch seen since then ends the grace', async () => {
     h.rights.set('sp-i', ['org-A'])
     expect(await adminCode()).toBe('OK')
-    clearOrgAuthorityMemo()
+    vi.advanceTimersByTime(61_000)
     h.identitySource = true
     expect(await adminCode()).toBe('FORBIDDEN')
-    clearOrgAuthorityMemo()
+    vi.advanceTimersByTime(61_000)
     h.gatewayDown = true
     expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+  })
+
+  it.each([
+    ['answers 503', 503],
+    ['times out', 0],
+  ])(
+    'a switch seen ends the grace at once, also when the token call %s',
+    async (_, status) => {
+      h.rights.set('sp-i', ['org-A'])
+      h.jwt = 'jwt-i'
+      expect(await adminCode()).toBe('OK')
+      vi.advanceTimersByTime(61_000)
+      h.identitySource = true
+      h.tokenStatus = status
+      expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+      expect(await requestMemberSource()).toBe('unknown')
+      vi.advanceTimersByTime(61_000)
+      h.gatewayDown = true
+      expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+    },
+  )
+
+  it.each([
+    ['the same host', 'a.example'],
+    ['another host of the org', 'b.example'],
+  ])(
+    'a remembered "not switched" does not restart the grace after a switch seen on %s',
+    async (_, other) => {
+      h.host = 'a.example'
+      h.jwt = 'jwt-a'
+      expect(await requestMemberSource()).toBe('sanity')
+      vi.advanceTimersByTime(20_000)
+      h.identitySource = true
+      h.host = other
+      h.jwt = 'jwt-b'
+      expect(await requestMemberSource()).toBe('identity')
+      vi.advanceTimersByTime(20_000)
+      h.host = 'a.example'
+      h.jwt = 'jwt-a'
+      expect(await requestMemberSource()).toBe('sanity') // for 60 s at most
+      h.gatewayDown = true
+      vi.advanceTimersByTime(21_000)
+      expect(await requestMemberSource()).toBe('unknown')
+    },
+  )
+
+  it('a host that moves to a switched org ends the grace, also when the token call fails', async () => {
+    h.jwt = 'jwt-i'
+    expect(await requestMemberSource()).toBe('sanity')
+    vi.advanceTimersByTime(61_000)
+    h.org = h.directoryOrg = 'org-B'
+    h.identitySource = true
+    h.tokenStatus = 503
+    expect(await requestMemberSource()).toBe('unknown')
+  })
+
+  it('after a switch back, a new "not switched" starts the grace again', async () => {
+    h.identitySource = true
+    expect(await requestMemberSource()).toBe('identity')
+    vi.advanceTimersByTime(61_000)
+    h.identitySource = false
+    expect(await requestMemberSource()).toBe('sanity')
+    vi.advanceTimersByTime(61_000)
+    h.gatewayDown = true
+    expect(await requestMemberSource()).toBe('sanity')
   })
 
   it("one signed-in user's answer is never served to another on the same host", async () => {
@@ -641,10 +706,27 @@ describe('identity as the member source (#2101)', () => {
     )
   })
 
-  it('an answer that comes with errors is unknown, whatever its data says', async () => {
+  it.each([
+    ['a list', [{ message: 'partial' }]],
+    ['an object', { message: 'partial' }],
+    ['true', true],
+    ['a string', 'partial'],
+  ])(
+    'an answer that comes with errors as %s is unknown, whatever its data says',
+    async (_, errors) => {
+      h.rights.set('sp-i', ['org-A'])
+      h.errors = errors
+      expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+    },
+  )
+
+  it.each([
+    ['null', null],
+    ['an empty list', []],
+  ])('errors as %s is no error', async (_, errors) => {
     h.rights.set('sp-i', ['org-A'])
-    h.errors = [{ message: 'partial' }]
-    expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+    h.errors = errors
+    expect(await adminCode()).toBe('OK')
   })
 
   it.each([

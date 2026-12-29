@@ -29,6 +29,8 @@ export type OrgAuthority = {
   admin: boolean
   /** A Konf (identity) sign-in was available to ask with. */
   signedIn: boolean
+  /** When the question was asked; a remembered answer keeps its time. */
+  askedAt: number
 }
 
 // shortcut: per-instance memo, as live-organizer. Revocation in identity shows
@@ -36,6 +38,14 @@ export type OrgAuthority = {
 type Memo<T> = Map<string, { until: number; value: Promise<T> }>
 const memo: Memo<OrgAuthority> = new Map()
 const switchedMemo: Memo<boolean> = new Map()
+// When the gateway last answered "switched", per host and per org. Holds only
+// names the directory knows, so it stays small.
+const switchSeen = new Map<string, number>()
+
+/** The gateway has said "switched" about one of these hosts or orgs since `at`. */
+export function switchedSince(at: number, ...names: string[]): boolean {
+  return names.some((name) => (switchSeen.get(name) ?? -Infinity) >= at)
+}
 
 function remember<T>(
   memo: Memo<T>,
@@ -84,10 +94,16 @@ async function post<T>(
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const json = (await res.json()) as {
     data?: T
-    errors?: { message?: string }[]
+    errors?: unknown
   }
-  if (json.errors?.length)
-    throw new Error(json.errors.map((e) => e.message).join('; '))
+  const { errors } = json
+  // Any form but none or an empty list: the answer is not a clean one.
+  if (errors && !(Array.isArray(errors) && !errors.length))
+    throw new Error(
+      Array.isArray(errors)
+        ? errors.map((e) => e?.message).join('; ')
+        : 'malformed errors',
+    )
   return json.data
 }
 
@@ -96,6 +112,7 @@ async function read(
   url: string,
   session: string | undefined,
 ): Promise<OrgAuthority> {
+  const askedAt = Date.now()
   let failed: unknown
   const jwt = await identityToken(session).catch((error) => {
     failed = error ?? true
@@ -112,6 +129,9 @@ async function read(
   // Anything but a clear yes or no is unknown, never "not switched".
   if (typeof a?.identitySource !== 'boolean' || !a.orgId)
     throw new Error('no memberAuthority')
+  // Noted before the role is known: the switch counts whatever happens next.
+  if (a.identitySource)
+    for (const name of [host, a.orgId]) switchSeen.set(name, Date.now())
   // On a switched org the role is then unknown, not absent. An org that is not
   // switched does not need it.
   if (a.identitySource && failed) throw failed
@@ -120,6 +140,7 @@ async function read(
     identitySource: a.identitySource,
     admin: !!jwt && can(principalOfRole(a.role), 'org.manage_members'),
     signedIn: !!jwt,
+    askedAt,
   }
 }
 
@@ -177,6 +198,7 @@ export function orgSwitched(orgId: string): Promise<boolean> {
 export function clearOrgAuthorityMemo(): void {
   memo.clear()
   switchedMemo.clear()
+  switchSeen.clear()
 }
 
 const INVITE =

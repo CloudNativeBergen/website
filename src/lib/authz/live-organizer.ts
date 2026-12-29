@@ -4,7 +4,12 @@ import { cookies } from 'next/headers'
 import { IDENTITY_SESSION_COOKIE } from '@/lib/auth/identity-cookie'
 import { clientReadUncached } from '@/lib/sanity/client'
 import { requestDomain } from '@/lib/conference/request-domain'
-import { asksByOrgId, orgAuthority, orgSwitched } from './identity-members'
+import {
+  asksByOrgId,
+  orgAuthority,
+  orgSwitched,
+  switchedSince,
+} from './identity-members'
 import { resolveCurrentOrgId } from './organizer'
 
 // Live organizer rights for the NextAuth lane (#1923). The login token carries
@@ -92,8 +97,9 @@ export async function withLiveOrganizerRights<S extends Session | null>(
   }
 }
 
-// When this host was last read as not switched, for an identity outage (#2101).
-const lastUnswitched = new Map<string, number>()
+// When this host was last read as not switched, and for which org, for an
+// identity outage (#2101).
+const lastUnswitched = new Map<string, { at: number; orgId: string }>()
 
 type Source =
   | { source: 'sanity' }
@@ -135,8 +141,9 @@ async function unswitchedOnly(rights: Rights): Promise<Rights> {
 /**
  * Who owns the request org's roles. Every reader of that question comes
  * through here. An unreadable gateway is 'unknown', unless this host was read
- * as unswitched within GRACE_MS. 'sanity' also when the environment has no
- * gateway. The answer is for the org the directory holds the host for. If
+ * as unswitched within GRACE_MS and nobody has been told "switched" since, for
+ * the host or its org, on this instance. 'sanity' also when the environment
+ * has no gateway. The answer is for the org the directory holds the host for. If
  * Sanity serves the host for another org, that is 'unknown' too: it says
  * nothing about the org whose roles are asked for.
  */
@@ -146,8 +153,7 @@ async function readSource(host: string): Promise<Source> {
     const a = await orgAuthority(host)
     if (!a) return { source: 'sanity' }
     const orgId = await resolveCurrentOrgId()
-    if (a.identitySource || (orgId && orgId !== a.orgId))
-      lastUnswitched.delete(host)
+    if (orgId && orgId !== a.orgId) lastUnswitched.delete(host)
     if (orgId !== a.orgId)
       throw new Error(
         orgId
@@ -157,12 +163,20 @@ async function readSource(host: string): Promise<Source> {
     if (a.identitySource) {
       return { source: 'identity', admin: a.admin, signedIn: a.signedIn }
     }
-    if (lastUnswitched.size > 1000) lastUnswitched.clear()
-    lastUnswitched.set(host, Date.now())
+    // A remembered answer older than a seen switch does not count here.
+    if (!switchedSince(a.askedAt, host, a.orgId)) {
+      if (lastUnswitched.size > 1000) lastUnswitched.clear()
+      lastUnswitched.set(host, { at: Date.now(), orgId: a.orgId })
+    }
     return { source: 'sanity' }
   } catch (error) {
     const seen = lastUnswitched.get(host)
-    if (seen && Date.now() - seen < GRACE_MS) return { source: 'sanity' }
+    if (
+      seen &&
+      Date.now() - seen.at < GRACE_MS &&
+      !switchedSince(seen.at, host, seen.orgId)
+    )
+      return { source: 'sanity' }
     console.error(
       `[authz-deny] identity member source unreadable for ${host}:`,
       error instanceof Error ? error.message : error,

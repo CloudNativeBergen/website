@@ -146,6 +146,7 @@ beforeEach(() => {
     identitySource: false,
     admin: false,
     signedIn: false,
+    askedAt: 0,
   })
 })
 
@@ -295,6 +296,7 @@ describe('organizerInvite.invite', () => {
         identitySource: true,
         admin: true,
         signedIn: true,
+        askedAt: 0,
       })
       vi.mocked(inviteThroughIdentity).mockResolvedValue({
         id: 'idinv-1',
@@ -530,6 +532,7 @@ describe('organizerInvite.accept', () => {
           identitySource,
           admin: false,
           signedIn: false,
+          askedAt: 0,
         })
       const invitation = pendingInvitation()
       vi.mocked(getOrganizerInvitationById).mockResolvedValue(invitation)

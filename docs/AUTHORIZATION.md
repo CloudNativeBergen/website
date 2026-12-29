@@ -516,8 +516,9 @@ A failure is remembered for 5 s, as a failure. If only identity's token call
 fails, an unswitched org is not affected; on a switched org the role is unknown.
 There is no fallback to Sanity, also not for unswitched orgs, because without an
 answer the site cannot tell them apart. An instance that read the host as
-unswitched keeps that answer for 10 minutes. So a gateway outage longer than that
-closes `/admin` for every org, and a freshly started instance refuses at once.
+unswitched keeps that answer for 10 minutes, unless the gateway has since told it
+that the org is switched. So a gateway outage longer than that closes `/admin` for
+every org, and a freshly started instance refuses at once.
 The owner accepted this on 2026-12-29.
 
 The question is skipped for a person with no Sanity organizer claim and no Konf
