@@ -41,7 +41,12 @@ describe('loadDashboardBriefing', () => {
       }),
     ).toBeUndefined()
     expect(
-      await loadDashboardBriefing({ ...base, isOver: true, fetchFields }),
+      await loadDashboardBriefing({
+        ...base,
+        isOver: true,
+        now: new Date('2026-10-30T12:00:00Z'),
+        fetchFields,
+      }),
     ).not.toHaveProperty('briefing')
     expect(
       await loadDashboardBriefing({
