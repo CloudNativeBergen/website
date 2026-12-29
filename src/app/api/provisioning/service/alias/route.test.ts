@@ -16,8 +16,10 @@ vi.mock('jose', async () => {
 })
 vi.mock('next/cache', () => ({ unstable_noStore: () => {} }))
 const takeAliasHost = vi.fn()
+const refreshEditionHosts = vi.fn()
 vi.mock('@/lib/conference/platformEditionHosts', () => ({
   takeAliasHost: (...a: unknown[]) => takeAliasHost(...a),
+  refreshEditionHosts: (...a: unknown[]) => refreshEditionHosts(...a),
 }))
 
 const { SignJWT, exportSPKI, generateKeyPair } = await import('jose')
@@ -43,6 +45,7 @@ beforeAll(async () => {
 })
 beforeEach(() => {
   takeAliasHost.mockReset().mockResolvedValue({ ok: true, moved: true })
+  refreshEditionHosts.mockReset().mockResolvedValue(true)
 })
 
 const post = async (raw = body(), signed = raw) => {
@@ -90,19 +93,58 @@ describe('POST /api/provisioning/service/alias', () => {
     expect(takeAliasHost).not.toHaveBeenCalled()
   })
 
-  it.each(['not_an_edition', 'domain_claimed', 'platform_host_unavailable'])(
-    'answers 409 %s',
-    async (code) => {
-      takeAliasHost.mockResolvedValue({ ok: false, code })
-      const res = await post()
-      expect(res.status).toBe(409)
-      expect((await res.json()).code).toBe(code)
-    },
-  )
+  it.each([
+    'not_an_edition',
+    'domain_claimed',
+    'platform_host_unavailable',
+    'last_address',
+  ])('answers 409 %s', async (code) => {
+    takeAliasHost.mockResolvedValue({ ok: false, code })
+    const res = await post()
+    expect(res.status).toBe(409)
+    expect((await res.json()).code).toBe(code)
+  })
 
   it('a failed write is 500, never a refusal', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     takeAliasHost.mockRejectedValue(new Error('revision mismatch'))
     expect((await post()).status).toBe(500)
+  })
+
+  describe('without an address to move (#2308)', () => {
+    const only = { orgId: 'organization.nova', conferenceId: 'conf_2028' }
+
+    it("refreshes the edition's hosts and moves nothing", async () => {
+      const res = await post(JSON.stringify(only))
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ moved: false })
+      expect(refreshEditionHosts).toHaveBeenCalledWith({
+        organizationId: 'organization.nova',
+        conferenceId: 'conf_2028',
+      })
+      expect(takeAliasHost).not.toHaveBeenCalled()
+    })
+
+    it('answers 409 when the organization has no such edition', async () => {
+      refreshEditionHosts.mockResolvedValue(false)
+      const res = await post(JSON.stringify(only))
+      expect(res.status).toBe(409)
+      expect((await res.json()).code).toBe('not_an_edition')
+    })
+
+    it('needs an assertion over the exact body too', async () => {
+      expect((await post(JSON.stringify(only), body())).status).toBe(401)
+      expect(refreshEditionHosts).not.toHaveBeenCalled()
+    })
+
+    it.each([{ host: 'nova.konf.run' }, { incumbentId: 'conf_2027' }])(
+      'refuses half a move: %o',
+      async (half) => {
+        const res = await post(JSON.stringify({ ...only, ...half }))
+        expect(res.status).toBe(400)
+        expect(refreshEditionHosts).not.toHaveBeenCalled()
+        expect(takeAliasHost).not.toHaveBeenCalled()
+      },
+    )
   })
 })

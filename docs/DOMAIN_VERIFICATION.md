@@ -160,11 +160,14 @@ tenant-directory through `POST /api/provisioning/service/alias`:
 - **A foreign holder is a conflict, not a transfer.** The label derives from a
   globally unique org slug, so a holder in another organization is an anomaly and
   the edition is refused rather than the claim stolen.
+- **Never the last address.** A holder that would be left without a concrete host
+  that routes keeps the short address, and the move is refused with
+  `last_address`.
 - **Two stores hold it.** The site routes on Sanity `domains[]`, the API on
   tenant-directory's `platform-alias` row. Sanity moves first, D1 second; if the
   second step is lost the edition is still unpublished, and publishing it again
   finishes the move. The site is asked once more after D1, to drop what it
-  cached in between.
+  cached in between, for every host of both editions.
 - **Provisioning an organization never transfers.** It creates the _first_
   edition and nothing else (a second provisioning under the same slug is refused
   by `isOrgSlugTaken`), so the short address is always claimed fresh there.
