@@ -45,13 +45,22 @@ export const toBlocks = (text: string): Blocks =>
   paragraphs(text).map(plainBlock)
 
 /**
- * A link href the site would render (src/lib/portabletext/safeHref.ts; a
- * service cannot import src/): a site path, http(s) with a host, or mailto.
- * Browsers read a backslash as a slash and skip tabs, so `/\host` is `//host`.
+ * The one href rule, for reading and writing. Refused: every scheme but the
+ * four below (so `javascript:`, `data:`, `vbscript:` and any unknown one) and
+ * `//host`, which poses as a site path. A link the site shows as dead, such as
+ * `www.example.org`, passes: the site's form saves back what it read, so a
+ * link dropped here is lost. A dot before the colon is a host with a port.
+ * Whitespace and control characters go first and `\` counts as `/`, as in a
+ * browser.
  */
-const safeHref = (v: unknown) =>
-  typeof v === 'string' &&
-  /^(\/(?![/\\\t\r\n])|https?:\/\/[^\s/\\]|mailto:)/i.test(v.trim())
+function safeHref(v: unknown): boolean {
+  if (typeof v !== 'string') return false
+  const href = v.replace(/[\s\p{Cc}]/gu, '').replace(/\\/g, '/')
+  const scheme = /^([^/?#:]*):/.exec(href)?.[1]
+  return scheme === undefined
+    ? !href.startsWith('//')
+    : /^(https?|mailto|tel)$|\./i.test(scheme)
+}
 
 /**
  * Stored blocks as the API may show them. The site and Studio write without
@@ -92,8 +101,14 @@ export const canonical = (v: unknown): string =>
 // shortcut: past this many cells the changed middle is not aligned (it is
 // rewritten plain); use a linear-space diff if abstracts ever grow that long.
 const MAX_CELLS = 250_000
+// shortcut: a larger stored description (as JSON) is replaced by plain
+// paragraphs, not merged; raise it if real abstracts ever come near.
+const MAX_STORED = 50_000
 
-/** Index pairs, in order, with the highest total score. A score of 0 never pairs. */
+/**
+ * Index pairs, in order: as many equal ones (score 1) as possible, then the
+ * highest total score. A score of 0 never pairs.
+ */
 function align(
   n: number,
   m: number,
@@ -115,11 +130,13 @@ function align(
   const [rows, cols] = [n - start - end, m - start - end]
   if (rows * cols <= MAX_CELLS) {
     const w = cols + 1
-    const s = new Float32Array(rows * cols)
-    const best = new Float32Array((rows + 1) * w)
+    // One equal pair outweighs every partial one together.
+    const equal = Math.min(rows, cols) + 1
+    const best = new Float64Array((rows + 1) * w)
     for (let i = rows - 1; i >= 0; i--)
       for (let j = cols - 1; j >= 0; j--) {
-        const v = (s[i * cols + j] = score(start + i, start + j))
+        const s = score(start + i, start + j)
+        const v = s === 1 ? equal : s
         best[i * w + j] = Math.max(
           best[(i + 1) * w + j],
           best[i * w + j + 1],
@@ -177,8 +194,13 @@ function splice(b: Row, from: number, to: number, insert: string): Row {
   return { ...b, children }
 }
 
+// A word; in a script written without spaces, one character.
+const WORD =
+  /(?:(?![\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\p{scx=Thai}\p{scx=Laoo}\p{scx=Khmr}\p{scx=Mymr}])[\p{L}\p{N}])+|[\p{L}\p{N}]/u
+const WORDS = new RegExp(WORD, 'gu')
 // Words, whitespace runs and single code points (`u`: never half an emoji).
-const tokens = (t: string) => t.match(/[\p{L}\p{N}]+|\s+|./gu) ?? []
+const TOKENS = new RegExp(`${WORD.source}|\\s+|.`, 'gu')
+const tokens = (t: string) => t.match(TOKENS) ?? []
 
 /** The block with its text changed word by word to `text`. */
 function rewrite(b: Row, text: string): Row {
@@ -200,13 +222,14 @@ function rewrite(b: Row, text: string): Row {
   return edits.reduceRight((acc, e) => splice(acc, ...e), b)
 }
 
-const words = (t: string) =>
-  new Set(t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [])
+const words = (t: string) => new Set(t.toLowerCase().match(WORDS) ?? [])
 /** 1 for equal text; else the share of words in common, 0 below a half. */
 const similarity = (a: string, b: string, wa: Set<string>, wb: Set<string>) => {
   if (a === b) return 1
+  // Through the smaller set: a huge stored paragraph is scored many times.
+  const [few, many] = wa.size < wb.size ? [wa, wb] : [wb, wa]
   let common = 0
-  for (const w of wa) if (wb.has(w)) common++
+  for (const w of few) if (many.has(w)) common++
   const share = (2 * common) / (wa.size + wb.size || 1)
   // Equal words in another order or punctuation is still an edit.
   return share < 0.5 ? 0 : Math.min(share, 0.99)
@@ -216,23 +239,33 @@ const similarity = (a: string, b: string, wa: Set<string>, wb: Set<string>) => {
  * The stored blocks with their text changed to `text`. A paragraph that did
  * not change keeps its block as stored; an edited one keeps its style, list
  * and the marks outside the edit; a new one is a plain paragraph. Blocks the
- * plain text does not show (empty ones, images) stay where they are.
+ * plain text does not show (empty ones, images) stay where they are. The
+ * caller caps `text`; `MAX_STORED` caps the other side of the work.
  */
 export function mergeText(stored: Blocks, text: string): Blocks {
+  if (JSON.stringify(stored).length > MAX_STORED) return toBlocks(text)
   const next = paragraphs(text)
+  let before = 0
   // A stored block can hold blank lines, which the client sees as several
   // paragraphs: one unit while they stand unchanged, else split into blocks.
   const units = stored.flatMap((b): { b: Row; text: string }[] => {
     const parts = paragraphs(blockText(b))
     const whole = { b, text: parts.join('\n\n') }
-    if (parts.length < 2) return [whole]
-    const at = next.findIndex((_, i) =>
-      parts.every((p, k) => next[i + k] === p),
-    )
-    if (at >= 0) {
-      next.splice(at, parts.length, whole.text)
+    if (parts.length < 2) {
+      before += parts.length
       return [whole]
     }
+    // The same paragraphs can stand elsewhere too: prefer this block's place.
+    const places = next.flatMap((_, i) =>
+      parts.every((p, k) => next[i + k] === p) ? [i] : [],
+    )
+    const at = places.find((i) => i >= before) ?? places.at(-1)
+    if (at !== undefined) {
+      next.splice(at, parts.length, whole.text)
+      before++
+      return [whole]
+    }
+    before += parts.length
     const full = blockText(b)
     let from = 0
     const cuts = [...full.matchAll(/\r?\n\s*\n/g)].map((m) => {

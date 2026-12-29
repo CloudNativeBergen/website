@@ -327,6 +327,19 @@ const isObj = (v: unknown): v is Row =>
 const keyOf = (v: unknown) =>
   typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : key()
 
+/** What can be refused without the stored blocks: shape, size and link hrefs. */
+function checkBlocks(v: unknown): Blocks {
+  const bad = (m: string) => no('BAD_USER_INPUT', `Description: ${m}`)
+  if (!Array.isArray(v)) return bad('must be a list of blocks')
+  if (v.length > MAX_BLOCKS) bad('too many blocks')
+  if (JSON.stringify(v).length > MAX_JSON) bad('too large')
+  if (!v.every(isObj)) bad('only text blocks')
+  // A block that reading would alter was never served, so it is not stored.
+  if (readBlocks(v)!.some((b, i) => b !== v[i]))
+    bad('links must be http(s), mailto, tel or a path')
+  return v
+}
+
 /**
  * Validates Portable Text from a caller and rebuilds it from allowed parts
  * only: unknown keys are dropped, an unknown block type, style, list, mark
@@ -336,14 +349,12 @@ const keyOf = (v: unknown) =>
  */
 export function toPortableText(v: unknown, stored: Blocks = []): Blocks {
   const bad = (m: string) => no('BAD_USER_INPUT', `Description: ${m}`)
-  if (!Array.isArray(v)) return bad('must be a list of blocks')
-  if (v.length > MAX_BLOCKS) bad('too many blocks')
-  if (JSON.stringify(v).length > MAX_JSON) bad('too large')
   const kept = new Map(stored.map((b) => [canonical(b), b]))
-  return v.map((b) => {
+  const used = new Set<unknown>()
+  const blocks = checkBlocks(v).map((b) => {
     const same = kept.get(canonical(b))
     if (same) return same
-    if (!isObj(b) || b._type !== 'block') return bad('only text blocks')
+    if (b._type !== 'block') return bad('only text blocks')
     const style = b.style ?? 'normal'
     if (typeof style !== 'string' || !STYLES.has(style)) bad('style')
     if (b.listItem != null && !LISTS.has(b.listItem as string)) bad('list')
@@ -361,12 +372,8 @@ export function toPortableText(v: unknown, stored: Blocks = []): Blocks {
     const defs = markDefs.map((d) => {
       if (!isObj(d) || d._type !== 'link' || typeof d._key !== 'string')
         return bad('only link annotations')
-      if (
-        typeof d.href !== 'string' ||
-        !/^(https?:|mailto:)/i.test(d.href) ||
-        d.href.length > 2000
-      )
-        bad('links must be http(s) or mailto')
+      // Its scheme passed in checkBlocks.
+      if (String(d.href).length > 2000) bad('link too long')
       return { _type: 'link', _key: d._key, href: d.href }
     })
     const defKeys = new Set(defs.map((d) => d._key))
@@ -393,13 +400,29 @@ export function toPortableText(v: unknown, stored: Blocks = []): Blocks {
       ...(b.listItem != null && { listItem: b.listItem, level: b.level ?? 1 }),
     }
   })
+  // The same block sent twice: each needs its own key.
+  return blocks.map((b: Row) => {
+    if (used.has(b._key)) return { ...b, _key: key() }
+    used.add(b._key)
+    return b
+  })
+}
+
+/** The checks on an edit that need nothing stored, so they run before a read. */
+function checkInput(p: ProposalFields) {
+  if (p.description != null && p.abstract != null)
+    no('BAD_USER_INPUT', 'Send description or abstract, not both')
+  const abstract =
+    p.description == null ? p.abstract : toText(checkBlocks(p.description))
+  // The one rule that needs the stored capacity passes here and runs later.
+  validateFields({ ...p, abstract }, p.capacity)
 }
 
 /**
  * Resolves `description` (Portable Text) or `abstract` (plain text) to the
  * blocks to write and the text the rules judge; both is an error. On an edit
  * (`stored`), text that equals what the client read is no change and is left
- * out, and an edited `abstract` goes into the stored blocks (#2120).
+ * out. `update` merges an edited `abstract` into the stored blocks (#2120).
  */
 function withDescription(
   { description, abstract, ...rest }: ProposalFields,
@@ -413,11 +436,10 @@ function withDescription(
     return { ...rest, description: blocks, abstract: toText(blocks) ?? '' }
   }
   if (abstract === undefined) return rest
-  if (abstract === null || !stored) return { ...rest, abstract }
-  const sent = paragraphs(abstract).join('\n\n')
+  const sent = stored && paragraphs(abstract ?? '').join('\n\n')
   if (sent && sent === paragraphs(toText(stored) ?? '').join('\n\n'))
     return rest
-  return { ...rest, abstract, description: mergeText(stored, abstract) }
+  return { ...rest, abstract }
 }
 
 // ---- Sanity ----------------------------------------------------------------
@@ -697,6 +719,7 @@ export class MyProposals {
 
   async update(w: Who, id: string, raw: ProposalFields) {
     this.assertWritable()
+    checkInput(raw)
     const cur = await this.load(w, id)
     const input = withDescription(raw, cur.description)
     const now = this.now()
@@ -763,6 +786,9 @@ export class MyProposals {
           `Cannot reduce capacity below current signup count (${taken})`,
         )
     }
+    // Merged last: a refused edit does not pay for it.
+    if (input.abstract != null && !input.description && cur.description)
+      input.description = mergeText(cur.description, input.abstract)
     // ifRevisionId: a change between the rule check and the write fails.
     await this.sanity
       .patch(id)

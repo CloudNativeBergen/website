@@ -202,6 +202,13 @@ const settled = async () => {
   await Promise.all(cf.pending)
 }
 
+const mergeText = vi.hoisted(() => vi.fn())
+vi.mock('./data/rich-text', async (original) => {
+  const real = await original<typeof import('./data/rich-text')>()
+  mergeText.mockImplementation(real.mergeText)
+  return { ...real, mergeText }
+})
+
 const { default: worker } = await import('./worker')
 const { schema } = await import('./subgraph')
 const { ONE: ONE_TALK } = await import('./data/mine')
@@ -941,7 +948,110 @@ describe('the portal fields', () => {
         ],
       },
     })
-    expect(JSON.stringify(doc('t_sub').description)).not.toMatch(/evil|"x"/)
+    expect(doc('t_sub').description).toEqual([PT[1]])
+  })
+
+  it('refuses input that is wrong by itself before it reads the talk', async () => {
+    const link = (href: string) => [
+      { ...PT[0], markDefs: [{ _type: 'link', _key: 'l1', href }] },
+    ]
+    const seen = () => fetch.mock.calls.filter(([q]) => q === ONE_TALK).length
+    for (const input of [
+      { abstract: 'x'.repeat(10_001) },
+      { description: 'just a string' },
+      { description: [null] },
+      { description: Array.from({ length: 201 }, () => PT[1]) },
+      { description: [{ ...PT[1], more: 'x'.repeat(50_000) }] },
+      {
+        description: [
+          { ...PT[1], children: [{ _type: 'span', text: 'x'.repeat(10_001) }] },
+        ],
+      },
+      { description: link('javascript:alert(1)') },
+      { description: PT, abstract: 'x' },
+      { title: ' ' },
+      { capacity: 501 },
+    ])
+      for (const id of ['t_sub', 't_other']) {
+        const before = seen()
+        const r = await gql(UPDATE, as('u_me'), { id, input })
+        const at = JSON.stringify(input).slice(0, 80)
+        expect(errOf(r)?.[0].code, at).toBe('BAD_USER_INPUT')
+        expect(seen(), at).toBe(before)
+      }
+    // The counter works: a valid edit does read the talk.
+    const before = seen()
+    await gql(UPDATE, as('u_me'), { id: 't_sub', input: { title: 'ok' } })
+    expect(seen()).toBeGreaterThan(before)
+  })
+
+  it('a capacity over the speaker limit passes only when it is stored', async () => {
+    const send = () =>
+      gql(UPDATE, as('u_me'), { id: 't_sub', input: { capacity: 300 } })
+    expect(errOf(await send())?.[0].code).toBe('BAD_USER_INPUT')
+    doc('t_sub').capacity = 300
+    expect((await send()).errors).toBeUndefined()
+  })
+
+  it('reads and writes the same links', async () => {
+    const good = [
+      '/tickets',
+      'https://x.no',
+      'mailto:a@x.no',
+      'tel:+4755',
+      'www.example.org',
+      'example.org:8080/a',
+      '#x',
+      'https:evil.example',
+    ]
+    const bad = [
+      'javascript:alert(1)',
+      ' JavaScript:alert(1)',
+      'java\tscript:alert(1)',
+      '\u0001javascript:alert(1)',
+      'java\nscript\r:alert(1)',
+      '\u200bjavascript:alert(1)',
+      'DATA:text/html,x',
+      'vbscript:x',
+      'unknown:x',
+      '//evil.example',
+      '/\\evil.example',
+      '\\\\evil.example',
+      '/\t/evil.example',
+    ]
+    for (const href of [...good, ...bad]) {
+      const ok = good.includes(href)
+      const linked = [
+        { ...PT[0], markDefs: [{ _type: 'link', _key: 'l1', href }] },
+      ]
+      doc('t_sub').description = blocks('before')
+      const w = await gql(UPDATE, as('u_me'), {
+        id: 't_sub',
+        input: { description: linked },
+      })
+      expect(errOf(w)?.[0].code, href).toBe(ok ? undefined : 'BAD_USER_INPUT')
+      doc('t_sub').description = linked
+      const r = await gql(FULL, as('u_me'), { id: 't_sub' })
+      const [b] = r.data.myProposal.description
+      expect(b.markDefs, href).toEqual(ok ? linked[0].markDefs : [])
+      expect(b.children[1].text).toBe('link')
+    }
+  })
+
+  it('the same stored block sent twice gets a second key', async () => {
+    const quote = { ...PT[1], style: 'blockquote' }
+    doc('t_sub').description = [quote]
+    const r = await gql(UPDATE, as('u_me'), {
+      id: 't_sub',
+      input: { description: [quote, quote, PT[0], PT[0]] },
+    })
+    expect(r.errors).toBeUndefined()
+    const got = doc('t_sub').description as { _key: string }[]
+    expect(got[0]).toEqual(quote)
+    expect(got.map((b) => ({ ...b, _key: '' }))).toEqual(
+      [quote, quote, PT[0], PT[0]].map((b) => ({ ...b, _key: '' })),
+    )
+    expect(new Set(got.map((b) => b._key)).size).toBe(4)
   })
 })
 
@@ -1158,6 +1268,89 @@ describe('an edit keeps the rich abstract', () => {
     for (const c of b.children) expect(c.text.isWellFormed()).toBe(true)
   })
 
+  it('a typo in a text without spaces keeps the marks around it', async () => {
+    doc('t_sub').description = [
+      block('b', [span('学习', 'strong'), span('集群部暑')]),
+    ]
+    const [b] = await edit({ abstract: '学习集群部署' })
+    expect(
+      b.children.map((c: { text: string; marks: string[] }) => [
+        c.text,
+        ...c.marks,
+      ]),
+    ).toEqual([['学习', 'strong'], ['集群部署']])
+  })
+
+  it('a block with blank lines is found at its own place, not at a twin', async () => {
+    const all = [
+      block('b1', [span('Setup')]),
+      block('b2', [span('Demo')]),
+      block('b3', [span('Setup\n\nDemo')], { style: 'h2' }),
+      block('b4', [span('Later words here')]),
+    ]
+    doc('t_sub').description = structuredClone(all)
+    const got = await edit({
+      abstract: 'Setup\n\nDemo\n\nSetup\n\nDemo\n\nLater words there',
+    })
+    expect(got.slice(0, 3)).toEqual(all.slice(0, 3))
+    expect(textOf(got[3])).toBe('Later words there')
+    // With the twins removed it moves up, and is still found.
+    doc('t_sub').description = structuredClone(all)
+    expect(
+      await edit({ abstract: 'Setup\n\nDemo\n\nLater words here' }),
+    ).toEqual(all.slice(2))
+  })
+
+  it('an unchanged paragraph wins over two that look alike', async () => {
+    const bold = block('b2', [span('Deploy Kubernetes safely', 'strong')])
+    doc('t_sub').description = [
+      block('b1', [span('Deploy Kubernetes')], { style: 'h2' }),
+      bold,
+    ]
+    const got = await edit({
+      abstract: 'Deploy Kubernetes safely\n\nDeploy Kubernetes safely today',
+    })
+    expect(got[0]).toEqual(bold)
+    expect(got[1]).toMatchObject({
+      style: 'normal',
+      children: [{ text: 'Deploy Kubernetes safely today', marks: [] }],
+    })
+    expect(got).toHaveLength(2)
+  })
+
+  it('a refused edit is never merged', async () => {
+    mergeText.mockClear()
+    const send = async (id: string) =>
+      errOf(
+        await gql(UPDATE, as('u_me'), { id, input: { abstract: 'Changed' } }),
+      )?.[0].code
+    expect(await send('t_rej')).toBe('FORBIDDEN')
+    win = { ...OPEN, cfpEndDate: '2026-01-02' }
+    expect(await send('t_sub')).toBe('FORBIDDEN')
+    expect(mergeText).not.toHaveBeenCalled()
+    win = { ...OPEN }
+    expect(await send('t_sub')).toBeUndefined()
+    expect(mergeText).toHaveBeenCalledOnce()
+  })
+
+  it('a huge stored description is replaced by plain paragraphs, not merged', async () => {
+    const rich = (n: number) => [
+      block('b1', [span('Title')], { style: 'h2' }),
+      block('b2', [span('word '.repeat(n) + 'end')]),
+    ]
+    doc('t_sub').description = rich(1_000)
+    expect((await edit({ abstract: 'Title\n\nNew.' }))[0].style).toBe('h2')
+    doc('t_sub').description = rich(20_000)
+    const got = await edit({ abstract: 'Title\n\nNew.' })
+    expect(got.map((b) => [b.style, textOf(b)])).toEqual([
+      ['normal', 'Title'],
+      ['normal', 'New.'],
+    ])
+    // Left alone, it stays.
+    doc('t_acc').description = rich(20_000)
+    expect(await edit({ title: 'T' }, 't_acc')).toEqual(rich(20_000))
+  })
+
   it('a change between the read and the write is a CONFLICT, not overwritten', async () => {
     const real = fetch.getMockImplementation()!
     fetch.mockImplementation(async (q, params) => {
@@ -1181,34 +1374,49 @@ describe('an edit keeps the rich abstract', () => {
   it('an unsafe stored link is not served, nor written back by an edit', async () => {
     const hrefs = [
       'javascript:alert(1)',
-      ' JavaScript:alert(1)',
       'data:text/html,x',
       '//evil.example',
-      '/\\evil.example',
-      '/\t/evil.example',
-      'https:evil.example',
       undefined,
     ]
-    const good = ['/tickets', 'https://x.no', 'mailto:a@x.no']
+    const good = ['/tickets', 'www.example.org', 'mailto:a@x.no']
     doc('t_sub').description = [...hrefs, ...good].map((href, i) =>
       block(`b${i}`, [span(`word ${i} `), span('here', 'strong', 'l1')], {
         markDefs: [{ _type: 'link', _key: 'l1', href }],
       }),
     )
+    const links = (bs: { markDefs: { href: string }[] }[]) =>
+      bs.map((b) => b.markDefs.map((d) => d.href))
+    const want = [[], [], [], [], ...good.map((h) => [h])]
     const r = await gql(FULL, as('u_me'), { id: 't_sub' })
     const seen = r.data.myProposal.description
-    expect(
-      seen.flatMap((b: { markDefs: { href: string }[] }) =>
-        b.markDefs.map((d) => d.href),
-      ),
-    ).toEqual(good)
+    expect(links(seen)).toEqual(want)
     expect(seen[0].children[1]).toEqual({ ...span('here', 'strong') })
-    const list = await gql('{ myProposals { id description } }', as('u_me'))
-    expect(JSON.stringify(list.data)).not.toMatch(/evil|alert|data:/)
+    const all = await gql('{ myProposals { id description } }', as('u_me'))
+    expect(
+      links(
+        all.data.myProposals.find((p: { id: string }) => p.id === 't_sub')
+          .description,
+      ),
+    ).toEqual(want)
     const abstract = seen.map(textOf).join('\n\n') + ' edited'
-    expect(JSON.stringify(await edit({ abstract }))).not.toMatch(
-      /evil|alert|data:/,
+    const got = await edit({ abstract })
+    expect(links(got)).toEqual(want)
+    expect(got.map(textOf).join('\n\n')).toBe(abstract)
+  })
+
+  // The site's form reads here and saves every field back, also for a new title.
+  it('a harmless malformed link is served as stored', async () => {
+    const linked = ['www.example.org', 'tel:+4755', '#x'].map((href, i) =>
+      block(`b${i}`, [span('here', 'l1')], {
+        markDefs: [{ _type: 'link', _key: 'l1', href }],
+      }),
     )
+    doc('t_sub').description = structuredClone(linked)
+    const r = await gql(FULL, as('u_me'), { id: 't_sub' })
+    const { description } = r.data.myProposal
+    expect(description).toEqual(linked)
+    expect(await edit({ title: 'New', description })).toEqual(linked)
+    expect(doc('t_sub')).toMatchObject({ title: 'New', _rev: 'r0+' })
   })
 })
 
