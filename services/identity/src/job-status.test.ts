@@ -527,22 +527,47 @@ describe('member source switch (#2101)', () => {
       await refused(await accept(['sp-1']), 'NO_MEMBERS')
     })
 
-    it('does not switch on a report the hourly sync replaced after the check', async () => {
-      await report(entry(['sp-1']))
-      const racing = new Proxy(d1, {
+    /** The database, with the hourly sync writing between check and write. */
+    const racing = (sql: string) =>
+      new Proxy(d1, {
         get(target, property) {
           if (property === 'batch')
             return async (statements: D1PreparedStatement[]) => {
-              await d1
-                .prepare('UPDATE job_status SET ran_at = ran_at + 1')
-                .run()
+              await d1.prepare(sql).run()
               return target.batch(statements)
             }
           const v = Reflect.get(target, property)
           return typeof v === 'function' ? v.bind(target) : v
         },
       })
-      await refused(await accept(['sp-1'], racing), 'MEMBER_SYNC_CHANGED')
+
+    it('does not switch on a report the hourly sync replaced after the check', async () => {
+      await report(entry(['sp-1']))
+      await refused(
+        await accept(
+          ['sp-1'],
+          racing('UPDATE job_status SET ran_at = ran_at + 1'),
+        ),
+        'MEMBER_SYNC_CHANGED',
+      )
+    })
+
+    it('does not switch when the sync had stored only one of its reports at the check', async () => {
+      await report(entry(['sp-1']))
+      await d1
+        .prepare(
+          "UPDATE job_status SET ran_at = ran_at + 1 WHERE job = 'identity.member_sync'",
+        )
+        .run()
+      await refused(
+        await accept(
+          ['sp-1'],
+          racing(
+            "UPDATE job_status SET ran_at = ran_at + 1 WHERE job = 'identity.member_sync.preflight'",
+          ),
+        ),
+        'MEMBER_SYNC_CHANGED',
+      )
     })
 
     it('switches back without a list, a report or a valid list', async () => {

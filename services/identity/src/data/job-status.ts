@@ -180,6 +180,10 @@ export async function checkSwitch(
       return { refusal: 'MISSING_ORGANIZERS_UNKNOWN' }
     for (const id of ids) missing.add(id)
   }
+  // Read mid-sync, the main row can be newer than the preflight. The write would
+  // not see it: by then the newer preflight may be stored too, unread here.
+  if (main!.ran_at !== preflight!.ran_at)
+    return { refusal: 'MEMBER_SYNC_CHANGED' }
   const acceptedMissing = [...missing].filter((id) => accepted.includes(id))
   if (acceptedMissing.length !== missing.size)
     return { refusal: 'MISSING_ORGANIZERS_NOT_ACCEPTED' }
