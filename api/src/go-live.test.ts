@@ -562,9 +562,66 @@ describe('taking a draft edition live (#2308)', () => {
   })
 
   it("a draft's own host still resolves for nobody", async () => {
-    const onDraft = { ...as.member(), origin: `https://${H27}` }
-    const out = await goLive(onDraft)
-    expect(out.data?.setConferenceLifecycle ?? null).toBeNull()
+    // A token for this very host, so only the host can be what refuses.
+    const origin = `https://${H27}`
+    const authorization = `Bearer ${await sessionJwt(origin)}`
+    const out = await goLive({ origin, authorization })
+    expect(out.errors?.[0].extensions.code).toBe('FORBIDDEN')
+    expect(site.calls).toEqual([])
     expect(await state()).toMatchObject({ lifecycle: 'draft' })
   })
+})
+
+// The Editions entrypoint above is called in this process. Between deployed
+// Workers a refusal keeps its `extensions` only from the compatibility date
+// that turned on enhanced error serialization, so use the deployed dates.
+it("a refusal keeps its reason over the Workers' own RPC", async () => {
+  const dateOf = (service: string) =>
+    /"compatibility_date": "([^"]+)"/.exec(
+      readFileSync(
+        new URL(`../../services/${service}/wrangler.jsonc`, import.meta.url),
+        'utf8',
+      ),
+    )![1]
+  const rpc = new Miniflare(
+    convertV4MiniflareOptions({
+      workers: [
+        {
+          name: 'tenant-directory',
+          modules: true,
+          compatibilityDate: dateOf('tenant-directory'),
+          serviceBindings: {
+            EDITIONS: { name: 'conference', entrypoint: 'Editions' },
+          },
+          script: `export default { async fetch(_, env) {
+            try { await env.EDITIONS.setPublished() }
+            catch ({ message, extensions }) { return Response.json({ message, extensions }) }
+          } }`,
+        },
+        {
+          name: 'conference',
+          modules: true,
+          compatibilityDate: dateOf('conference'),
+          script: `import { WorkerEntrypoint } from 'cloudflare:workers'
+          class GraphQLError extends Error {
+            name = 'GraphQLError'
+            extensions = { code: 'BAD_USER_INPUT', reason: 'PLAN_REQUIRED' }
+          }
+          export class Editions extends WorkerEntrypoint {
+            setPublished() { throw new GraphQLError('needs a plan') }
+          }
+          export default {}`,
+        },
+      ],
+    }),
+  )
+  try {
+    const res = await rpc.dispatchFetch('http://x/')
+    expect(await res.json()).toEqual({
+      message: 'needs a plan',
+      extensions: { code: 'BAD_USER_INPUT', reason: 'PLAN_REQUIRED' },
+    })
+  } finally {
+    await rpc.dispose()
+  }
 })
