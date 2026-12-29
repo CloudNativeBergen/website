@@ -4,54 +4,91 @@
 
 A coherent multi-tenant SaaS. `api.konf.app` is the only door (site, Kontroll, CLI); D1 owns structured data; Sanity holds only editorial content; one identity login across all Konf services with any linked account (GitHub, LinkedIn); Kontroll is the self-service control plane for organizations, with an operator view.
 
-## Where we are (as of 2026-11-06)
+## Where we are (as of 2026-12-29)
 
-Tenants, domains, identity, and memberships live in D1. Gateway has an operator lane. Kontroll runs on identity login and the API (org, members, invites, operator views, editing). Core conference settings (16 fields) are read and written only in D1 for all 4 conferences (`d1_override=1`, #2013); Sanity copies are frozen; `lifecycleStatus` still also lives in Sanity.
+**Live:**
 
-## Milestones
+- The gateway and the identity, tenant-directory, content, conference, program, sponsors, cfp and ticketing subgraphs.
+- `konf-notifications`, a separate Worker (phase 1).
+- Most public reads on the site go through the API.
+- Kontroll runs on identity login and the API.
+- Conference settings phases 1 to 3 are in D1. Phases 4 and 5 remain (see [DATA_OWNERSHIP.md](./DATA_OWNERSHIP.md)).
 
-| Milestone  | Goal                                                                         | Key issues                                      | Owner if known |
-| ---------- | ---------------------------------------------------------------------------- | ----------------------------------------------- | -------------- |
-| Platform 1 | Core fields on D1 (lifecycle to D1, lint guard, delete frozen Sanity fields) | #1997                                           |                |
-| Platform 2 | Settings phase 1                                                             | #2019                                           |                |
-| Platform 3 | Self-service onboarding                                                      | #1924, #1981, #1985, #1977                      |                |
-| Platform 4 | Operations and observability                                                 | #1895, #1917, #1814, #1929, #1769, #1870, #1771 | randax         |
-| Platform 5 | Gateway hardening                                                            | #1877, #1789, #1962, #1954, #1967, #1949, #1957 |                |
-| Platform 6 | Cleanup (env lists, fallbacks, next-auth retirement, docs)                   | #1939 (site env lists removed)                  |                |
+**Not moved yet:**
 
-## Later phases
+- Organizer roles on the site still come from Sanity (#2101).
+- Speakers' proposal writes and organizer review still use tRPC and Sanity (#2210, #2079).
+- The domain verification reader for D1 is deployed, but was not switched on at the last report, 2026-11-10 (#2207).
+- All 19 crons run on Vercel (#1769).
 
-- Settings phases 2–5 (see [DATA_OWNERSHIP.md](./DATA_OWNERSHIP.md) phasing table)
-- Proposals and speakers
-- Tickets
-- Logos in R2 (#1866)
+Migration work paused around 2026-11-10 and restarted on 2026-12-29 with the plan below.
+
+## Work streams
+
+```text
+A Access      #2128 -> 1 week without drift -> switch orgs
+                |        #2108 -> 1 week shadow -> #2110 reviewer roles --+
+                +-> E API clients #2115 -> MCP, konfctl                   |
+B CFP         #2120 + #2156 -> speaker editor on the API -> #2079 organizer review
+C Onboarding  #2119 -> next edition        #2179 -> self-serve sign-up
+              Stripe keys -> #2129 checkout
+D Operations  domain switch #2207 | alerts #1895 | Workers Paid #1929 -> crons #1769
+F Data        settings phase 4, #2091, #1868
+G Retire Sanity for structured data: needs A, B, D and F
+```
+
+A, B, C and D run in parallel. E starts when #2128 merges, because both change identity and `packages/tenancy/src/authz.ts`. F fills a free lane.
+
+| Stream                 | Now                                      | Next                                                   | Waiting for                                          | Milestones         |
+| ---------------------- | ---------------------------------------- | ------------------------------------------------------ | ---------------------------------------------------- | ------------------ |
+| A. Access              | #2128: refresh, then security review     | #2108 during the drift week, then #2110                | Identity login on for each organization              | Platform 7         |
+| B. CFP                 | #2120 and #2156                          | Submit, edit and withdraw together (#2210), then #2079 | Secrets for `konf-notifications`                     | Platform 8, 9      |
+| C. Onboarding, revenue | #2119                                    | Next edition, #2179, #2254, then checkout (#2129)      | Dates for the next edition; Stripe keys for checkout | Platform 3, 10, 14 |
+| D. Operations          | Recheck domain records before the switch | Uptime and Sanity-fallback alerts (#1895)              | The owner sets the domain flag; Workers Paid         | Platform 4, 5, 12  |
+| E. API clients         | Not started                              | #2115, then MCP and konfctl                            | #2128                                                | Platform 11        |
+| F. Data                | Not started                              | Settings phase 4, #2091, #1868                         | A free lane                                          | Platform 2, 13     |
+| G. Retire Sanity       | Not started                              | Remove remaining structured reads and writes           | A, B, D and F                                        | Platform 13        |
+
+### Where the streams meet
+
+- The speaker editor does not need stream A. Organizer review can start on organization roles, but reviewers from outside the organization need #2110.
+- Switch the speaker editor before the next CFP opens. If it is not ready, open the CFP on the current path and switch after it closes.
+- `api/public-schema.graphql`, `src/lib/konf-api/graphql-env.d.ts` and `pnpm-lock.yaml` conflict often. Merge one API contract PR at a time, and regenerate these files instead of merging them by hand.
+- Only one stream at a time adds migrations to a given service database.
+- All Workers share one production approval. Batch compatible merges, but deploy a role switch alone.
 
 ## Decisions taken
 
-Decisions taken (2026-11-06):
+2026-12-29:
 
-- Settings phase 1 next
+- Run streams A to D in parallel, in the order above.
+- Keep both one-week waits in stream A. The aggressive mode from 2026-11-06 covers D1 data, not admin rights.
+- Not now: gateway response cache (#1789), logos in R2 (#1866), task management (#2159), and cron moves other than those Workers Paid unblocks.
+
+2026-11-06:
+
 - Workers Paid later
 - Milestones plus ROADMAP for tracking
 - Aggressive mode with revert path
-- Fable review only for security, auth, PII and data deletion
 
 ## Decisions deferred
 
-| Decision                                                                                                           | Trigger to decide                                                                 | Who   |
-| ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ----- |
-| Delete frozen Sanity fields                                                                                        | After lifecycle is in D1 and the lint guard is merged, plus one clean parity week |       |
-| Workers Paid                                                                                                       | When Platform 4 is ready to move crons, or crons are needed                       |       |
-| Settings phases 2–5 order                                                                                          | After phase 1 lands                                                               |       |
-| Speaker model (identity, global profile, sharing, directory) and where proposals and tickets live; design in #2022 | Before CFP, proposals and speakers move (after #2019)                             | Owner |
-| Retire next-auth                                                                                                   | After #1981 and identity login covers all users                                   |       |
-| Owner of D1 lifecycle (tenant-directory vs conference D1)                                                          | Decided in the lifecycle PR                                                       |       |
+| Decision                    | Trigger to decide                                                       | Who   |
+| --------------------------- | ----------------------------------------------------------------------- | ----- |
+| Delete frozen Sanity fields | Lint guard merged and one clean parity week                             | Owner |
+| Workers Paid                | Before the first cron moves (#1929)                                     | Owner |
+| Switch domain reads to D1   | Parity check passes the same day and the wildcard record routes (#2207) | Owner |
+| Dates for the next edition  | Before the edition is created                                           | Owner |
+| Retire next-auth            | Identity login covers all users                                         | Owner |
 
 ## How we work
+
+A PR that changes the state of a stream updates this file in the same PR. Issues hold the details; this file holds the order and the dependencies.
 
 See #1994 and related documentation:
 
 - [PLATFORM.md](./PLATFORM.md)
 - [DATA_OWNERSHIP.md](./DATA_OWNERSHIP.md)
+- [AUTHORIZATION.md](./AUTHORIZATION.md)
 - [OBSERVABILITY.md](./OBSERVABILITY.md)
 - [CONFERENCE_FIELDS.md](./CONFERENCE_FIELDS.md)
