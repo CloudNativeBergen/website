@@ -11,6 +11,7 @@ vi.mock('@/lib/conference/konf-api', async (orig) => ({
   rolloutFlags: (await import('../../../__tests__/helpers/rolloutFlags'))
     .fakeRolloutFlags,
 }))
+import { evaluate, parse } from 'groq-js'
 import { conferenceTag, domainTag } from '@/lib/cache/tags'
 import { flagTenants } from '../../../__tests__/helpers/rolloutFlags'
 
@@ -79,7 +80,18 @@ function transaction() {
   return tx
 }
 vi.mock('@/lib/sanity/client', () => ({
-  clientReadUncached: { fetch: () => fetchMock() },
+  // The real GROQ over `holders`.
+  clientReadUncached: {
+    fetch: async (query: string, params: Record<string, unknown>) => {
+      const dataset = (await fetchMock()).map((h) => ({
+        ...h,
+        _type: 'conference',
+        organization: h.organizationId ? { _ref: h.organizationId } : null,
+      }))
+      const tree = parse(query, { params })
+      return (await evaluate(tree, { dataset, params })).get()
+    },
+  },
   clientWrite: { transaction: () => transaction() },
 }))
 const sync = vi.fn()
@@ -264,6 +276,14 @@ describe('going live: takeAliasHost (#2119)', () => {
     holders[0].organizationId = 'org-someone-else'
     expect(await take()).toEqual({ ok: false, code: 'domain_claimed' })
     expect(domainsOf('conference-2025')).toContain('cnb.konf.run')
+  })
+
+  it('refuses a draft document id', async () => {
+    holders[1]._id = 'drafts.conference-2026'
+    expect(await take({ conferenceId: 'drafts.conference-2026' })).toEqual({
+      ok: false,
+      code: 'not_an_edition',
+    })
   })
 
   it('refuses an edition of another organization', async () => {

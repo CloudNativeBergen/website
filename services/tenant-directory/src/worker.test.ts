@@ -14,6 +14,7 @@ import {
   generateEnvelopeKeyPair,
   type Envelope,
 } from '@runkonf/tenancy'
+import { evaluate, parse } from 'groq-js'
 import { exportJWK, exportSPKI, generateKeyPair } from 'jose'
 import type { CustomHostnames } from './data/cloudflare'
 import { createData, hashSignupCode } from './data'
@@ -422,9 +423,16 @@ beforeEach(() => {
     const { params } = (await req.json()) as {
       params: { orgId: string; conferenceId: string; copyFrom?: string }
     }
+    // The real GROQ over the documents: its org filter is the guard (#2119).
     if (params.copyFrom) {
-      const own = sanity.confs[params.copyFrom]?.orgRef === params.orgId
-      return Response.json({ result: { id: own ? params.copyFrom : null } })
+      const dataset = Object.entries(sanity.confs).map(([_id, c]) => ({
+        _id,
+        _type: 'conference',
+        organization: { _ref: c.orgRef },
+      }))
+      const tree = parse(peek.query, { params })
+      const result = await (await evaluate(tree, { dataset, params })).get()
+      return Response.json({ result })
     }
     const org = sanity.orgs[params.orgId] ?? null
     const conf = sanity.confs[params.conferenceId] ?? null
