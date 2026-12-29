@@ -36,10 +36,11 @@ are reached over service bindings, never HTTP.
   `supergraph.graphql` (not committed; `dev` and `build` run it)
 
 - `public-schema.graphql`: the schema clients see (public contract plus the
-  gateway's own `health`, `rolloutFlags` and `memberAuthority`), checked in so
-  schema changes show in PR diffs. `pnpm run schema:update` (repo root) rewrites it and the site's
-  types; CI (`pnpm run schema:check`) fails when either is stale. It still
-  includes `@tag(operator)` fields, which only a platform operator may call.
+  gateway's own `health`, `rolloutFlags`, `memberAuthority` and
+  `identityRoleSource`), checked in so schema changes show in PR diffs.
+  `pnpm run schema:update` (repo root) rewrites it and the site's types; CI
+  (`pnpm run schema:check`) fails when either is stale. It still includes
+  `@tag(operator)` fields, which only a platform operator may call.
 
 ## Typed queries
 
@@ -161,6 +162,13 @@ got its envelope, else null. Unset turns the lane off.
 `memberAuthority` (#2101) tells the site's signed server lane who owns the roles
 of the asserted host's org, also for hosts `tenantByHost` hides; null for every
 other caller, see docs/AUTHORIZATION.md §5.1.
+
+`identityRoleSource(orgId)` (#2101) tells anyone whether identity owns that
+org's roles, and nothing else. It is for development and preview sites, whose
+hosts the directory does not hold; the production site uses `memberAuthority`.
+`false` is the only "not switched": null (unknown org, or a gateway other than
+production) and any error mean unknown. It is read from identity's D1 on every
+call and never cached.
 
 To rotate, add the new kid to `SITE_PUBLIC_KEYS`, switch
 `KONF_SITE_SIGNING_KEY`, then drop the old kid. A key pair:

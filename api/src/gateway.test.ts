@@ -1752,6 +1752,126 @@ describe('gateway', () => {
       })
     })
 
+    describe('identityRoleSource (#2101)', () => {
+      const SOURCES: Record<string, boolean> = { org_a: false, org_s: true }
+      const setup = (issuer = 'https://id.konf.app') => {
+        const made = makeEnv()
+        const identityRoleSource = vi.fn(
+          async (org: string) => SOURCES[org] ?? null,
+        )
+        Object.assign(made.env, { IDENTITY_ISSUER: issuer })
+        Object.assign(made.env.MEMBERSHIP, { identityRoleSource })
+        return { ...made, identityRoleSource }
+      }
+      const ask = async (
+        made: ReturnType<typeof setup>,
+        query = '{ identityRoleSource(orgId: "org_a") }',
+        headers: Record<string, string> = {},
+      ) => {
+        const res = await gateway.fetch(post({ query }, headers), made.env)
+        return (await res.json()) as {
+          data?: { identityRoleSource?: unknown } | null
+          errors?: unknown[]
+        }
+      }
+
+      it.each([
+        ['org_a', false],
+        ['org_s', true],
+        ['org_unknown', null],
+        ['', null],
+      ])(
+        'answers an unsigned caller with no Origin for %j: %s',
+        async (org, answer) => {
+          const made = setup()
+          expect(
+            await ask(made, `{ identityRoleSource(orgId: "${org}") }`),
+          ).toEqual({ data: { identityRoleSource: answer } })
+          expect(made.identityRoleSource).toHaveBeenCalledWith(org)
+        },
+      )
+
+      it('says the same on localhost and preview origins, and looks up no role', async () => {
+        for (const origin of [
+          'http://localhost:3000',
+          'https://konf-git-x.vercel.app',
+        ]) {
+          const made = setup()
+          expect(
+            await ask(made, '{ identityRoleSource(orgId: "org_s") }', {
+              origin,
+            }),
+          ).toEqual({ data: { identityRoleSource: true } })
+          expect(made.env.MEMBERSHIP.principal).not.toHaveBeenCalled()
+        }
+      })
+
+      it('a gateway that is not production answers null, not its own "not switched"', async () => {
+        const made = setup('https://id-preview.konf.app')
+        expect(await ask(made)).toEqual({ data: { identityRoleSource: null } })
+        expect(made.identityRoleSource).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['no id', '{ identityRoleSource }'],
+        ['a null id', '{ identityRoleSource(orgId: null) }'],
+        ['a list', '{ identityRoleSource(orgId: ["org_a"]) }'],
+        [
+          'a selection for more',
+          '{ identityRoleSource(orgId: "org_a") { role } }',
+        ],
+      ])('refuses %s without a lookup', async (_, query) => {
+        const made = setup()
+        const res = await ask(made, query)
+        expect(res.errors?.length).toBeGreaterThan(0)
+        expect(res.data ?? null).toBeNull()
+        expect(made.identityRoleSource).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        [
+          'identity fails',
+          vi.fn(async () => {
+            throw new Error('down')
+          }),
+        ],
+        ['an older identity Worker lacks the method', undefined],
+      ])('is an error, never "not switched", when %s', async (_, method) => {
+        const made = setup()
+        Object.assign(made.env.MEMBERSHIP, { identityRoleSource: method })
+        const res = await ask(made)
+        expect(res.errors?.length).toBe(1)
+        expect(res.data?.identityRoleSource ?? null).toBeNull()
+        expect(JSON.stringify(res)).not.toContain('down')
+      })
+
+      it('is an error when the MEMBERSHIP binding is missing', async () => {
+        const made = setup()
+        Object.assign(made.env, { MEMBERSHIP: undefined })
+        const res = await ask(made)
+        expect(res.errors?.length).toBe(1)
+        expect(res.data?.identityRoleSource ?? null).toBeNull()
+      })
+
+      it('spends the anonymous budget: a caller over it gets no answer', async () => {
+        const made = setup()
+        made.env.API_LIMITER.limit = vi.fn(async () => ({ success: false }))
+        const res = await ask(made)
+        expect(res.data ?? null).toBeNull()
+        expect(made.identityRoleSource).not.toHaveBeenCalled()
+      })
+
+      it('the production gateway is the one that answers', () => {
+        const cfg = readFileSync(
+          new URL('../wrangler.jsonc', import.meta.url),
+          'utf8',
+        )
+        const [rest, production] = cfg.split('"production": {')
+        expect(production).toContain('"IDENTITY_ISSUER": "https://id.konf.app"')
+        expect(rest).not.toContain('"IDENTITY_ISSUER": "https://id.konf.app"')
+      })
+    })
+
     describe('rolloutFlags (#1925)', () => {
       const on = {
         apiRead: true,

@@ -518,6 +518,11 @@ describe('response cache rules', () => {
       '{ memberAuthority { identitySource } }',
       undefined,
     ],
+    [
+      'a public role-source read (#2101)',
+      '{ identityRoleSource(orgId: "org_a") }',
+      undefined,
+    ],
   ])('does not cache %s', (_, query, operationName) => {
     expect(cacheableRead(JSON.stringify({ query, operationName }))).toBeNull()
   })

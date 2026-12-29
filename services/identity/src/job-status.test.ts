@@ -18,6 +18,7 @@ import {
 } from 'vitest'
 import type { DataEnv } from './data'
 import {
+  identityRoleSource,
   isIdentitySource,
   PREFLIGHT_JOB,
   recordJobStatus,
@@ -352,4 +353,29 @@ describe('member source switch (#2101)', () => {
     expect(await isIdentitySource(d1, 'org-s')).toBe(true)
     expect(await isIdentitySource(d1, 'org-other')).toBe(false)
   })
+
+  it('identityRoleSource follows the switch and its rollback at once, per org', async () => {
+    await d1
+      .prepare(
+        "INSERT OR REPLACE INTO organization (id, name, slug, createdAt) VALUES ('org-n', 'n', 'n', 1)",
+      )
+      .run()
+    await cleanRun()
+    expect(await identityRoleSource(d1, 'org-s')).toBe(false)
+    await gql(platform, SWITCH)
+    expect(await identityRoleSource(d1, 'org-s')).toBe(true)
+    expect(await identityRoleSource(d1, 'org-n')).toBe(false)
+    await gql(
+      platform,
+      'mutation { setMemberSource(orgId: "org-s", identity: false) }',
+    )
+    expect(await identityRoleSource(d1, 'org-s')).toBe(false)
+  })
+
+  it.each(['org-unknown', '', 'ORG-S', ' org-s', "org-s' OR '1'='1", '%'])(
+    'identityRoleSource is null, not "not switched", for the id %j',
+    async (id) => {
+      expect(await identityRoleSource(d1, id)).toBeNull()
+    },
+  )
 })
