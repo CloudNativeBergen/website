@@ -464,7 +464,9 @@ disagreement the phase did not intend. Intended changes are listed as explicit e
 The switch is per org, a row in identity D1 `member_source`, flipped only by
 the operator mutation `setMemberSource(orgId, identity: true)`. While the row
 exists, the hourly member sync never grants for the org (drift check and alert
-only). `MEMBER_SOURCE_ORGS` keeps working as before; the table adds to it.
+only). `MEMBER_SOURCE_ORGS` also stops the sync's grants, but never switch an org
+through it alone: `memberAuthority` and `identityRoleSource` read only the table,
+so they would still say "not switched".
 
 The mutation refuses unless the latest member sync is under two hours old, did
 not fail, ran after the org was created, and reported no access drift for the org
@@ -523,6 +525,13 @@ The owner accepted this on 2026-12-29.
 
 The question is skipped for a person with no Sanity organizer claim and no Konf
 session: they are not an organizer whatever the answer is.
+
+**Asking by org id.** `identityRoleSource(orgId)` is a public field of the
+production gateway that says only whether the org is switched: `true`, `false`,
+or null for unknown (no such org, an id over 200 characters, or a gateway that is
+not production). It is for development and preview sites, whose hosts the
+directory does not hold. Only `false` without `errors` means "not switched". It
+is never cached and gives no role.
 
 **Hosts missing from the directory.** A host can work on the site through Sanity
 and still have no directory row: it matches a wildcard in `domains[]`

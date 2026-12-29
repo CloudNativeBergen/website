@@ -29,6 +29,11 @@ export class Membership extends WorkerEntrypoint<Env> {
   isIdentitySource(orgId: string) {
     return createData(this.env).isIdentitySource(orgId)
   }
+
+  /** The public `identityRoleSource` field: yes, no, or null for an unknown org. */
+  identityRoleSource(orgId: string) {
+    return createData(this.env).identityRoleSource(orgId)
+  }
 }
 
 /**

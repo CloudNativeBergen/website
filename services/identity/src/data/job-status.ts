@@ -72,6 +72,20 @@ export async function isIdentitySource(db: D1Database, orgId: string) {
     .first())
 }
 
+/**
+ * isIdentitySource for a caller that names the org itself: null for an org
+ * identity does not hold, so an unknown id never reads as "not switched".
+ */
+export async function identityRoleSource(db: D1Database, orgId: string) {
+  const row = await db
+    .prepare(
+      'SELECT EXISTS (SELECT 1 FROM member_source WHERE organizationId = o.id) AS switched FROM organization o WHERE o.id = ?1',
+    )
+    .bind(orgId)
+    .first<{ switched: number }>()
+  return row && row.switched !== 0
+}
+
 /** A switch needs a member sync this recent (it runs hourly). */
 export const SWITCH_MAX_SYNC_AGE_MS = 2 * 3600_000
 

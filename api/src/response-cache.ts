@@ -61,7 +61,7 @@ export function cacheableRead(body: string): ReadPayload | null {
   // a delisting that has not taken effect, and no write of that org purges it.
   if (/\bsiteDomainRecords\b/.test(query)) return null
   // A cached "not switched" would keep Sanity roles alive after a switch (#2101).
-  if (/\bmemberAuthority\b/.test(query)) return null
+  if (/\b(memberAuthority|identityRoleSource)\b/.test(query)) return null
   return {
     query,
     variables: (variables as Record<string, unknown> | null) ?? null,
