@@ -49,6 +49,12 @@ A, B, C and D run in parallel. E starts when #2128 merges, because both change i
 | F. Data                | Not started                                                            | Settings phase 4, #2091, #1868                                     | A free lane                                          | Platform 2, 13     |
 | G. Retire Sanity       | Not started                                                            | Remove remaining structured reads and writes                       | A, B, D and F                                        | Platform 13        |
 
+### Who does what
+
+- **Øyvind (`randax`):** stream D (#1895, #1870, #2307, then #1769 after Workers Paid) and the remaining Sanity reads in stream F (#1868).
+- **Hans (`Starefossen`):** streams A, B and C, then E. The rest of stream F has no owner yet.
+- `services/identity`, `services/tenant-directory`, `services/cfp` and `api/src/gateway.ts` belong to streams A to C until #2303 and the Workers part of #2128 have merged.
+
 ### Where the streams meet
 
 - The speaker editor does not need stream A. Organizer review can start on organization roles, but reviewers from outside the organization need #2110.
