@@ -523,6 +523,21 @@ and still have no directory row: it matches a wildcard in `domains[]`
 (`normalizeHost` rejects `*`), the import skipped it, or its best-effort mirror
 write failed. Its answer is unknown, so organizers are refused there.
 
+**Localhost and preview deployments** are such hosts, so `/admin` is refused
+there even though Sanity serves them:
+
+- Localhost asks the production gateway without a site key, and an unsigned
+  question gets null. `KONF_API_DISABLED=1` gives Sanity's answer back.
+- A preview asks the preview gateway, whose directory does not hold its
+  `*.vercel.app` URL.
+
+Neither can find out whether the org has switched. Asking about another host of
+the same org does not help: the preview gateway has its own `member_source`
+table, so it would say "not switched" for an org switched in production, while
+the preview may read production `organizers[]` (#2307). So there is no exception
+for these hosts. How `/admin` should work there is an open owner decision,
+needed before the first org is switched.
+
 **Deploy order.** These Workers must be live in production before the site that
 asks. The site deploys on merge; the Workers wait for approval. A gateway without
 the field reads as unknown, so the site would refuse organizers of every org. For
@@ -547,7 +562,8 @@ Known gaps, for phase 2 or later:
 
 - An environment without a gateway (`KONF_API_URL` unset, or `KONF_API_DISABLED`)
   has no way to ask, so Sanity decides, for a switched org too. Do not disable the
-  API on production while an org is switched.
+  API on production while an org is switched. The same goes for a local run with
+  `KONF_API_DISABLED=1` against the production dataset.
 - The site reads the table, not `MEMBER_SOURCE_ORGS`: an org listed only there is
   still decided by Sanity on the site.
 - Checks for an org other than the request's still read Sanity: messaging, photo

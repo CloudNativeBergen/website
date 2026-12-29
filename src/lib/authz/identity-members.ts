@@ -79,8 +79,9 @@ async function read(host: string, url: string): Promise<OrgAuthority> {
 
 /**
  * The request org's member source and the caller's identity role. Null when
- * this environment has no gateway (preview, KONF_API_DISABLED): Sanity
- * decides, as before. Throws when the gateway cannot answer.
+ * this environment has no gateway (KONF_API_DISABLED, or a preview without
+ * KONF_API_URL): Sanity decides, as before. Throws when the gateway cannot
+ * answer.
  */
 export async function orgAuthority(host: string): Promise<OrgAuthority | null> {
   if (process.env.KONF_API_DISABLED === '1') return null

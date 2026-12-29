@@ -23,6 +23,7 @@ const h = vi.hoisted(() => ({
   roles: new Map<string, string | null>(),
   gatewayDown: false,
   gatewayReads: 0,
+  asked: null as { url: string; headers: Headers } | null,
   // Overrides the gateway's identitySource, for an answer of the wrong shape.
   badSource: undefined as unknown,
   // The org the directory holds the host for; null = no such host.
@@ -166,15 +167,20 @@ beforeEach(() => {
   h.roles.clear()
   h.gatewayDown = false
   h.gatewayReads = 0
+  h.asked = null
   h.badSource = undefined
   h.org = 'org-A'
   h.directoryOrg = 'org-A'
   process.env.KONF_API_URL = 'https://gateway.test/graphql'
   // The gateway: memberAuthority for the session org, the role by JWT.
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
-    if (String(url) !== 'https://gateway.test/graphql')
+    if (
+      String(url) !== 'https://gateway.test/graphql' &&
+      String(url) !== 'https://api.konf.app/graphql'
+    )
       throw new Error(`unexpected fetch ${url}`)
     h.gatewayReads++
+    h.asked = { url: String(url), headers: new Headers(init?.headers) }
     if (h.gatewayDown) return new Response('', { status: 503 })
     const auth = new Headers(init?.headers).get('authorization')
     const jwt = auth?.replace('Bearer ', '') ?? null
@@ -592,5 +598,68 @@ describe('identity as the member source (#2101)', () => {
     clearOrgAuthorityMemo()
     vi.advanceTimersByTime(5 * 60_000)
     expect(await adminCode()).toBe('OK')
+  })
+})
+
+// Sanity serves these hosts through `domains[]`; no tenant directory holds them.
+describe('localhost and preview hosts (#2101)', () => {
+  const PRODUCTION = 'https://api.konf.app/graphql'
+  const PREVIEW = 'https://gateway.test/graphql'
+  beforeEach(() => {
+    h.auth.mockResolvedValue(token('sp-h'))
+    h.rights.set('sp-h', ['org-A'])
+    h.directoryOrg = null
+    vi.stubEnv('KONF_SITE_SIGNING_KEY', '')
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it.each([
+    ['localhost', 'localhost:3000', { KONF_API_URL: '' }, PRODUCTION],
+    [
+      'a preview deployment',
+      'konf-git-x.vercel.app',
+      { VERCEL_ENV: 'preview' },
+      PREVIEW,
+    ],
+    [
+      'production, asked with a localhost Host',
+      'localhost:3000',
+      { VERCEL_ENV: 'production', KONF_API_URL: '' },
+      PRODUCTION,
+    ],
+    [
+      'production, asked with a preview Host',
+      'konf-git-x.vercel.app',
+      { VERCEL_ENV: 'production', KONF_API_URL: '' },
+      PRODUCTION,
+    ],
+  ])('a Sanity organizer is refused on %s', async (_, host, env, gateway) => {
+    vi.stubEnv('VERCEL_ENV', '')
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
+    h.host = host
+    expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+    expect(h.asked?.url).toBe(gateway)
+    // The question was about this host, and unsigned without a site key.
+    expect(h.asked?.headers.get('origin')).toBe(`https://${host}`)
+    expect(h.asked?.headers.get('x-konf-service')).toBeNull()
+  })
+
+  // Known gap (docs/AUTHORIZATION.md §5.1): with no gateway to ask, Sanity
+  // decides, and nothing here can tell that the org has switched.
+  it.each([
+    ['KONF_API_DISABLED=1', { KONF_API_DISABLED: '1' }],
+    [
+      'a preview without KONF_API_URL',
+      { VERCEL_ENV: 'preview', KONF_API_URL: '' },
+    ],
+  ])('with %s Sanity decides, unasked', async (_, env) => {
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
+    h.host = 'localhost:3000'
+    h.directoryOrg = 'org-A'
+    h.identitySource = true
+    expect(await adminCode()).toBe('OK')
+    expect(h.gatewayReads).toBe(0)
   })
 })
