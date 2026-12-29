@@ -265,6 +265,8 @@ Roll back with Vercel's instant rollback to `konf-e62gb6z2n`, the last build
 from before the switch, then unset the variable. Unsetting alone changes nothing
 until the next build, and redeploying a commit that is already live does not
 build: `scripts/vercel-ignore.sh` finds no changed files and Vercel cancels it.
+Vercel keeps the production domains on the rolled-back build, so promote the
+next build by hand once it is ready.
 
 Phase 6 (read flip, #2248) prerequisite: routing reads in
 `DOMAIN_VERIFICATION_SOURCE=d1` mode go through the gateway's signed site
@@ -281,7 +283,9 @@ production. The values take effect with the next production build.
 
 Switched on in production 2026-12-29, with `kontainerkonf.konf.run` as the
 lookup host. `PLATFORM_DOMAIN_SUFFIX` is not set in production, so the redirect
-guard refuses next-auth sign-in on every `*.konf.run` host, in both modes.
+guard, which runs in `enforce` mode there, trusts a `*.konf.run` host only if it
+is on the verified allowlist. None is, so next-auth sign-in is refused on them,
+in both modes. They sign in through identity instead.
 
 ### Hard parts
 
