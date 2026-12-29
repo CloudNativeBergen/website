@@ -277,21 +277,30 @@ export async function requestHost(): Promise<string | null> {
  */
 export async function identityJwt(): Promise<string | null> {
   const session = (await cookies()).get(IDENTITY_SESSION_COOKIE)?.value
+  return identityToken(session).catch(() => null)
+}
+
+/**
+ * The same for a given session cookie, but null only when identity says there
+ * is no sign-in. Throws when identity cannot answer: unknown is not signed out.
+ */
+export async function identityToken(
+  session: string | undefined,
+): Promise<string | null> {
   if (!session || !process.env.IDENTITY_URL) return null
-  try {
-    const res = await fetch(
-      new URL('/api/auth/token', process.env.IDENTITY_URL),
-      {
-        headers: { authorization: `Bearer ${session}` },
-        cache: 'no-store',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      },
-    )
-    if (!res.ok) return null
-    return ((await res.json()) as { token?: string }).token ?? null
-  } catch {
-    return null
-  }
+  const res = await fetch(
+    new URL('/api/auth/token', process.env.IDENTITY_URL),
+    {
+      headers: { authorization: `Bearer ${session}` },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    },
+  )
+  if (res.status === 401) return null
+  if (!res.ok) throw new Error(`identity token: HTTP ${res.status}`)
+  const { token } = (await res.json()) as { token?: string }
+  if (!token) throw new Error('identity token: no token in the answer')
+  return token
 }
 
 const MUTATION =

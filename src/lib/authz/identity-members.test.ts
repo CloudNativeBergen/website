@@ -9,6 +9,7 @@ vi.mock('next/headers', async (orig) => ({
 vi.mock('@/lib/konf-api/conference-write', async (orig) => ({
   ...(await orig<object>()),
   identityJwt: async () => h.jwt,
+  identityToken: async () => h.jwt,
 }))
 import { orgAuthority, orgMembers } from './identity-members'
 

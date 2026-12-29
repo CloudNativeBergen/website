@@ -1,8 +1,10 @@
 import 'server-only'
 import type { Session } from 'next-auth'
+import { cookies } from 'next/headers'
+import { IDENTITY_SESSION_COOKIE } from '@/lib/auth/identity-cookie'
 import { clientReadUncached } from '@/lib/sanity/client'
 import { requestDomain } from '@/lib/conference/request-domain'
-import { orgAuthority } from './identity-members'
+import { asksByOrgId, orgAuthority, orgSwitched } from './identity-members'
 import { resolveCurrentOrgId } from './organizer'
 
 // Live organizer rights for the NextAuth lane (#1923). The login token carries
@@ -99,6 +101,38 @@ type Source =
   | { source: 'unknown' }
 
 /**
+ * Who owns an org's roles, in a development or preview build. Such a build
+ * never grants an identity role, so a switched org has no organizer there.
+ * There is no grace: only a current "not switched" leaves the org to Sanity.
+ */
+async function sourceByOrgId(orgId: string | null): Promise<Source> {
+  try {
+    if (!orgId) throw new Error('the request org is unresolved')
+    return (await orgSwitched(orgId))
+      ? { source: 'identity', admin: false, signedIn: true }
+      : { source: 'sanity' }
+  } catch (error) {
+    console.error(
+      `[authz-deny] member source unreadable for org ${orgId}:`,
+      error instanceof Error ? error.message : error,
+    )
+    return { source: 'unknown' }
+  }
+}
+
+/** The Sanity claims that count in such a build: orgs known not switched. */
+async function unswitchedOnly(rights: Rights): Promise<Rights> {
+  // Unresolved request org: nothing to ask about it, so no claim counts.
+  if (!(await resolveCurrentOrgId()))
+    return { organizerOrgIds: [], isOrganizer: false }
+  const sources = await Promise.all(rights.organizerOrgIds.map(sourceByOrgId))
+  const organizerOrgIds = rights.organizerOrgIds.filter(
+    (_, i) => sources[i].source === 'sanity',
+  )
+  return { organizerOrgIds, isOrganizer: organizerOrgIds.length > 0 }
+}
+
+/**
  * Who owns the request org's roles. Every reader of that question comes
  * through here. An unreadable gateway is 'unknown', unless this host was read
  * as unswitched within GRACE_MS. 'sanity' also when the environment has no
@@ -107,6 +141,7 @@ type Source =
  * nothing about the org whose roles are asked for.
  */
 async function readSource(host: string): Promise<Source> {
+  if (asksByOrgId()) return sourceByOrgId(await resolveCurrentOrgId())
   try {
     const a = await orgAuthority(host)
     if (!a) return { source: 'sanity' }
@@ -148,8 +183,7 @@ export async function requestMemberSource(): Promise<Source['source']> {
 /**
  * Phase 1b (#2101): when identity owns the request org's roles, the org is in
  * organizerOrgIds only if identity says owner or admin; Sanity organizers[]
- * no longer counts for it. Other orgs are untouched: every check is for the
- * request org. If identity cannot be read, the request org is withheld (fail
+ * no longer counts for it. In production other orgs are untouched. If identity cannot be read, the request org is withheld (fail
  * closed). If the org itself cannot be resolved, there is nothing to withhold
  * by id, so every org is: a later read in the same request may succeed, and
  * would then find the Sanity claim.
@@ -164,7 +198,15 @@ async function identitySource(
     return rights // outside a request: no request org to decide for
   }
   if (!host) return rights
+  // No claim to withhold and no Konf sign-in to grant one: nothing to ask.
+  if (
+    !rights.isOrganizer &&
+    !rights.organizerOrgIds.length &&
+    !(await cookies()).get(IDENTITY_SESSION_COOKIE)?.value
+  )
+    return rights
   const a = await readSource(host)
+  if (asksByOrgId()) rights = await unswitchedOnly(rights)
   if (a.source === 'sanity') return rights
   const orgId = await resolveCurrentOrgId()
   const others = orgId ? rights.organizerOrgIds.filter((o) => o !== orgId) : []

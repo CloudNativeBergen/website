@@ -512,33 +512,49 @@ differ, the answer is about someone else's org and counts as unknown.
 **Unknown is refused.** The site then withholds the request org's organizer right
 (`SERVICE_UNAVAILABLE`, "cannot be checked right now"). The settings page shows
 the organizers as not available, never as an empty list, and offers no edits.
+A failure is remembered for 5 s, as a failure. If only identity's token call
+fails, an unswitched org is not affected; on a switched org the role is unknown.
 There is no fallback to Sanity, also not for unswitched orgs, because without an
 answer the site cannot tell them apart. An instance that read the host as
 unswitched keeps that answer for 10 minutes. So a gateway outage longer than that
 closes `/admin` for every org, and a freshly started instance refuses at once.
 The owner accepted this on 2026-12-29.
 
+The question is skipped for a person with no Sanity organizer claim and no Konf
+session: they are not an organizer whatever the answer is.
+
 **Hosts missing from the directory.** A host can work on the site through Sanity
 and still have no directory row: it matches a wildcard in `domains[]`
 (`normalizeHost` rejects `*`), the import skipped it, or its best-effort mirror
 write failed. Its answer is unknown, so organizers are refused there.
 
-**Localhost and preview deployments** are such hosts, so `/admin` is refused
-there even though Sanity serves them:
+**Localhost and preview deployments.** No directory holds these hosts, and the
+preview gateway has its own `member_source` table, so neither gateway can answer
+`memberAuthority` for them. A development or preview build therefore asks the
+production API about the org instead: `identityRoleSource(orgId)`, a public field
+that says only whether the org has switched (`orgSwitched` in
+`src/lib/authz/identity-members.ts`).
 
-- Localhost asks the production gateway without a site key, and an unsigned
-  question gets null. `KONF_API_DISABLED=1` gives Sanity's answer back.
-- A preview asks the preview gateway, whose directory does not hold its
-  `*.vercel.app` URL.
+| Answer                                                             | `/admin` in that build                    |
+| ------------------------------------------------------------------ | ----------------------------------------- |
+| `false`, without errors                                            | Sanity decides                            |
+| `true`                                                             | Refused for everyone, identity owners too |
+| `null`, an error, a timeout, a missing field, or an unresolved org | Refused (unknown)                         |
 
-Neither can find out whether the org has switched. Asking about another host of
-the same org does not help: the preview gateway has its own `member_source`
-table, so it would say "not switched" for an org switched in production, while
-the preview may read production `organizers[]` (#2307). So there is no exception
-for these hosts. How `/admin` should work there is an open owner decision,
-needed before the first org is switched.
+- Which builds ask is decided by `VERCEL_ENV` and, when that is unset,
+  `NODE_ENV=development`. Nothing in a request can choose it. Production, and a
+  local `next start` without `VERCEL_ENV`, always use `memberAuthority`.
+- The question goes to `https://api.konf.app/graphql` whatever `KONF_API_URL` or
+  `KONF_API_DISABLED` say, and carries the org id only: no session, site key or
+  host.
+- A "no" is remembered for 60 s. The 10 minutes above do not apply.
+- The session's Sanity claims for other orgs are asked about in the same way, and
+  withheld unless the answer is "no".
+- So `/admin` in local development needs network access to the production API.
 
-**Deploy order.** These Workers must be live in production before the site that
+**Deploy order.** The gateway with `identityRoleSource` (#2314) must be live in
+production before the site that asks it, or development and preview builds refuse
+`/admin`. These Workers must be live in production before the site that
 asks. The site deploys on merge; the Workers wait for approval. A gateway without
 the field reads as unknown, so the site would refuse organizers of every org. For
 the same reason, roll the site back before the Workers.
@@ -560,10 +576,9 @@ before that: the sync would stop granting while the site still reads Sanity.
 
 Known gaps, for phase 2 or later:
 
-- An environment without a gateway (`KONF_API_URL` unset, or `KONF_API_DISABLED`)
-  has no way to ask, so Sanity decides, for a switched org too. Do not disable the
-  API on production while an org is switched. The same goes for a local run with
-  `KONF_API_DISABLED=1` against the production dataset.
+- With `KONF_API_DISABLED=1`, production and a local `next start` do not ask, so
+  Sanity decides, for a switched org too. Do not disable the API on production
+  while an org is switched.
 - The site reads the table, not `MEMBER_SOURCE_ORGS`: an org listed only there is
   still decided by Sanity on the site.
 - Checks for an org other than the request's still read Sanity: messaging, photo
