@@ -1947,6 +1947,17 @@ describe('Editions going live (#2308)', () => {
     expect(row()).toEqual(before)
   })
 
+  it("neither step touches the org's other draft", async () => {
+    sqlite.exec(
+      "INSERT INTO conferences (conference_id, org_id, title, published) VALUES ('conf-a-draft-2', 'org-a', 'other', 0)",
+    )
+    const before = row('conf-a-draft-2')
+    await prepare()
+    expect(row('conf-a-draft-2')).toEqual(before)
+    await publish()
+    expect(row('conf-a-draft-2')).toEqual(before)
+  })
+
   it('prepareEdition loses to a go-live that finished after it read the row', async () => {
     await prepare()
     beforeUpdate(() => set("published = 1, title = 'live now'"))
