@@ -410,7 +410,7 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
                               profile. What a conference has already published
                               (for example a past program) is kept as an archive
                               record, but your name and photo are removed from
-                              it unless you have agreed to keep them
+                              it
                             </li>
                           </ul>
                         </div>
@@ -2056,8 +2056,7 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
                                 it was then. What a conference has already
                                 published (for example a past program) is kept
                                 as an archive record, but your name and photo
-                                are removed from it unless you have agreed to
-                                keep them
+                                are removed from it
                               </div>
                             </td>
                             <td className="px-6 py-4 text-sm text-gray-700 dark:text-gray-300">
