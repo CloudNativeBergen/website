@@ -1,6 +1,9 @@
 import 'server-only'
 import type { Session } from 'next-auth'
 import { clientReadUncached } from '@/lib/sanity/client'
+import { requestDomain } from '@/lib/conference/request-domain'
+import { orgAuthority } from './identity-members'
+import { resolveCurrentOrgId } from './organizer'
 
 // Live organizer rights for the NextAuth lane (#1923). The login token carries
 // `organizerOrgIds` and rolls for 30 days with the same claims, so a removed
@@ -70,7 +73,10 @@ export async function withLiveOrganizerRights<S extends Session | null>(
       console.warn(
         `[authz-grace] organizer refresh failed for speaker ${speaker._id}; using last good read`,
       )
-      return { ...session, speaker: { ...speaker, ...good.rights } }
+      return {
+        ...session,
+        speaker: { ...speaker, ...(await identitySource(good.rights)) },
+      }
     }
     console.error(
       `[authz-deny] organizer refresh failed for speaker ${speaker._id}; denying organizer rights:`,
@@ -78,11 +84,108 @@ export async function withLiveOrganizerRights<S extends Session | null>(
     )
     rights = { organizerOrgIds: [], isOrganizer: false }
   }
-  return { ...session, speaker: { ...speaker, ...rights } }
+  return {
+    ...session,
+    speaker: { ...speaker, ...(await identitySource(rights)) },
+  }
+}
+
+// When this host was last read as not switched, for an identity outage (#2101).
+const lastUnswitched = new Map<string, number>()
+
+type Source =
+  | { source: 'sanity' }
+  | { source: 'identity'; admin: boolean; signedIn: boolean }
+  | { source: 'unknown' }
+
+/**
+ * Who owns the request org's roles. Every reader of that question comes
+ * through here. An unreadable gateway is 'unknown', unless this host was read
+ * as unswitched within GRACE_MS. 'sanity' also when the environment has no
+ * gateway. The answer is for the org the directory holds the host for. If
+ * Sanity serves the host for another org, that is 'unknown' too: it says
+ * nothing about the org whose roles are asked for.
+ */
+async function readSource(host: string): Promise<Source> {
+  try {
+    const a = await orgAuthority(host)
+    if (!a) return { source: 'sanity' }
+    const orgId = await resolveCurrentOrgId()
+    if (a.identitySource || (orgId && orgId !== a.orgId))
+      lastUnswitched.delete(host)
+    if (orgId !== a.orgId)
+      throw new Error(
+        orgId
+          ? `the directory holds the host for ${a.orgId}, Sanity for ${orgId}`
+          : 'the request org is unresolved',
+      )
+    if (a.identitySource) {
+      return { source: 'identity', admin: a.admin, signedIn: a.signedIn }
+    }
+    if (lastUnswitched.size > 1000) lastUnswitched.clear()
+    lastUnswitched.set(host, Date.now())
+    return { source: 'sanity' }
+  } catch (error) {
+    const seen = lastUnswitched.get(host)
+    if (seen && Date.now() - seen < GRACE_MS) return { source: 'sanity' }
+    console.error(
+      `[authz-deny] identity member source unreadable for ${host}:`,
+      error instanceof Error ? error.message : error,
+    )
+    return { source: 'unknown' }
+  }
+}
+
+/**
+ * The member source of the request org, for what may edit organizers. Only
+ * 'sanity' may write `organizers[]`; treat 'unknown' as read-only.
+ */
+export async function requestMemberSource(): Promise<Source['source']> {
+  const host = await requestDomain().catch(() => '')
+  return (await readSource(host)).source
+}
+
+/**
+ * Phase 1b (#2101): when identity owns the request org's roles, the org is in
+ * organizerOrgIds only if identity says owner or admin; Sanity organizers[]
+ * no longer counts for it. Other orgs are untouched: every check is for the
+ * request org. If identity cannot be read, the request org is withheld (fail
+ * closed). If the org itself cannot be resolved, there is nothing to withhold
+ * by id, so every org is: a later read in the same request may succeed, and
+ * would then find the Sanity claim.
+ */
+async function identitySource(
+  rights: Rights,
+): Promise<Rights & { adminDenyReason?: 'unavailable' | 'konf_sign_in' }> {
+  let host: string
+  try {
+    host = await requestDomain()
+  } catch {
+    return rights // outside a request: no request org to decide for
+  }
+  if (!host) return rights
+  const a = await readSource(host)
+  if (a.source === 'sanity') return rights
+  const orgId = await resolveCurrentOrgId()
+  const others = orgId ? rights.organizerOrgIds.filter((o) => o !== orgId) : []
+  if (a.source === 'identity' && a.admin && orgId)
+    return { organizerOrgIds: [...others, orgId], isOrganizer: true }
+  const adminDenyReason =
+    a.source === 'unknown'
+      ? 'unavailable'
+      : a.signedIn
+        ? undefined
+        : 'konf_sign_in'
+  return {
+    organizerOrgIds: others,
+    isOrganizer: others.length > 0,
+    ...(adminDenyReason && { adminDenyReason }),
+  }
 }
 
 /** Test hook. */
 export function clearOrganizerRightsMemo(): void {
   memo.clear()
   lastGood.clear()
+  lastUnswitched.clear()
 }

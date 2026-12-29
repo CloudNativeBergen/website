@@ -2,8 +2,8 @@
 // phase 1). No I/O: the envelope (or a member row) supplies the roles.
 import { MATRIX, type Action, type Column } from './authz-matrix'
 
-// Structural, not `import type { Envelope } from './index'`: the site will
-// import this file alone (relative path, #2101) and must not type-check the
+// Structural, not `import type { Envelope } from './index'`: the site imports
+// this file alone (relative path, #2101) and must not type-check the
 // Workers-only index.
 type Envelope =
   | {

@@ -90,6 +90,9 @@ components rather than the `FIELDSET_DEFS` table, mounted in the relevant card's
 header on the settings page:
 
 - **`OrganizersEditor`** — edits `organizers[]` (the canonical organizer set).
+  Not shown for an org whose member source is identity: the card then lists the
+  org's members read-only, with a link to Kontroll, and the server refuses the
+  write ([AUTHORIZATION.md §5.1](./AUTHORIZATION.md#51-phase-1b-runbook-switching-an-org-to-identity-2101)).
 - **`TopicsEditor`** — edits the CFP topic references.
 - **`TeamsEditor`** — edits organizer teams (the soft routing lens; see
   `ORGANIZER_TEAMS.md`).

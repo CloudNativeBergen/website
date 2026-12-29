@@ -474,6 +474,20 @@ grant itself is conditional on there being no `member_source` row. Orgs still
 granting get the same check every hour, report-only, in job
 `identity.member_sync.preflight`. `ownersBelowTwo` does not block.
 
+While the row exists, on the site:
+
+- the organizer check for the org reads the caller's live identity role through
+  the gateway (`memberAuthority`, `src/lib/authz/identity-members.ts`): owner or
+  admin by `can(principalOfRole(role), 'org.manage_members')`. Sanity
+  `organizers[]` no longer counts for the org, so a removal in Kontroll takes
+  site admin away within the 60 s memo, and a Sanity-only organizer is not admin;
+- the organizer invite creates an identity `admin` invitation as the signed-in
+  user (`inviteMember`), never a Sanity invitation. The settings page no longer
+  offers it; the path stays for a tab opened before the switch;
+- the settings page lists the org's members from identity, read-only, with a link
+  to Kontroll. `conference.updateOrganizers` and accepting an older Sanity
+  invitation are refused, so nothing writes `organizers[]` for the org.
+
 **How the site asks.** `memberAuthority { orgId identitySource role }` is a field
 of the gateway itself, answered only for a verified site assertion
 (`x-konf-service`) and about the asserted host. Every other caller gets null
@@ -492,18 +506,34 @@ draft edition. The gateway looks those up with tenant-directory's internal
 answers as if the host did not exist. Identity hands a session only to a host
 that resolves publicly, so a switched org has no role on such a host.
 
+The site compares `orgId` with the org Sanity serves the host for. If they
+differ, the answer is about someone else's org and counts as unknown.
+
+**Unknown is refused.** The site then withholds the request org's organizer right
+(`SERVICE_UNAVAILABLE`, "cannot be checked right now"). The settings page shows
+the organizers as not available, never as an empty list, and offers no edits.
+There is no fallback to Sanity, also not for unswitched orgs, because without an
+answer the site cannot tell them apart. An instance that read the host as
+unswitched keeps that answer for 10 minutes. So a gateway outage longer than that
+closes `/admin` for every org, and a freshly started instance refuses at once.
+The owner accepted this on 2026-12-29.
+
 **Hosts missing from the directory.** A host can work on the site through Sanity
 and still have no directory row: it matches a wildcard in `domains[]`
 (`normalizeHost` rejects `*`), the import skipped it, or its best-effort mirror
-write failed. Its answer is unknown.
+write failed. Its answer is unknown, so organizers are refused there.
 
 **Deploy order.** These Workers must be live in production before the site that
-asks. The site deploys on merge; the Workers wait for approval.
+asks. The site deploys on merge; the Workers wait for approval. A gateway without
+the field reads as unknown, so the site would refuse organizers of every org. For
+the same reason, roll the site back before the Workers.
 
-Steps, once the site reads `memberAuthority`. Do not switch an org before that:
-the sync would stop granting while the site still reads Sanity.
+Steps, once the site that reads `memberAuthority` is live. Do not switch an org
+before that: the sync would stop granting while the site still reads Sanity.
 
-1. Turn on `identityLogin` for the org's conferences.
+1. Turn on `identityLogin` for the org's conferences. On a switched org a
+   NextAuth-only session has no identity role, so it is refused with "sign in
+   with Konf"; so are CLI bearer tokens.
 2. Watch the preflight for a week (owner decision 2): no access drift for the
    org on any day. Fix drift in Kontroll or Sanity, not by switching.
 3. Switch, as an operator on the operator lane:
@@ -512,6 +542,18 @@ the sync would stop granting while the site still reads Sanity.
 4. Check: an organizer's `/admin` still works; Kontroll shows the same members.
 5. Roll back with `identity: false` (always allowed, audited). The sync grants
    again from the next run.
+
+Known gaps, for phase 2 or later:
+
+- An environment without a gateway (`KONF_API_URL` unset, or `KONF_API_DISABLED`)
+  has no way to ask, so Sanity decides, for a switched org too. Do not disable the
+  API on production while an org is switched.
+- The site reads the table, not `MEMBER_SOURCE_ORGS`: an org listed only there is
+  still decided by Sanity on the site.
+- Checks for an org other than the request's still read Sanity: messaging, photo
+  wall, travel support, speaker dashboard and the platform operator check.
+- Organizer mail and notifications go to Sanity `organizers[]`. Someone who is
+  only an identity admin gets none.
 
 ## 6. Future-proofing
 

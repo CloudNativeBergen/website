@@ -20,8 +20,13 @@ import { ContentJudgementSettings } from '@/components/admin/content-judgement'
 import { ThemeSwatchRow } from '@/components/admin/ThemeEditor'
 import { DomainVerificationCard } from '@/components/admin/DomainVerificationCard'
 import { listConferenceDomainViews } from '@/lib/domain-verification'
-import { OrganizersEditor } from '@/components/admin/OrganizersEditor'
-import { OrganizerInvitesEditor } from '@/components/organizer-invite'
+import {
+  OrganizerActions,
+  OrganizerList,
+} from '@/components/admin/OrganizersSection'
+import { requestMemberSource } from '@/lib/authz/live-organizer'
+import { orgMembers } from '@/lib/authz/identity-members'
+import { requestDomain } from '@/lib/conference/request-domain'
 import { TopicsEditor } from '@/components/admin/TopicsEditor'
 import { FormatsEditor } from '@/components/admin/FormatsEditor'
 import { TeamsEditor } from '@/components/admin/TeamsEditor'
@@ -196,6 +201,11 @@ export default async function AdminSettings() {
     image: org.image,
     title: org.title,
   }))
+
+  // #2101: who owns this org's roles decides whether organizers are edited here.
+  const memberSource = await requestMemberSource()
+  const members =
+    memberSource === 'identity' ? await orgMembers(await requestDomain()) : null
 
   // Plan & feature entitlements for the CURRENT org (read-only card). Skipped
   // entirely when the conference has no organization ref (pre-backfill data).
@@ -826,11 +836,11 @@ export default async function AdminSettings() {
               editUrl={editUrl}
               action={
                 <>
-                  <OrganizersEditor
+                  <OrganizerActions
+                    source={memberSource}
                     organizers={organizerRows}
                     currentUserId={currentUserId}
                   />
-                  <OrganizerInvitesEditor />
                   <TeamsEditor
                     teams={(conference.teams ?? []).map((team) => ({
                       _key: team._key,
@@ -850,10 +860,11 @@ export default async function AdminSettings() {
                 </>
               }
             >
-              <FieldRow
-                label="Organizers"
-                value={conference.organizers?.map((org) => org.name)}
-                type="team"
+              <OrganizerList
+                source={memberSource}
+                organizers={conference.organizers}
+                members={members}
+                orgId={orgId}
               />
               {conference.teams && conference.teams.length > 0 && (
                 <div className="border-b border-gray-200 py-2 last:border-b-0 dark:border-gray-700">

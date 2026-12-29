@@ -1,4 +1,7 @@
 import { TRPCError } from '@trpc/server'
+import { inviteThroughIdentity } from '@/lib/authz/identity-members'
+import { requestMemberSource } from '@/lib/authz/live-organizer'
+import { requestHost } from '@/lib/konf-api/conference-write'
 import {
   router,
   adminProcedure,
@@ -6,6 +9,7 @@ import {
   resolveConferenceId,
 } from '../trpc'
 import { requireDocumentInCurrentOrg } from '../tenancy'
+import { requireSanityMemberSource } from '../memberSource'
 import {
   OrganizerInviteAcceptSchema,
   OrganizerInviteCreateSchema,
@@ -140,6 +144,40 @@ export const organizerInviteRouter = router({
           message:
             'That email address contains characters we cannot deliver to reliably. Please retype it using plain characters.',
         })
+      }
+
+      // #2101: an org whose roles identity owns gets an identity invitation,
+      // never a Sanity one: organizers[] no longer grants anything there.
+      const source = await requestMemberSource()
+      if (source === 'unknown') {
+        // Neither path is safe to take.
+        throw new TRPCError({
+          code: 'SERVICE_UNAVAILABLE',
+          message:
+            'Invitations cannot be sent right now. Wait a minute and try again.',
+        })
+      }
+      if (source === 'identity') {
+        try {
+          const host = (await requestHost()) ?? ''
+          const inv = await inviteThroughIdentity(host, canonical)
+          return {
+            _id: inv.id,
+            invitedEmail: canonical,
+            invitedName: input.name,
+            status: 'pending' as OrganizerInvitationStatus,
+            expiresAt: inv.expiresAt,
+            createdAt: new Date().toISOString(),
+            invitedByName: ctx.speaker.name,
+          }
+        } catch (error) {
+          console.error('[organizer-invite] identity invitation failed', error)
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message:
+              'Could not create the invitation in Konf. Sign in with Konf and try again, or invite from Kontroll.',
+          })
+        }
       }
 
       if (normalized === normalizeEmail(ctx.speaker.email)) {
@@ -391,6 +429,12 @@ export const organizerInviteRouter = router({
           message: 'This invitation is no longer active.',
         })
       }
+
+      // ── MEMBER SOURCE (#2101) ─────────────────────────────────────────────
+      // Where identity owns the roles, organizers[] grants nothing: accepting
+      // would claim success, and hand out admin on a later rollback. Only
+      // after ownership, so a stranger learns nothing here.
+      await requireSanityMemberSource()
 
       // ── GRANT ──────────────────────────────────────────────────────────────
       // The only id written is `ctx.speaker._id` — the caller's own,
