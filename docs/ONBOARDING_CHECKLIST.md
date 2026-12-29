@@ -69,7 +69,7 @@ right now"_ and logs `[setup] provisioning unavailable`. Nothing is created.
 **Note:** this token also authorizes `POST /api/provisioning/cache/invalidate`,
 by design (`docs/PROVISIONING_API.md`). One secret, one rotation.
 
-### 0.2 `PLATFORM_DOMAIN_SUFFIX=konf.run` on the website project — **[OPERATOR]** **[UNVERIFIED]**
+### 0.2 `PLATFORM_DOMAIN_SUFFIX=konf.run` on the website project — **[OPERATOR]**
 
 **This is the step most likely to break the first real run.** Without it
 `derivePlatformHosts` refuses, `provisionOrganization` returns
@@ -77,13 +77,10 @@ by design (`docs/PROVISIONING_API.md`). One secret, one rotation.
 `500 { code: "platform_domain_unconfigured" }`. Nothing is written — the tenant
 is refused rather than created at no address.
 
-**Current production state is unverified.** Two facts that do _not_ settle it:
-`kontainerkonf.konf.run` serves HTTP 200 (that is DNS + Vercel, not this
-variable), and production holds **zero** `domainVerification` records with
-`method: "platform-owned"` (that is explained by the seed script never calling
-`syncDomainVerifications` at all — it writes `domains[]` directly).
+**Set in production on 2026-12-29**, live since the build of `ecfb743a`. New
+editions and tenants can get a `konf.run` address.
 
-**What would settle it:** one read of the website project's env in the Vercel
+**How to check it:** one read of the website project's env in the Vercel
 dashboard. There is no in-app surface for it — `PLATFORM_DOMAIN_SUFFIX` appears
 in `src/lib/system-status/checks.ts` **nowhere**, so `/admin/settings` cannot
 tell you. Its absence is only observable by attempting a provision and reading
