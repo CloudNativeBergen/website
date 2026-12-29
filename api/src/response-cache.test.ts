@@ -513,6 +513,11 @@ describe('response cache rules', () => {
       'query($h: String) { siteDomainRecords(hostname: $h) { status } }',
       undefined,
     ],
+    [
+      'a member-source read (#2101)',
+      '{ memberAuthority { identitySource } }',
+      undefined,
+    ],
   ])('does not cache %s', (_, query, operationName) => {
     expect(cacheableRead(JSON.stringify({ query, operationName }))).toBeNull()
   })

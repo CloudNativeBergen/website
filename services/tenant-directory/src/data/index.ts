@@ -1259,6 +1259,17 @@ export function createData(
       }
     },
 
+    /** The org holding a hostname, whatever its verification or lifecycle. */
+    async hostOrg(input: string) {
+      const hostname = normalizeHost(input)
+      if (!hostname) return null
+      const [row] = await db
+        .select({ orgId: domains.orgId })
+        .from(domains)
+        .where(eq(domains.hostname, hostname))
+      return row?.orgId ?? null
+    },
+
     async conference(id: string, trusted: boolean) {
       const conf = await conference(id)
       if (!conf || trusted) return conf ?? null

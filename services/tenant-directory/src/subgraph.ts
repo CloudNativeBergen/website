@@ -928,6 +928,16 @@ builder.queryType({
           conferenceId ? String(conferenceId) : undefined,
         ),
     }),
+    hostOrg: t.id({
+      nullable: true,
+      // Internal like tenantByHost, and answers for hidden hosts too: the
+      // gateway asks only for a host in a verified site assertion (#2101).
+      tag: 'internal',
+      description:
+        'The Organization that holds a hostname, also when tenantByHost hides it (unverified, inactive or draft). Null when no row holds it.',
+      args: { host: t.arg.string({ required: true }) },
+      resolve: (_, { host }, ctx) => ctx.data.hostOrg(host),
+    }),
     conference: t.field({
       type: Conference,
       nullable: true,

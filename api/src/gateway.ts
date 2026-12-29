@@ -85,6 +85,7 @@ export interface Env {
       userId: string,
       orgId: string,
     ): Promise<{ orgRole: string | null; platformOperator: boolean } | null>
+    isIdentitySource(orgId: string): Promise<boolean>
   }
 }
 
@@ -369,6 +370,41 @@ async function resolveTenant(
   return data.tenantByHost
 }
 
+/**
+ * `memberAuthority` (#2101). The org comes from `hostOrg`, which also answers
+ * for hosts tenantByHost hides, so no envelope is minted from it and only a
+ * verified site assertion reaches it. Any failure throws: unknown is never
+ * "not switched".
+ */
+async function memberAuthority({ env, site }: GatewayContext) {
+  if (!site) return null
+  const res = await env.DIRECTORY.fetch(
+    'https://tenant-directory.internal/graphql',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        query: 'query($host: String!) { hostOrg(host: $host) }',
+        variables: { host: site.host },
+      }),
+    },
+  )
+  if (!res.ok) throw new Error(`host lookup failed: ${res.status}`)
+  const { data, errors } = (await res.json()) as {
+    data?: { hostOrg?: string | null }
+    errors?: unknown[]
+  }
+  if (errors?.length || data?.hostOrg === undefined)
+    throw new Error('host lookup failed')
+  const orgId = data.hostOrg
+  if (!orgId) return null
+  const [identitySource, principal] = await Promise.all([
+    env.MEMBERSHIP.isIdentitySource(orgId),
+    site.userId ? env.MEMBERSHIP.principal(site.userId, orgId) : null,
+  ])
+  return { orgId, identitySource, role: principal?.orgRole ?? null }
+}
+
 /** @override labels that d1_override switches to the native subgraph. */
 export const D1_OVERRIDE_LABELS = new Set(['conference', 'conference-settings'])
 
@@ -394,6 +430,8 @@ type GatewayContext = {
   flags: RolloutFlags | null
   /** Set only for a verified site assertion: what `rolloutFlags` answers. */
   siteFlags: RolloutFlags | null
+  /** Set only for a verified site assertion: what `memberAuthority` reads. */
+  site?: { host: string; userId: string | null } | null
   /** A PlatformContext was minted: an operator with no tenant (#1961). */
   platform: boolean
   /** The caller's IP (clientIp), forwarded as CALLER_IP_HEADER (#2161). */
@@ -549,6 +587,8 @@ export function createGateway(supergraph: string) {
         health: () => 'ok',
         rolloutFlags: (_: unknown, __: unknown, ctx: GatewayContext) =>
           ctx.siteFlags,
+        memberAuthority: (_: unknown, __: unknown, ctx: GatewayContext) =>
+          memberAuthority(ctx),
       },
     },
     plugins: () => [
@@ -786,6 +826,7 @@ export function createGateway(supergraph: string) {
         // The site's own tenant, or the one an authorized Kontroll caller
         // selected (an unauthorized selection was refused above).
         siteFlags: ((siteHost || operatorLane) && tenant?.flags) || null,
+        site: siteHost && host ? { host, userId } : null,
         platform,
         ip,
       }

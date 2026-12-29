@@ -981,6 +981,44 @@ describe('anonymous resolution', () => {
     ).toEqual({ id: confId })
   })
 
+  it('hostOrg names the org of a draft, inactive or unverified host, and no unknown one (#2101)', async () => {
+    const org = await provision()
+    const hostOrg = async (host: string) =>
+      (await gql('query($host: String!) { hostOrg(host: $host) }', { host }))
+        .body.data.hostOrg
+    const hidden = async () =>
+      (await gql(RESOLVE, { host: 'acme-2026.konf.run' })).body.data
+        .tenantByHost
+    for (const [hide, show] of [
+      [
+        "UPDATE conferences SET lifecycle = 'draft'",
+        "UPDATE conferences SET lifecycle = 'live'",
+      ],
+      [
+        "UPDATE organizations SET status = 'suspended'",
+        "UPDATE organizations SET status = 'active'",
+      ],
+      [
+        "UPDATE domains SET verification = 'pending'",
+        "UPDATE domains SET verification = 'verified'",
+      ],
+    ]) {
+      sqlite.prepare(hide).run()
+      expect(await hidden()).toBeNull()
+      expect(await hostOrg('acme-2026.konf.run')).toBe(org.id)
+      sqlite.prepare(show).run()
+    }
+    expect(await hostOrg('nope.example')).toBeNull()
+    expect(await hostOrg('*.konf.run')).toBeNull()
+  })
+
+  it('hostOrg is tagged internal, so the gateway never exposes it (#2101)', async () => {
+    const { body } = await gql('{ _service { sdl } }')
+    expect(body.data._service.sdl).toMatch(
+      /hostOrg\(host: String!\): ID @tag\(name: "internal"\)/,
+    )
+  })
+
   it('returns null for unknown hosts', async () => {
     expect(
       (await gql(RESOLVE, { host: 'nope.example' })).body.data.tenantByHost,
