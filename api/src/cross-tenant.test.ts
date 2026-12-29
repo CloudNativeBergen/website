@@ -1098,7 +1098,9 @@ describe('cross-tenant mutation walk', () => {
       // A speaker's own proposals (#2078): the organizer has no Sanity
       // speaker and the CFP has no dates, so nothing is written.
       else if (
-        /"(submitProposal|updateMyProposal|withdrawMyProposal)"/.test(json)
+        /"(createMyProposalDraft|submitMyProposalDraft|submitProposal|updateMyProposal|withdrawMyProposal)"/.test(
+          json,
+        )
       )
         expect(['NOT_FOUND', 'FORBIDDEN']).toContain(
           (body.errors as { extensions?: { code?: string } }[])?.[0]?.extensions

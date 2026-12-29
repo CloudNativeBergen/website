@@ -68,7 +68,12 @@ class Mine extends ScopedRepository {
     super(envelope)
   }
 
-  private who?: Promise<{ who: Who | null; link: SpeakerLink }>
+  private who?: Promise<{
+    who: Who | null
+    link: SpeakerLink
+    /** Addresses a late link may name: the speaker's own and the login's. */
+    emails: string[]
+  }>
 
   /** The tenant plus the user's Sanity speaker id; null when there is none. */
   private resolve() {
@@ -78,7 +83,11 @@ class Mine extends ScopedRepository {
       // Anonymous, or no conference: nobody's speaker, so an empty list and
       // NOT_FOUND, like any other caller with no proposals.
       if (!userId || !conference_id)
-        return { who: null, link: { providers: [], emails: [], profile: null } }
+        return {
+          who: null,
+          link: { providers: [], emails: [], profile: null },
+          emails: [],
+        }
       const link = await this.identity.link(userId)
       const rows =
         link.providers.length || link.emails.length
@@ -91,26 +100,30 @@ class Mine extends ScopedRepository {
             )
           : []
       const speakerId = pickSpeaker(rows ?? [], link)
+      const email = rows?.find((r) => r._id === speakerId)?.email
       return {
         who: speakerId
           ? { orgId: org_id, conferenceId: conference_id, speakerId }
           : null,
         link,
+        emails: [...link.emails, ...(typeof email === 'string' ? [email] : [])],
       }
     })())
   }
 
   private async run<T>(
-    f: (w: Who, link: SpeakerLink) => Promise<T>,
+    f: (w: Who, link: SpeakerLink, emails: string[]) => Promise<T>,
     none: () => T,
   ) {
-    const { who, link } = await this.resolve()
+    const { who, link, emails } = await this.resolve()
     if (!who) return none()
     try {
-      return await f(who, link)
+      return await f(who, link, emails)
     } catch (e) {
       if (e instanceof ProposalError)
-        throw createGraphQLError(e.message, { extensions: { code: e.code } })
+        throw createGraphQLError(e.message, {
+          extensions: { code: e.code, ...(e.reason && { reason: e.reason }) },
+        })
       throw e
     }
   }
@@ -118,6 +131,12 @@ class Mine extends ScopedRepository {
     throw createGraphQLError('Proposal not found', {
       extensions: { code: 'NOT_FOUND' },
     })
+  }
+  private notLinked = (): never => {
+    throw createGraphQLError(
+      'No speaker profile is linked to this account; sign in on the conference site once',
+      { extensions: { code: 'FORBIDDEN' } },
+    )
   }
 
   list() {
@@ -132,12 +151,17 @@ class Mine extends ScopedRepository {
   submit(input: ProposalFields) {
     return this.run(
       (w, link) => this.proposals.submit(w, input, link),
-      () => {
-        throw createGraphQLError(
-          'No speaker profile is linked to this account; sign in on the conference site once',
-          { extensions: { code: 'FORBIDDEN' } },
-        )
-      },
+      this.notLinked,
+    )
+  }
+  createDraft(input: ProposalFields) {
+    return this.run((w) => this.proposals.createDraft(w, input), this.notLinked)
+  }
+  submitDraft(id: string, input: ProposalFields, token?: string | null) {
+    return this.run(
+      (w, link, emails) =>
+        this.proposals.submitDraft(w, id, input, link, { token, emails }),
+      this.notFound,
     )
   }
   update(id: string, input: ProposalFields) {
@@ -250,6 +274,7 @@ export function createData(env: DataEnv, envelope: Envelope) {
             undefined,
             !!env.SANITY_API_TOKEN_WRITE,
             notify,
+            env.LATE_SUBMISSION_KEY?.trim(),
           ),
           sanity,
           env.IDENTITY,

@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeAll } from 'vitest'
+import { createHmac } from 'node:crypto'
 import {
+  deriveLateSubmissionApiKey,
   mintLateSubmissionToken,
   isLateSubmissionAllowed,
 } from './late-submission-token'
@@ -53,6 +55,22 @@ describe('late submission token', () => {
     })
     expect(isLateSubmissionAllowed(t, ctx)).toBe(false)
     expect(isLateSubmissionAllowed(t, { ...ctx, email: undefined })).toBe(false)
+  })
+
+  it('still accepts a link made before the API signature was added', () => {
+    const data = JSON.stringify({ conferenceId: 'conf-a', exp: NOW + 1 })
+    const sig = createHmac('sha256', 'test-secret')
+      .update(`konf.late-submission.v1.${data}`)
+      .digest('base64url')
+    const t = `${Buffer.from(data).toString('base64url')}.${sig}`
+    expect(isLateSubmissionAllowed(t, ctx)).toBe(true)
+  })
+
+  // Stored as a Worker secret per environment: a change here breaks every one.
+  it('derives the same API key as when the secret was set', () => {
+    expect(deriveLateSubmissionApiKey('test-secret')).toBe(
+      'Io8yvRnet5hzfU7Ig6ht1_1yuylhKFk3cZyIK5iHWqw',
+    )
   })
 
   it('refuses garbage', () => {

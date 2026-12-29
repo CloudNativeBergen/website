@@ -255,6 +255,11 @@ export const INPUT_REASONS: ReadonlySet<string> = new Set([
   'MISSING_ORGANIZERS_UNKNOWN',
   'MISSING_ORGANIZERS_NOT_ACCEPTED',
   'NO_MEMBERS',
+  // A speaker's own drafts (#2302).
+  'CFP_CLOSED',
+  'LATE_LINK_INVALID',
+  'FORMATS_NOT_ANNOUNCED',
+  'PROPOSAL_CHANGED',
 ])
 
 /** Plans a PLAN_REQUIRED refusal may name in `requiredPlan`. */

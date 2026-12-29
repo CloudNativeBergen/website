@@ -380,16 +380,43 @@ const fields = (required: boolean) => (t: InputT) => ({
   prerequisites: t.string(),
   capacity: t.int(),
 })
+const UtmInput = builder.inputType('ProposalUtmInput', {
+  description:
+    'Marketing tags from the link the speaker arrived through. Stored once, at creation. A tag over 200 characters is dropped, never an error.',
+  fields: (t) => ({
+    source: t.string(),
+    medium: t.string(),
+    campaign: t.string(),
+    content: t.string(),
+  }),
+})
 const SubmitInput = builder.inputType('SubmitProposalInput', {
   fields: (t) => ({
     ...fields(true)(t),
     tos: t.boolean({ required: true, description: 'Must be true.' }),
+    utm: t.field({ type: UtmInput }),
+  }),
+})
+const DraftInput = builder.inputType('MyProposalDraftInput', {
+  description: 'Only the title is required; submitting asks for the rest.',
+  fields: (t) => ({
+    ...fields(false)(t),
+    title: t.string({ required: true }),
+    tos: t.boolean({
+      description: 'Must be true before the draft is submitted.',
+    }),
+    utm: t.field({ type: UtmInput }),
   }),
 })
 const UpdateInput = builder.inputType('UpdateMyProposalInput', {
   description:
     'Only the fields to change. After acceptance only title and abstract, until the program is published.',
-  fields: (t) => fields(false)(t),
+  fields: (t) => ({
+    ...fields(false)(t),
+    tos: t.boolean({
+      description: 'Drafts only: a submitted proposal keeps its acceptance.',
+    }),
+  }),
 })
 
 builder.mutationType({
@@ -401,6 +428,35 @@ builder.mutationType({
       args: { input: t.arg({ type: SubmitInput, required: true }) },
       resolve: (_, { input }, ctx) =>
         ctx.data.mine().submit(input as ProposalFields),
+    }),
+    createMyProposalDraft: t.field({
+      type: MyProposalType,
+      description:
+        "Save a new draft in the request's conference, also while its CFP is closed. Refused with the reason LIMIT_REACHED when you already have 3 active proposals.",
+      args: { input: t.arg({ type: DraftInput, required: true }) },
+      resolve: (_, { input }, ctx) =>
+        ctx.data.mine().createDraft(input as ProposalFields),
+    }),
+    submitMyProposalDraft: t.field({
+      type: MyProposalType,
+      description:
+        'Submit a draft, with any last edits, in one step. Snapshots the speaker profile into it. A refusal a client can act on is BAD_USER_INPUT with a reason: CFP_CLOSED, LATE_LINK_INVALID, FORMATS_NOT_ANNOUNCED, LIMIT_REACHED or PROPOSAL_CHANGED (reload the proposal; it may already be submitted).',
+      args: {
+        id: t.arg.id({ required: true }),
+        input: t.arg({ type: UpdateInput }),
+        lateSubmissionToken: t.arg.string({
+          description:
+            'The token of a late submission link from the organizers. Only used when the CFP is closed, and only for that.',
+        }),
+      },
+      resolve: (_, { id, input, lateSubmissionToken }, ctx) =>
+        ctx.data
+          .mine()
+          .submitDraft(
+            String(id),
+            (input ?? {}) as ProposalFields,
+            lateSubmissionToken,
+          ),
     }),
     updateMyProposal: t.field({
       type: MyProposalType,

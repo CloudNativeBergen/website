@@ -220,6 +220,24 @@ type Conference {
 
 type Mutation {
   """
+  Save a new draft in the request's conference, also while its CFP is closed. Refused with the reason LIMIT_REACHED when you already have 3 active proposals.
+  """
+  createMyProposalDraft(input: MyProposalDraftInput!): MyProposal
+
+  """
+  Submit a draft, with any last edits, in one step. Snapshots the speaker profile into it. A refusal a client can act on is BAD_USER_INPUT with a reason: CFP_CLOSED, LATE_LINK_INVALID, FORMATS_NOT_ANNOUNCED, LIMIT_REACHED or PROPOSAL_CHANGED (reload the proposal; it may already be submitted).
+  """
+  submitMyProposalDraft(
+    id: ID!
+    input: UpdateMyProposalInput
+
+    """
+    The token of a late submission link from the organizers. Only used when the CFP is closed, and only for that.
+    """
+    lateSubmissionToken: String
+  ): MyProposal
+
+  """
   Submit a proposal to the request's conference while its CFP is open. Snapshots the speaker profile into it.
   """
   submitProposal(input: SubmitProposalInput!): MyProposal
@@ -1600,6 +1618,40 @@ enum TicketOrderStatus {
   pending
 }
 
+"""Only the title is required; submitting asks for the rest."""
+input MyProposalDraftInput {
+  """Plain text; paragraphs separated by a blank line. Or send description."""
+  abstract: String
+  audiences: [String!]
+  capacity: Int
+
+  """
+  Portable Text, instead of abstract. Only the block types and marks MyProposal.description lists; at most 200 blocks.
+  """
+  description: JSON
+  format: String
+  language: String
+  level: String
+  outline: String
+  prerequisites: String
+  title: String!
+  topicIds: [ID!]
+
+  """Must be true before the draft is submitted."""
+  tos: Boolean
+  utm: ProposalUtmInput
+}
+
+"""
+Marketing tags from the link the speaker arrived through. Stored once, at creation. A tag over 200 characters is dropped, never an error.
+"""
+input ProposalUtmInput {
+  campaign: String
+  content: String
+  medium: String
+  source: String
+}
+
 input SubmitProposalInput {
   """Plain text; paragraphs separated by a blank line. Or send description."""
   abstract: String
@@ -1620,6 +1672,7 @@ input SubmitProposalInput {
 
   """Must be true."""
   tos: Boolean!
+  utm: ProposalUtmInput
 }
 
 """
@@ -1642,6 +1695,9 @@ input UpdateMyProposalInput {
   prerequisites: String
   title: String
   topicIds: [ID!]
+
+  """Drafts only: a submitted proposal keeps its acceptance."""
+  tos: Boolean
 }
 
 """

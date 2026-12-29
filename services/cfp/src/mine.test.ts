@@ -6,7 +6,7 @@
  * dataset, and Sanity writes applied to that dataset with revision checks.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { GraphQLObjectType } from 'graphql'
+import { GraphQLInputObjectType, GraphQLObjectType } from 'graphql'
 import { evaluate, parse } from 'groq-js'
 import {
   ENVELOPE_HEADER,
@@ -16,6 +16,13 @@ import {
   type TenantEnvelope,
 } from '@runkonf/tenancy'
 import type { CfpWindow, SpeakerLink } from './data/mine'
+import {
+  deriveLateSubmissionApiKey,
+  isLateSubmissionAllowed,
+  mintLateSubmissionToken,
+} from '../../../src/lib/proposal/late-submission-token'
+
+process.env.INVITATION_TOKEN_SECRET = 'root'
 
 vi.mock('jose', async () => {
   const { createRequire } = await import('node:module')
@@ -166,6 +173,7 @@ const create = vi.fn(async (doc: Doc) => {
   dataset.push({ ...doc, _rev: 'r0', _createdAt: '2026-06-01T00:00:00Z' })
   return doc
 })
+let commitError: Error | undefined
 const patch = (id: string) => {
   let set: Record<string, unknown> = {}
   let rev: string | undefined
@@ -173,8 +181,10 @@ const patch = (id: string) => {
     set: (o: Record<string, unknown>) => ((set = o), p),
     ifRevisionId: (r: string) => ((rev = r), p),
     commit: async () => {
+      if (commitError) throw commitError
       const d = dataset.find((x) => x._id === id)!
-      if (rev && d._rev !== rev) throw new Error('rev mismatch')
+      if (rev && d._rev !== rev)
+        throw Object.assign(new Error('rev mismatch'), { statusCode: 409 })
       Object.assign(d, set, { _rev: `${d._rev}+` })
       return d
     },
@@ -242,6 +252,7 @@ const env = {
   SANITY_DATASET: 'd',
   SANITY_API_TOKEN_READ: 't',
   SANITY_API_TOKEN_WRITE: 'w',
+  LATE_SUBMISSION_KEY: undefined as string | undefined,
   IDENTITY: { link },
   CONFERENCE: { cfpWindow },
 }
@@ -296,6 +307,7 @@ const errOf = (r: {
 
 beforeEach(() => {
   dataset = seed()
+  commitError = undefined
   win = { ...OPEN }
   cf.pending.length = 0
   sent.mockReset()
@@ -546,7 +558,6 @@ describe('submitProposal', () => {
   })
 
   it.each([
-    ['no conference row', null],
     ['no dates', { ...OPEN, cfpStartDate: null }],
     ['closed', { ...OPEN, cfpEndDate: '2026-01-02' }],
     ['not yet open', { ...OPEN, cfpStartDate: '2099-01-01' }],
@@ -1417,6 +1428,411 @@ describe('an edit keeps the rich abstract', () => {
     expect(description).toEqual(linked)
     expect(await edit({ title: 'New', description })).toEqual(linked)
     expect(doc('t_sub')).toMatchObject({ title: 'New', _rev: 'r0+' })
+  })
+})
+
+const CREATE_DRAFT = `mutation($input: MyProposalDraftInput!) { createMyProposalDraft(input: $input) { ${F} tos } }`
+const SEND_DRAFT = `mutation($id: ID!, $input: UpdateMyProposalInput, $token: String) { submitMyProposalDraft(id: $id, input: $input, lateSubmissionToken: $token) { ${F} } }`
+
+describe('proposal drafts and late links (#2302)', () => {
+  const HOUR = 3_600_000
+  const CLOSED: CfpWindow = { ...OPEN, cfpEndDate: '2026-01-02' }
+  /** A link as the site makes it. */
+  const mint = (p: { conferenceId?: string; exp?: number; email?: string }) =>
+    mintLateSubmissionToken({
+      conferenceId: 'conf_a',
+      exp: Date.now() + HOUR,
+      ...p,
+    })
+  /** The same link with its payload changed; the API does not see the outer signature. */
+  const tamper = (token: string, change: Record<string, unknown>) => {
+    const [data, sig] = token.split('.')
+    const p = JSON.parse(Buffer.from(data, 'base64url').toString())
+    const next = JSON.stringify({ ...p, ...change })
+    return `${Buffer.from(next).toString('base64url')}.${sig}`
+  }
+  const send = (
+    vars: { id?: string; input?: object; token?: string } = {},
+    user = 'u_me',
+  ) => gql(SEND_DRAFT, as(user), { id: 't_draft', ...vars })
+  const draft = (input: object, user = 'u_me') =>
+    gql(CREATE_DRAFT, as(user), { input })
+  const why = (r: {
+    errors?: { extensions?: { code?: string; reason?: string } }[]
+  }) => r.errors?.[0].extensions
+  const refused = (reason: string) => ({ code: 'BAD_USER_INPUT', reason })
+  const status = () => doc('t_draft').status
+  const third = () =>
+    dataset.push(talk('t_third', 'conf_a', 'submitted', ['sp_me']))
+
+  beforeEach(() => {
+    env.LATE_SUBMISSION_KEY = deriveLateSubmissionApiKey('root')
+  })
+
+  it.each([
+    ['create draft', CREATE_DRAFT, { input: INPUT }],
+    ['submit draft', SEND_DRAFT, { id: 't_draft' }],
+    ['submit draft, valid link', SEND_DRAFT, { id: 't_draft', token: true }],
+    ['submit', SUBMIT, { input: INPUT }],
+    ['update a draft', UPDATE, { id: 't_draft', input: { title: 'x' } }],
+    ['update an accepted', UPDATE, { id: 't_acc', input: { title: 'x' } }],
+    ['withdraw', WITHDRAW, { id: 't_acc' }],
+  ])('an unpublished conference refuses every write: %s', async (_, q, v) => {
+    win = null
+    const before = structuredClone(dataset)
+    const vars = 'token' in v ? { ...v, token: mint({}) } : v
+    expect(errOf(await gql(q, as('u_me'), vars))).toEqual([
+      { message: 'This conference is not published', code: 'FORBIDDEN' },
+    ])
+    expect(dataset).toEqual(before)
+  })
+
+  it('a closed CFP takes a new draft and refuses to submit it without a link', async () => {
+    win = CLOSED
+    const r = await draft({ title: ' Only a title ' })
+    expect(r.errors).toBeUndefined()
+    const { id } = r.data.createMyProposalDraft
+    expect(doc(id)).toMatchObject({
+      _type: 'talk',
+      title: 'Only a title',
+      status: 'draft',
+      speakers: [{ _ref: 'sp_me' }],
+      conference: { _ref: 'conf_a' },
+    })
+    // The profile is copied on submission, not before.
+    expect(doc(id)).not.toHaveProperty('speakerSnapshot')
+    expect(why(await send())).toEqual(refused('CFP_CLOSED'))
+    expect(status()).toBe('draft')
+  })
+
+  it('submits a draft with its last edits, and snapshots the profile', async () => {
+    const r = await send({ input: { title: 'Final title' } })
+    expect(r.errors).toBeUndefined()
+    expect(r.data.submitMyProposalDraft.status).toBe('submitted')
+    expect(doc('t_draft')).toMatchObject({
+      title: 'Final title',
+      status: 'submitted',
+      speakerSnapshot: {
+        speaker: { _ref: 'sp_me', _weak: true },
+        name: 'Me Speaker',
+      },
+    })
+  })
+
+  it('submitting without a profile leaves the stored snapshot alone', async () => {
+    Object.assign(doc('t_draft'), {
+      speakers: [ref('sp_co')],
+      speakerSnapshot: { name: 'Earlier' },
+    })
+    expect((await send({}, 'u_co')).errors).toBeUndefined()
+    expect(doc('t_draft')).toMatchObject({
+      status: 'submitted',
+      speakerSnapshot: { name: 'Earlier' },
+    })
+  })
+
+  it('a link from the site opens a closed CFP, on the site and here', async () => {
+    win = CLOSED
+    const token = mint({})
+    expect(isLateSubmissionAllowed(token, { conferenceId: 'conf_a' })).toBe(
+      true,
+    )
+    expect((await send({ token })).errors).toBeUndefined()
+    expect(status()).toBe('submitted')
+  })
+
+  it('refuses a link with a bad, missing or outdated signature', async () => {
+    win = CLOSED
+    const token = mint({ email: 'me@x.no' })
+    for (const bad of [
+      tamper(token, { api: 'A'.repeat(43) }),
+      tamper(token, { api: undefined }),
+      tamper(token, { api: 1 }),
+      tamper(token, { exp: Date.now() + 2 * HOUR }),
+      tamper(token, { email: undefined }),
+      tamper(mint({ conferenceId: 'conf_b' }), { conferenceId: 'conf_a' }),
+      'nope',
+      'a.b',
+      '!!!.b',
+      `${token}${'x'.repeat(1000)}`,
+    ])
+      expect(why(await send({ token: bad })), bad).toEqual(
+        refused('LATE_LINK_INVALID'),
+      )
+    expect(status()).toBe('draft')
+  })
+
+  it('refuses an expired link', async () => {
+    win = CLOSED
+    const token = mint({ exp: Date.now() - 1 })
+    expect(why(await send({ token }))).toEqual(refused('LATE_LINK_INVALID'))
+  })
+
+  it('refuses a link for another conference', async () => {
+    win = CLOSED
+    const token = mint({ conferenceId: 'conf_b' })
+    expect(why(await send({ token }))).toEqual(refused('LATE_LINK_INVALID'))
+  })
+
+  it('a link for one email works for the speaker with that address only', async () => {
+    win = CLOSED
+    expect(why(await send({ token: mint({ email: 'co@x.no' }) }))).toEqual(
+      refused('LATE_LINK_INVALID'),
+    )
+    // The speaker's own address.
+    expect(
+      (await send({ token: mint({ email: ' ME@x.no' }) })).errors,
+    ).toBeUndefined()
+    // The login's verified address, when the speaker shows another.
+    Object.assign(doc('t_draft'), { status: 'draft', speakers: [ref('sp_co')] })
+    doc('sp_co').email = 'Shown@x.no'
+    const co = await send({ token: mint({ email: 'co@x.no' }) }, 'u_co')
+    expect(co.errors).toBeUndefined()
+  })
+
+  it('without the key every link is refused and logged; an open CFP still works', async () => {
+    delete env.LATE_SUBMISSION_KEY
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    win = CLOSED
+    const token = mint({})
+    expect(why(await send({ token }))).toEqual(refused('LATE_LINK_INVALID'))
+    expect(warn.mock.calls).toEqual([
+      [JSON.stringify({ event: 'cfp.late_link.no_key' })],
+    ])
+    warn.mockRestore()
+    win = { ...OPEN }
+    expect((await send({ token })).errors).toBeUndefined()
+  })
+
+  describe('a valid link lifts the dates only', () => {
+    beforeEach(() => {
+      win = CLOSED
+    })
+    it('not the announced formats', async () => {
+      doc('conf_a').formats = []
+      expect(why(await send({ token: mint({}) }))).toEqual(
+        refused('FORMATS_NOT_ANNOUNCED'),
+      )
+    })
+    it('not the required fields', async () => {
+      delete doc('t_draft').level
+      expect(errOf(await send({ token: mint({}) }))).toEqual([
+        { message: 'Level must be specified', code: 'BAD_USER_INPUT' },
+      ])
+    })
+    it('not the terms', async () => {
+      const r = await send({ token: mint({}), input: { tos: false } })
+      expect(errOf(r)?.[0].message).toBe('Terms of Service must be accepted')
+    })
+    it('not the limit of three', async () => {
+      third()
+      expect(why(await send({ token: mint({}) }))).toEqual(
+        refused('LIMIT_REACHED'),
+      )
+      expect(status()).toBe('draft')
+    })
+  })
+
+  it("another speaker's draft is NOT_FOUND before any answer about dates or links", async () => {
+    win = CLOSED
+    doc('t_other').status = 'draft'
+    for (const token of [undefined, 'nope', mint({})])
+      expect(why(await send({ id: 't_other', token }))).toEqual({
+        code: 'NOT_FOUND',
+      })
+  })
+
+  it("Studio's copies of a talk are not proposals", async () => {
+    for (const id of ['drafts.t_draft', 'versions.r1.t_draft']) {
+      dataset.push(talk(id, 'conf_a', 'draft', ['sp_me']))
+      expect(why(await send({ id })), id).toEqual({ code: 'NOT_FOUND' })
+    }
+    dataset.push(
+      talk('drafts.t_sub', 'conf_a', 'submitted', ['sp_me']),
+      talk('versions.r1.t_sub', 'conf_a', 'submitted', ['sp_me']),
+    )
+    expect((await draft({ title: 'Third' })).errors).toBeUndefined()
+  })
+
+  it('only a draft, or a talk with no status, can be submitted', async () => {
+    for (const s of ['submitted', 'accepted', 'withdrawn', 'new-status']) {
+      doc('t_draft').status = s
+      expect(why(await send()), s).toEqual(refused('PROPOSAL_CHANGED'))
+      expect(status()).toBe(s)
+    }
+    delete doc('t_draft').status
+    expect((await send()).errors).toBeUndefined()
+    expect(status()).toBe('submitted')
+  })
+
+  it.each([false, undefined])(
+    'stored terms %s: submitting needs them accepted, now or in an earlier edit',
+    async (tos) => {
+      doc('t_draft').tos = tos
+      expect(errOf(await send())?.[0].message).toBe(
+        'Terms of Service must be accepted',
+      )
+      const id = 't_draft'
+      await gql(UPDATE, as('u_me'), { id, input: { tos: true } })
+      expect(doc(id).tos).toBe(true)
+      expect((await send()).errors).toBeUndefined()
+    },
+  )
+
+  it('a submitted proposal cannot take its acceptance of the terms back', async () => {
+    const r = await gql(UPDATE, as('u_me'), {
+      id: 't_sub',
+      input: { tos: false },
+    })
+    expect(errOf(r)?.[0].message).toBe('Terms of Service must be accepted')
+    expect(doc('t_sub').tos).toBe(true)
+  })
+
+  it('keeps a stored topic the conference no longer offers, refuses a new one', async () => {
+    doc('t_draft').topics = [ref('topic_old')]
+    expect(
+      errOf(await send({ input: { topicIds: ['topic_conf_b'] } }))?.[0].message,
+    ).toBe('Invalid topic reference')
+    expect(
+      errOf(await draft({ title: 'T', topicIds: ['topic_old'] }))?.[0].message,
+    ).toBe('Invalid topic reference')
+    const topicIds = ['topic_old', 'topic_conf_a']
+    expect((await send({ input: { topicIds } })).errors).toBeUndefined()
+    expect(doc('t_draft').topics).toMatchObject(
+      topicIds.map((_ref) => ({ _ref })),
+    )
+  })
+
+  it('submitting with a new abstract keeps the formatting around the edit', async () => {
+    const h2 = {
+      _type: 'block',
+      _key: 'k1',
+      style: 'h2',
+      markDefs: [],
+      children: [{ _type: 'span', _key: 's1', text: 'Setup', marks: [] }],
+    }
+    doc('t_draft').description = [h2]
+    const r = await send({ input: { abstract: 'Setup\n\nMore' } })
+    expect(r.errors).toBeUndefined()
+    expect((doc('t_draft').description as unknown[])[0]).toEqual(h2)
+  })
+
+  it('refuses capacity below the confirmed sign-ups', async () => {
+    Object.assign(doc('t_draft'), { format: 'workshop_120', capacity: 30 })
+    dataset.push({
+      _id: 'signup',
+      _type: 'workshopSignup',
+      workshop: ref('t_draft'),
+      conference: ref('conf_a'),
+      status: 'confirmed',
+    } as Doc)
+    dataset.push({ ...doc('signup'), _id: 'signup2' })
+    expect(why(await send({ input: { capacity: 1 } }))?.code).toBe('CONFLICT')
+    expect(status()).toBe('draft')
+  })
+
+  it('another write failure is not reported as a change', async () => {
+    commitError = Object.assign(new Error('down'), { statusCode: 503 })
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(why(await send())?.reason).toBeUndefined()
+    const r = await gql(UPDATE, as('u_me'), {
+      id: 't_draft',
+      input: { title: 'x' },
+    })
+    expect(why(r)?.code).not.toBe('CONFLICT')
+    error.mockRestore()
+    expect(status()).toBe('draft')
+  })
+
+  it('two submits of one draft: one wins, with one event', async () => {
+    // Both read the talk before either writes.
+    const real = fetch.getMockImplementation()!
+    let reads = 0
+    let both = () => {}
+    const ready = new Promise<void>((r) => (both = r))
+    fetch.mockImplementation(async (q, params) => {
+      const seen = structuredClone(await real(q, params))
+      if (q === ONE_TALK && ++reads <= 2) {
+        if (reads === 2) both()
+        await ready
+      }
+      return seen
+    })
+    const rs = await Promise.all([send(), send()])
+    fetch.mockImplementation(real)
+    await settled()
+    expect(rs.filter((r) => !r.errors)).toHaveLength(1)
+    expect(why(rs.find((r) => r.errors)!)).toEqual(refused('PROPOSAL_CHANGED'))
+    expect(sent).toHaveBeenCalledTimes(1)
+  })
+
+  it('a draft sends no event; each submission sends its own', async () => {
+    const { id } = (await draft(INPUT)).data.createMyProposalDraft
+    await settled()
+    expect(sent).not.toHaveBeenCalled()
+    await send({ id })
+    // Unsubmitted on the site.
+    Object.assign(doc(id), { status: 'draft', _rev: 'r5' })
+    await send({ id })
+    await settled()
+    expect(sent.mock.calls.map((c) => c[0])).toEqual(
+      ['r0+', 'r5+'].map((rev) => ({
+        type: 'proposal.submitted',
+        id: `proposal.submitted:${id}:${rev}`,
+        orgId: 'org_a',
+        conferenceId: 'conf_a',
+        proposalId: id,
+        actorSpeakerId: 'sp_me',
+      })),
+    )
+  })
+
+  it('refuses a new draft with three active proposals', async () => {
+    third()
+    const before = dataset.length
+    expect(why(await draft({ title: 'Fourth' }))).toEqual(
+      refused('LIMIT_REACHED'),
+    )
+    expect(dataset.length).toBe(before)
+  })
+
+  it('a new draft needs a title and valid values', async () => {
+    for (const input of [
+      { title: ' ' },
+      { title: 'T', format: 'keynote' },
+      { title: 'x'.repeat(2001) },
+    ])
+      expect(why(await draft(input))?.code).toBe('BAD_USER_INPUT')
+  })
+
+  it('utm is stored once, at creation; a tag that is too long is dropped', async () => {
+    const utm = { source: ' news ', medium: '', campaign: 'x'.repeat(201) }
+    const a = await draft({ title: 'T', utm })
+    expect(a.errors).toBeUndefined()
+    expect(doc(a.data.createMyProposalDraft.id).utm).toEqual({ source: 'news' })
+    dataset = seed()
+    const b = await gql(SUBMIT, as('u_me'), { input: { ...INPUT, utm } })
+    expect(doc(b.data.submitProposal.id).utm).toEqual({ source: 'news' })
+    dataset = seed()
+    const c = await draft({ title: 'T', utm: { campaign: 'x'.repeat(201) } })
+    expect(c.errors).toBeUndefined()
+    expect(doc(c.data.createMyProposalDraft.id)).not.toHaveProperty('utm')
+    // No later write takes it, and no read returns it.
+    const update = schema.getType('UpdateMyProposalInput')
+    expect(
+      Object.keys((update as GraphQLInputObjectType).getFields()),
+    ).not.toContain('utm')
+  })
+
+  it('refuses a user with no linked speaker', async () => {
+    expect(errOf(await draft({ title: 'T' }, 'u_granted'))).toEqual([
+      {
+        message:
+          'No speaker profile is linked to this account; sign in on the conference site once',
+        code: 'FORBIDDEN',
+      },
+    ])
+    expect(why(await send({}, 'u_granted'))).toEqual({ code: 'NOT_FOUND' })
   })
 })
 

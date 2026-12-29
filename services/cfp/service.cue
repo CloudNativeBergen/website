@@ -8,13 +8,15 @@ package codegen
 // and writes their own proposals; the speaker link and profile come from
 // identity, CFP dates from conference (both D1-owned).
 // Secrets per env: SANITY_API_TOKEN_READ and SANITY_API_TOKEN_WRITE (the
-// site's token names).
+// site's token names). LATE_SUBMISSION_KEY checks late-submission links
+// (#2302, docs/SECRETS.md).
 service: #PlatformService & {
 	name: "cfp"
 	secrets: {
 		required: ["GATEWAY_PUBLIC_KEY", "SANITY_API_TOKEN_READ"]
-		// Optional until speaker writes go live: without it, writes refuse.
-		optional: ["SANITY_API_TOKEN_WRITE"]
+		// Optional until speaker writes go live: without the write token, writes
+		// refuse; without the late key, late links do.
+		optional: ["SANITY_API_TOKEN_WRITE", "LATE_SUBMISSION_KEY"]
 	}
 	db: false
 	// Preview never reads production data (epic #1772, req. 8).

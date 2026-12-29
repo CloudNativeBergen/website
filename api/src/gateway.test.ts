@@ -166,6 +166,7 @@ describe('gateway', () => {
       'changeMemberRole',
       'claimDomain',
       'createApiClient',
+      'createMyProposalDraft',
       'createOrganization',
       'createPersonalAccessToken',
       'createSignupCode',
@@ -200,6 +201,7 @@ describe('gateway', () => {
       'setMemberSource',
       'signUpOrganization',
       'startCheckout',
+      'submitMyProposalDraft',
       'submitProposal',
       'subscribePush',
       'unsubscribePush',
@@ -714,6 +716,20 @@ describe('gateway', () => {
       'GO_LIVE_INCOMPLETE',
       'DRAFT_INCOMPLETE',
     ])('passes the lifecycle reason %s (#2308)', (reason) => {
+      const masked = maskError(
+        subgraphError('BAD_USER_INPUT', 'why', { reason }),
+        'Unexpected error.',
+      ) as GraphQLError
+      expect(masked.extensions).toEqual({ code: 'BAD_USER_INPUT', reason })
+    })
+
+    it.each([
+      'CFP_CLOSED',
+      'LATE_LINK_INVALID',
+      'FORMATS_NOT_ANNOUNCED',
+      'PROPOSAL_CHANGED',
+      'LIMIT_REACHED',
+    ])('passes the proposal draft reason %s (#2302)', (reason) => {
       const masked = maskError(
         subgraphError('BAD_USER_INPUT', 'why', { reason }),
         'Unexpected error.',
