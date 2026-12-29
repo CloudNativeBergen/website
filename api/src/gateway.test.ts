@@ -1599,6 +1599,27 @@ describe('gateway', () => {
         })
       })
 
+      // The site's shadow comparison (#2108) reads the role before the switch.
+      it('gives the live role of a signed-in admin before the org is switched', async () => {
+        const host = 'conf.example'
+        const made = setup()
+        expect(
+          await ask(made, { ...(await site(host)), ...(await session(host)) }),
+        ).toEqual({
+          data: {
+            memberAuthority: {
+              orgId: 'org_a',
+              identitySource: false,
+              role: 'admin',
+            },
+          },
+        })
+        expect(made.env.MEMBERSHIP.principal).toHaveBeenCalledWith(
+          'user_1',
+          'org_a',
+        )
+      })
+
       it('answers a definite "switched" on a draft host, with a role only for a live member', async () => {
         const host = 'switched-draft.example'
         const answer = (role: string | null) => ({

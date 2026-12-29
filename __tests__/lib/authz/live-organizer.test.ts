@@ -393,6 +393,16 @@ async function adminCode(): Promise<string> {
   }
 }
 
+/** Every shadow comparison logged so far, mismatches included (#2108). */
+function shadowLines(): Record<string, string>[] {
+  return [console.log, console.warn]
+    .flatMap((log) => vi.mocked(log).mock.calls)
+    .map(([line]) => String(line))
+    .filter((line) => line.includes('authz.shadow'))
+    .map((line) => JSON.parse(line))
+}
+const shadowOutcomes = () => shadowLines().map((l) => l.outcome)
+
 describe('identity as the member source (#2101)', () => {
   beforeEach(() => {
     h.host = 'localhost'
@@ -400,18 +410,21 @@ describe('identity as the member source (#2101)', () => {
   })
 
   it('an unswitched org decides exactly as Sanity does (cross-reader)', async () => {
-    for (const [sanity, identityRole, want] of [
-      [['org-A'], null, 'OK'],
-      [['org-A'], 'admin', 'OK'],
-      [[], 'admin', 'FORBIDDEN'],
-      [[], null, 'FORBIDDEN'],
+    for (const [sanity, identityRole, want, logged] of [
+      [['org-A'], null, 'OK', ['sanity_only']],
+      [['org-A'], 'admin', 'OK', ['match']],
+      [[], 'admin', 'FORBIDDEN', ['identity_only']],
+      [[], null, 'FORBIDDEN', []],
     ] as const) {
+      vi.mocked(console.log).mockClear()
+      vi.mocked(console.warn).mockClear()
       clearOrganizerRightsMemo()
       clearOrgAuthorityMemo()
       h.rights.set('sp-i', [...sanity])
       h.jwt = 'jwt-i'
       h.roles.set('jwt-i', identityRole)
       expect(await adminCode()).toBe(want)
+      expect(shadowOutcomes()).toEqual(logged)
     }
     expect(h.gatewayReads).toBeGreaterThan(0) // identity was asked, and ignored
   })
@@ -795,6 +808,205 @@ describe('identity as the member source (#2101)', () => {
     clearOrgAuthorityMemo()
     vi.advanceTimersByTime(5 * 60_000)
     expect(await adminCode()).toBe('OK')
+  })
+})
+
+describe('shadow mode (#2108)', () => {
+  // A Sanity organizer who is signed in with Konf and an identity admin.
+  beforeEach(() => {
+    h.host = 'localhost'
+    h.auth.mockResolvedValue(token('sp-s'))
+    h.rights.set('sp-s', ['org-A'])
+    h.jwt = 'jwt-s'
+    h.roles.set('jwt-s', 'admin')
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('logs ids and the outcome, and nothing else', async () => {
+    expect(await adminCode()).toBe('OK')
+    expect(console.log).toHaveBeenCalledWith(
+      '{"event":"authz.shadow.compared","outcome":"match","orgId":"org-A","speakerId":"sp-s"}',
+    )
+    h.roles.set('jwt-s', 'member')
+    vi.advanceTimersByTime(61_000)
+    expect(await adminCode()).toBe('OK')
+    expect(console.warn).toHaveBeenCalledWith(
+      '{"event":"authz.shadow.mismatch","outcome":"sanity_only","orgId":"org-A","speakerId":"sp-s"}',
+    )
+    expect(shadowLines()).toHaveLength(2)
+  })
+
+  it('a Sanity organizer who is a plain member in identity would lose access', async () => {
+    h.roles.set('jwt-s', 'member')
+    expect(await adminCode()).toBe('OK')
+    expect(shadowLines()).toEqual([
+      {
+        event: 'authz.shadow.mismatch',
+        outcome: 'sanity_only',
+        orgId: 'org-A',
+        speakerId: 'sp-s',
+      },
+    ])
+  })
+
+  it('an identity admin outside Sanity would gain access, and has none now', async () => {
+    h.rights.set('sp-s', [])
+    expect(await adminCode()).toBe('FORBIDDEN')
+    expect(shadowLines()).toEqual([
+      {
+        event: 'authz.shadow.mismatch',
+        outcome: 'identity_only',
+        orgId: 'org-A',
+        speakerId: 'sp-s',
+      },
+    ])
+  })
+
+  it.each([
+    ['no Konf session', () => (h.jwt = null)],
+    ['an ended Konf session', () => (h.tokenStatus = 401)],
+  ])('%s is counted apart, not as a mismatch', async (_, arrange) => {
+    arrange()
+    expect(await adminCode()).toBe('OK')
+    expect(shadowLines()).toEqual([
+      {
+        event: 'authz.shadow.compared',
+        outcome: 'no_konf_sign_in',
+        orgId: 'org-A',
+        speakerId: 'sp-s',
+      },
+    ])
+  })
+
+  it.each([
+    ['answers 503', 503],
+    ['times out', 0],
+  ])('a token call that %s is unknown, not signed out', async (_, status) => {
+    h.tokenStatus = status
+    expect(await adminCode()).toBe('OK')
+    expect(shadowLines()).toEqual([
+      {
+        event: 'authz.shadow.compared',
+        outcome: 'unknown',
+        orgId: 'org-A',
+        speakerId: 'sp-s',
+      },
+    ])
+  })
+
+  it('the grace after a gateway failure is unknown, not a comparison', async () => {
+    expect(await adminCode()).toBe('OK')
+    h.gatewayDown = true
+    vi.advanceTimersByTime(5 * 60_000)
+    expect(await adminCode()).toBe('OK')
+    expect(shadowOutcomes()).toEqual(['match', 'unknown'])
+  })
+
+  it('a failed Sanity read without a recent good one compares nothing', async () => {
+    h.rights.set('sp-s', null)
+    expect(await adminCode()).toBe('FORBIDDEN')
+    expect(h.gatewayReads).toBe(1)
+    expect(shadowLines()).toEqual([])
+  })
+
+  it('a failed Sanity read with a recent good one compares nothing', async () => {
+    h.host = '' // outside a request: read, not compared
+    await getAuthSession()
+    h.host = 'localhost'
+    h.rights.set('sp-s', null)
+    vi.advanceTimersByTime(61_000)
+    expect(await adminCode()).toBe('OK')
+    expect(h.gatewayReads).toBe(1)
+    expect(shadowLines()).toEqual([])
+  })
+
+  it("a claim for another org says nothing on this org's host", async () => {
+    h.rights.set('sp-s', ['org-B'])
+    h.roles.set('jwt-s', 'member')
+    expect(await adminCode()).toBe('FORBIDDEN')
+    expect(h.gatewayReads).toBe(1)
+    expect(shadowLines()).toEqual([])
+  })
+
+  it('a host the directory holds for another org is not compared', async () => {
+    h.rights.set('sp-s', ['org-A', 'org-B'])
+    h.directoryOrg = 'org-B'
+    expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+    expect(shadowLines()).toEqual([])
+  })
+
+  it.each([
+    ['with a readable role', 200],
+    ['with a failed token call', 503],
+  ])('an ordinary speaker %s is not logged', async (_, status) => {
+    h.rights.set('sp-s', [])
+    h.roles.set('jwt-s', null)
+    h.tokenStatus = status
+    expect(await adminCode()).toBe('FORBIDDEN')
+    expect(h.gatewayReads).toBe(1)
+    expect(shadowLines()).toEqual([])
+  })
+
+  it('a switched org is not compared', async () => {
+    h.identitySource = true
+    h.roles.set('jwt-s', 'member')
+    expect(await adminCode()).toBe('FORBIDDEN')
+    expect(shadowLines()).toEqual([])
+  })
+
+  it.each([
+    ['a preview', { VERCEL_ENV: 'preview' }],
+    ['a development build', { VERCEL_ENV: '', NODE_ENV: 'development' }],
+    ['production with the API disabled', { KONF_API_DISABLED: '1' }],
+  ])('%s compares nothing', async (_, env) => {
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
+    expect(await adminCode()).toBe('OK')
+    expect(h.gatewayReads).toBe(0)
+    expect(shadowLines()).toEqual([])
+  })
+
+  it('repeats an outcome once an hour', async () => {
+    await getAuthSession()
+    await getAuthSession()
+    vi.advanceTimersByTime(59 * 60_000)
+    await getAuthSession()
+    expect(shadowOutcomes()).toEqual(['match'])
+    vi.advanceTimersByTime(60_000)
+    await getAuthSession()
+    expect(shadowOutcomes()).toEqual(['match', 'match'])
+  })
+
+  it('logs a changed outcome at once', async () => {
+    await getAuthSession()
+    h.roles.set('jwt-s', 'member')
+    vi.advanceTimersByTime(61_000)
+    await getAuthSession()
+    expect(shadowOutcomes()).toEqual(['match', 'sanity_only'])
+  })
+
+  it('forgets what it logged above 1000 entries', async () => {
+    for (let i = 0; i <= 1001; i++) {
+      h.auth.mockResolvedValue(token(`sp-${i}`))
+      h.rights.set(`sp-${i}`, ['org-A'])
+      await getAuthSession()
+    }
+    h.auth.mockResolvedValue(token('sp-0'))
+    await getAuthSession()
+    expect(shadowLines().filter((l) => l.speakerId === 'sp-0')).toHaveLength(2)
+  })
+
+  it('asks nothing more than the decision already did', async () => {
+    for (let i = 0; i < 3; i++) expect(await adminCode()).toBe('OK')
+    expect(shadowOutcomes()).toEqual(['match'])
+    expect(
+      vi.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url)),
+    ).toEqual([
+      'https://identity.test/api/auth/token',
+      'https://gateway.test/graphql',
+    ])
+    expect(h.rightsReads).toBe(1)
   })
 })
 

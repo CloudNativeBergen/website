@@ -6,6 +6,7 @@ import { clientReadUncached } from '@/lib/sanity/client'
 import { requestDomain } from '@/lib/conference/request-domain'
 import {
   asksByOrgId,
+  type OrgAuthority,
   orgAuthority,
   orgSwitched,
   switchedSince,
@@ -72,8 +73,10 @@ export async function withLiveOrganizerRights<S extends Session | null>(
   const speaker = session?.speaker
   if (!session || !speaker?._id) return session
   let rights: Rights
+  let shadowFor: string | undefined
   try {
     rights = await rightsFor(speaker._id)
+    shadowFor = speaker._id
   } catch (error) {
     const good = lastGood.get(speaker._id)
     if (good && Date.now() - good.at < GRACE_MS) {
@@ -93,7 +96,7 @@ export async function withLiveOrganizerRights<S extends Session | null>(
   }
   return {
     ...session,
-    speaker: { ...speaker, ...(await identitySource(rights)) },
+    speaker: { ...speaker, ...(await identitySource(rights, shadowFor)) },
   }
 }
 
@@ -101,8 +104,11 @@ export async function withLiveOrganizerRights<S extends Session | null>(
 // identity outage (#2101).
 const lastUnswitched = new Map<string, { at: number; orgId: string }>()
 
+/** What identity says while Sanity decides; null = it could not be read. */
+type Shadow = { orgId: string; identity: OrgAuthority | null }
+
 type Source =
-  | { source: 'sanity' }
+  | { source: 'sanity'; shadow?: Shadow }
   | { source: 'identity'; admin: boolean; signedIn: boolean }
   | { source: 'unknown' }
 
@@ -168,7 +174,7 @@ async function readSource(host: string): Promise<Source> {
       if (lastUnswitched.size > 1000) lastUnswitched.clear()
       lastUnswitched.set(host, { at: Date.now(), orgId: a.orgId })
     }
-    return { source: 'sanity' }
+    return { source: 'sanity', shadow: { orgId: a.orgId, identity: a } }
   } catch (error) {
     const seen = lastUnswitched.get(host)
     if (
@@ -176,7 +182,7 @@ async function readSource(host: string): Promise<Source> {
       Date.now() - seen.at < GRACE_MS &&
       !switchedSince(seen.at, host, seen.orgId)
     )
-      return { source: 'sanity' }
+      return { source: 'sanity', shadow: { orgId: seen.orgId, identity: null } }
     console.error(
       `[authz-deny] identity member source unreadable for ${host}:`,
       error instanceof Error ? error.message : error,
@@ -194,16 +200,47 @@ export async function requestMemberSource(): Promise<Source['source']> {
   return (await readSource(host)).source
 }
 
+const SHADOW_REPEAT_MS = 60 * 60_000
+const shadowLogged = new Map<string, number>()
+
+/**
+ * Shadow mode (#2108): logs what a switch to identity would change for this
+ * speaker in the request org. Only logs; Sanity's answer stands. Ids only.
+ */
+function logShadow(speakerId: string, rights: Rights, shadow: Shadow): void {
+  const { orgId, identity } = shadow
+  const organizer = rights.organizerOrgIds.includes(orgId)
+  if (!organizer && !identity?.admin) return
+  let outcome: string
+  if (!identity || identity.roleUnknown) outcome = 'unknown'
+  else if (identity.admin) outcome = organizer ? 'match' : 'identity_only'
+  else outcome = identity.signedIn ? 'sanity_only' : 'no_konf_sign_in'
+
+  // Per outcome, so a changed one is logged at once.
+  const key = `${speakerId} ${orgId} ${outcome}`
+  if (Date.now() - (shadowLogged.get(key) ?? -Infinity) < SHADOW_REPEAT_MS)
+    return
+  if (shadowLogged.size > 1000) shadowLogged.clear()
+  shadowLogged.set(key, Date.now())
+  const mismatch = outcome === 'sanity_only' || outcome === 'identity_only'
+  const event = `authz.shadow.${mismatch ? 'mismatch' : 'compared'}`
+  const line = JSON.stringify({ event, outcome, orgId, speakerId })
+  if (mismatch) console.warn(line)
+  else console.log(line)
+}
+
 /**
  * Phase 1b (#2101): when identity owns the request org's roles, the org is in
  * organizerOrgIds only if identity says owner or admin; Sanity organizers[]
  * no longer counts for it. In production other orgs are untouched. If identity cannot be read, the request org is withheld (fail
  * closed). If the org itself cannot be resolved, there is nothing to withhold
  * by id, so every org is: a later read in the same request may succeed, and
- * would then find the Sanity claim.
+ * would then find the Sanity claim. `shadowFor` is the speaker to compare for,
+ * given only when `rights` is a successful Sanity read.
  */
 async function identitySource(
   rights: Rights,
+  shadowFor?: string,
 ): Promise<Rights & { adminDenyReason?: 'unavailable' | 'konf_sign_in' }> {
   let host: string
   try {
@@ -221,7 +258,10 @@ async function identitySource(
     return rights
   const a = await readSource(host)
   if (asksByOrgId()) rights = await unswitchedOnly(rights)
-  if (a.source === 'sanity') return rights
+  if (a.source === 'sanity') {
+    if (shadowFor && a.shadow) logShadow(shadowFor, rights, a.shadow)
+    return rights
+  }
   const orgId = await resolveCurrentOrgId()
   const others = orgId ? rights.organizerOrgIds.filter((o) => o !== orgId) : []
   if (a.source === 'identity' && a.admin && orgId)
@@ -244,4 +284,5 @@ export function clearOrganizerRightsMemo(): void {
   memo.clear()
   lastGood.clear()
   lastUnswitched.clear()
+  shadowLogged.clear()
 }

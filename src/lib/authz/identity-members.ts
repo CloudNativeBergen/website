@@ -29,6 +29,8 @@ export type OrgAuthority = {
   admin: boolean
   /** A Konf (identity) sign-in was available to ask with. */
   signedIn: boolean
+  /** The token call failed, so `admin` and `signedIn` say nothing. */
+  roleUnknown: boolean
   /** When the question was asked; a remembered answer keeps its time. */
   askedAt: number
 }
@@ -140,6 +142,7 @@ async function read(
     identitySource: a.identitySource,
     admin: !!jwt && can(principalOfRole(a.role), 'org.manage_members'),
     signedIn: !!jwt,
+    roleUnknown: !!failed,
     askedAt,
   }
 }

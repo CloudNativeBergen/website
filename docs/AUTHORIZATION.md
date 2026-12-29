@@ -495,12 +495,12 @@ of the gateway itself, answered only for a verified site assertion
 (`x-konf-service`) and about the asserted host. Every other caller gets null
 without a lookup. The answers:
 
-| Asserted host                                     | Answer                                                                  |
-| ------------------------------------------------- | ----------------------------------------------------------------------- |
-| Held by an unswitched org                         | `identitySource: false`                                                 |
-| Held by a switched org                            | `identitySource: true`, and the live role of the signed-in user, if any |
-| Not in the directory                              | null: unknown                                                           |
-| Any, when the directory or identity cannot answer | a GraphQL error: unknown                                                |
+| Asserted host                                     | Answer                                                                   |
+| ------------------------------------------------- | ------------------------------------------------------------------------ |
+| Held by an unswitched org                         | `identitySource: false`, and the live role of the signed-in user, if any |
+| Held by a switched org                            | `identitySource: true`, and the live role of the signed-in user, if any  |
+| Not in the directory                              | null: unknown                                                            |
+| Any, when the directory or identity cannot answer | a GraphQL error: unknown                                                 |
 
 "Held" includes a host that is unverified, on an inactive organization or on a
 draft edition. The gateway looks those up with tenant-directory's internal
@@ -569,6 +569,43 @@ asks. The site deploys on merge; the Workers wait for approval. A gateway withou
 the field reads as unknown, so the site would refuse organizers of every org. For
 the same reason, roll the site back before the Workers.
 
+**Shadow mode (#2108).** While an org is not switched, production compares the
+two answers it already has for the signed-in speaker and the request org: is the
+org in Sanity `organizers[]`, and does identity say owner or admin. Sanity's
+answer is enforced. The comparison only logs one JSON line with `event`,
+`outcome`, `orgId` and `speakerId` (`logShadow` in
+`src/lib/authz/live-organizer.ts`):
+
+| Event                   | Outcome           | Meaning                                                                       |
+| ----------------------- | ----------------- | ----------------------------------------------------------------------------- |
+| `authz.shadow.mismatch` | `sanity_only`     | Organizer in Sanity, not owner or admin in identity: would lose access        |
+| `authz.shadow.mismatch` | `identity_only`   | Owner or admin in identity, not organizer in Sanity: would gain access        |
+| `authz.shadow.compared` | `match`           | Organizer in both                                                             |
+| `authz.shadow.compared` | `no_konf_sign_in` | Organizer in Sanity without a Konf sign-in: refused after a switch until then |
+| `authz.shadow.compared` | `unknown`         | Organizer in Sanity, but the identity role could not be read                  |
+
+Nothing is logged for anyone else, when Sanity could not be read, for a switched
+org, in development and preview builds, or with `KONF_API_DISABLED=1`. Each server
+instance logs the same speaker, org and outcome at most once an hour, so count
+distinct speakers, not lines.
+
+An org has a clean week when all of this holds for seven days in a row:
+
+- No `authz.shadow.mismatch`, except short-lived ones that are each explained: a
+  role changed in both places within the last minute, or a new Sanity organizer
+  whom the hourly member sync has not granted yet.
+- At least one `match`. No lines at all proves nothing.
+- Every speaker with `no_konf_sign_in` also has a `match` that week, or is on the
+  owner's list of accepted organizers (#2309).
+- `unknown` is rare, and nobody has only `unknown`.
+- The preflight shows no access drift except the accepted organizers. It also
+  covers organizers who did not visit the site that week; the log does not.
+
+A clean week says nothing about the platform operator check, conversations and
+travel claims of another org, code that reads `organizers[]` directly, who
+receives organizer mail and notifications, or the menus that use the global
+`isOrganizer` flag.
+
 Steps, once the site that reads `memberAuthority` is live. Do not switch an org
 before that: the sync would stop granting while the site still reads Sanity.
 
@@ -576,7 +613,8 @@ before that: the sync would stop granting while the site still reads Sanity.
    NextAuth-only session has no identity role, so it is refused with "sign in
    with Konf"; so are CLI bearer tokens.
 2. Watch the preflight for a week (owner decision 2): no access drift for the
-   org on any day. Fix drift in Kontroll or Sanity, not by switching.
+   org on any day. Fix drift in Kontroll or Sanity, not by switching. "Shadow
+   mode" above lists what else a clean week requires.
 3. Switch, as an operator on the operator lane:
    `mutation { setMemberSource(orgId: "<id>", identity: true) }`. Audited as
    `member_source.identity`.
