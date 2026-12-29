@@ -319,9 +319,18 @@ describe('going live: takeAliasHost (#2119)', () => {
   it('refuses a host outside the platform zone before reading', async () => {
     expect(await take({ host: 'old.cnb.no' })).toEqual({
       ok: false,
-      code: 'domain_claimed',
+      code: 'platform_host_unavailable',
     })
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('an unset platform zone is said as such, not as a taken domain', async () => {
+    vi.stubEnv('PLATFORM_DOMAIN_SUFFIX', '')
+    expect(await take()).toEqual({
+      ok: false,
+      code: 'platform_host_unavailable',
+    })
+    expect(commits).not.toHaveBeenCalled()
   })
 
   it.each(['conference-2025', 'conference-2026'])(

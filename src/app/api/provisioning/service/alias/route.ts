@@ -17,7 +17,8 @@ import { takeAliasHost } from '@/lib/conference/platformEditionHosts'
  *   200 { moved }   false: an edition that starts later keeps the address
  *   400 { error: "invalid_request", code }
  *   401 { error: "unauthorized" }
- *   409 { error: "conflict", code }  not_an_edition | domain_claimed
+ *   409 { error: "conflict", code }  not_an_edition | domain_claimed |
+ *                                    platform_host_unavailable
  *   500 { error: "internal_error" }  nothing moved, or safe to repeat
  */
 

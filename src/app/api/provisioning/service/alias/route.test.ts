@@ -90,7 +90,7 @@ describe('POST /api/provisioning/service/alias', () => {
     expect(takeAliasHost).not.toHaveBeenCalled()
   })
 
-  it.each(['not_an_edition', 'domain_claimed'])(
+  it.each(['not_an_edition', 'domain_claimed', 'platform_host_unavailable'])(
     'answers 409 %s',
     async (code) => {
       takeAliasHost.mockResolvedValue({ ok: false, code })

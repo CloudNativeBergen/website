@@ -225,6 +225,8 @@ function fakeAliasSite(b: {
   host: string
   incumbentId: string
 }) {
+  if (site.noZone)
+    return Response.json({ code: 'platform_host_unavailable' }, { status: 409 })
   const target = sanity.confs[b.conferenceId]
   const holders = Object.entries(sanity.confs)
     .filter(
@@ -1597,6 +1599,17 @@ describe('going live moves the short address (#2119)', () => {
     env.SITE_URL = undefined
     const { body } = await set(NEXT, 'live')
     expect(body.errors[0].extensions.code).toBe('INTERNAL_SERVER_ERROR')
+    expect(lifecycle(NEXT)).toBe('draft')
+    expect(alias()).toEqual([first, first])
+  })
+
+  it('a site without the platform zone is PLATFORM_HOST_UNAVAILABLE, with nothing changed', async () => {
+    site.noZone = true
+    const { body } = await set(NEXT, 'live')
+    expect(body.errors[0].extensions).toMatchObject({
+      code: 'BAD_USER_INPUT',
+      reason: 'PLATFORM_HOST_UNAVAILABLE',
+    })
     expect(lifecycle(NEXT)).toBe('draft')
     expect(alias()).toEqual([first, first])
   })

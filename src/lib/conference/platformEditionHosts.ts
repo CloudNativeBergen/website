@@ -137,7 +137,10 @@ export async function planEditionPlatformHosts(input: {
 
 export type TakeAliasResult =
   | { ok: true; moved: boolean }
-  | { ok: false; code: 'not_an_edition' | 'domain_claimed' }
+  | {
+      ok: false
+      code: 'not_an_edition' | 'domain_claimed' | 'platform_host_unavailable'
+    }
 
 /**
  * Move the org's short address `host` to `conferenceId`, which is going live.
@@ -153,7 +156,10 @@ export async function takeAliasHost(input: {
   incumbentId: string
 }): Promise<TakeAliasResult> {
   const { organizationId, conferenceId, host, incumbentId } = input
-  if (!isPlatformZoneHost(host)) return { ok: false, code: 'domain_claimed' }
+  // The host comes from D1, so this is the site's zone being unset or another.
+  if (!isPlatformZoneHost(host)) {
+    return { ok: false, code: 'platform_host_unavailable' }
+  }
 
   const rows = await clientReadUncached.fetch<
     (HostHolder & { _rev: string })[] | null
