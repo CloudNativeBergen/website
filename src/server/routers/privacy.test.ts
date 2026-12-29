@@ -135,6 +135,7 @@ function plan(over: Record<string, unknown> = {}) {
     refusals: [],
     revocations: [],
     sharedByLinkOnly: [],
+    snapshotsHeld: [],
     ...over,
   }
 }
