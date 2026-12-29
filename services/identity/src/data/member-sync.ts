@@ -4,7 +4,7 @@
 // an operator, #2101) have identity as their source: they get a drift check
 // instead and are never granted (#1923). Granting orgs get the same drift
 // check after granting, report-only (no alert): it is the evidence the switch
-// gate (job-status.ts switchRefusal) reads. Matching and ids follow scripts/backfill-identity-members.ts (#1909).
+// gate (job-status.ts checkSwitch) reads. Matching and ids follow scripts/backfill-identity-members.ts (#1909).
 
 import { can, principalOfRole } from '@runkonf/tenancy'
 import { emit } from './push'
@@ -392,7 +392,11 @@ async function checkDrift(
   if (!alert) {
     // Report-only (a granting org): access drift only, for the switch gate.
     if (counts.missingInIdentity + counts.missingInSanity + counts.roleMismatch)
-      progress.preflight.push({ orgId, counts })
+      progress.preflight.push({
+        orgId,
+        counts,
+        missingInIdentityIds: drift.missingInIdentity,
+      })
     return
   }
   if (Object.values(counts).every((n) => n === 0)) {

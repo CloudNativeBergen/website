@@ -471,10 +471,21 @@ so they would still say "not switched".
 The mutation refuses unless the latest member sync is under two hours old, did
 not fail, ran after the org was created, and reported no access drift for the org
 (missing in identity, missing in Sanity, role mismatch). A report it cannot read
-refuses too. A sync that is running during the switch cannot grant either: the
-grant itself is conditional on there being no `member_source` row. Orgs still
+refuses too, and so does an org with no members in identity. A sync that is
+running during the switch cannot grant either: the grant itself is conditional on
+there being no `member_source` row. Orgs still
 granting get the same check every hour, report-only, in job
 `identity.member_sync.preflight`. `ownersBelowTwo` does not block.
+
+Organizers who have no Konf account yet can be accepted (#2309): the preflight
+row in identity D1 `job_status` holds their speaker ids in
+`missingInIdentityIds`, and `acceptedMissing: ["<speaker id>"]` names them in the
+mutation. Everyone missing must be named (at most 100 ids); any other drift still
+refuses. The audit event records the ids that were both accepted and missing. They
+lose `/admin` at the switch and must be invited in Kontroll; until they join, the
+drift alert lists their ids. In the week of watching the preflight (step 2 below)
+they do not count as drift. A refusal is `BAD_USER_INPUT` with a `reason`
+(`SWITCH_REFUSALS`, `services/identity/src/data/job-status.ts`).
 
 While the row exists, on the site:
 

@@ -98,8 +98,12 @@ export function createData(env: DataEnv) {
     /** The same for an org the caller names; null when identity does not hold it. */
     identityRoleSource: (orgId: string) => identityRoleSource(env.DB, orgId),
     /** Operator switch (#2101). Returns a refusal reason, or null. */
-    setMemberSource: (orgId: string, identity: boolean, actorId: string) =>
-      setMemberSource(env.DB, orgId, identity, actorId),
+    setMemberSource: (
+      orgId: string,
+      identity: boolean,
+      actorId: string,
+      accepted?: readonly string[],
+    ) => setMemberSource(env.DB, orgId, identity, actorId, accepted),
     /** Grants missing organizer memberships from Sanity (cron, #1907). */
     syncMembers: () => syncMembers(env),
     /** Membership writes for the subgraph (#1923): member and operator paths. */

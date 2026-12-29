@@ -22,6 +22,7 @@ import {
   isIdentitySource,
   PREFLIGHT_JOB,
   recordJobStatus,
+  SWITCH_REFUSALS,
 } from './data/job-status'
 import graph from './worker'
 
@@ -198,9 +199,13 @@ describe('member source switch (#2101)', () => {
   async function gql(
     envelope: Envelope | null,
     q: string,
+    db = d1,
   ): Promise<{
     data: Record<string, unknown> | null
-    errors?: { message: string; extensions: { code: string } }[]
+    errors?: {
+      message: string
+      extensions: { code: string; reason?: string }
+    }[]
   }> {
     const headers: Record<string, string> = {
       'content-type': 'application/json',
@@ -212,7 +217,7 @@ describe('member source switch (#2101)', () => {
         headers,
         body: JSON.stringify({ query: q }),
       }),
-      { DB: d1, GATEWAY_PUBLIC_KEY: keys.publicPem } as DataEnv & {
+      { DB: db, GATEWAY_PUBLIC_KEY: keys.publicPem } as DataEnv & {
         GATEWAY_PUBLIC_KEY: string
       },
     )
@@ -224,14 +229,24 @@ describe('member source switch (#2101)', () => {
     !!(await d1
       .prepare("SELECT 1 FROM member_source WHERE organizationId = 'org-s'")
       .first())
+  /** Newest first. */
+  const audits = async () =>
+    (
+      await d1
+        .prepare(
+          "SELECT action, detail FROM audit_event WHERE action LIKE 'member_source.%' ORDER BY id DESC",
+        )
+        .all<{ action: string; detail: string }>()
+    ).results.map((r) => ({ ...r, detail: JSON.parse(r.detail) }))
   const cleanRun = async (
     driftFor?: string,
     over: Partial<Parameters<typeof recordJobStatus>[1]> = {},
   ) => {
+    const ran_at = Date.now()
     for (const job of ['identity.member_sync', PREFLIGHT_JOB])
       await recordJobStatus(d1, {
         job,
-        ran_at: Date.now(),
+        ran_at,
         status: driftFor ? 'drift' : 'ok',
         checked: 1,
         affected: driftFor ? 1 : 0,
@@ -259,6 +274,19 @@ describe('member source switch (#2101)', () => {
       .prepare(
         "INSERT OR REPLACE INTO organization (id, name, slug, createdAt) VALUES ('org-s', 's', 's', 1)",
       )
+      .run()
+    await d1
+      .prepare(
+        "INSERT OR REPLACE INTO user (id, name, email) VALUES ('u-s', 's', 's@example.com')",
+      )
+      .run()
+    await d1
+      .prepare(
+        "INSERT OR REPLACE INTO member (id, organizationId, userId, role) VALUES ('m-s', 'org-s', 'u-s', 'admin')",
+      )
+      .run()
+    await d1
+      .prepare("DELETE FROM audit_event WHERE action LIKE 'member_source.%'")
       .run()
   })
 
@@ -293,23 +321,23 @@ describe('member source switch (#2101)', () => {
   })
 
   it.each([
-    ['drift for the org', () => cleanRun('org-s'), /drift/],
+    ['drift for the org', () => cleanRun('org-s'), 'MEMBER_DRIFT'],
     [
       'no recent sync',
       () => d1.prepare('DELETE FROM job_status').run(),
-      /two hours/,
+      'NO_RECENT_MEMBER_SYNC',
     ],
     [
       'a sync over two hours old',
       () => cleanRun(undefined, { ran_at: Date.now() - 2 * 3600_000 - 1000 }),
-      /two hours/,
+      'NO_RECENT_MEMBER_SYNC',
     ],
     ...(['failed', 'unknown'] as const).map(
       (status) =>
         [
           `a ${status} sync`,
           () => cleanRun(undefined, { status }),
-          /sync failed/,
+          'MEMBER_SYNC_FAILED',
         ] as const,
     ),
     [
@@ -321,7 +349,7 @@ describe('member source switch (#2101)', () => {
           .bind(Date.now() + 1000)
           .run()
       },
-      /since this organization was created/,
+      'ORGANIZATION_NOT_SYNCED',
     ],
     [
       'an entry whose counts an older version wrote',
@@ -331,19 +359,214 @@ describe('member source switch (#2101)', () => {
             { orgId: 'org-s', counts: { missingInIdentity: 0 } },
           ]),
         }),
-      /drift/,
+      'MEMBER_DRIFT',
     ],
     [
       'an unreadable report',
       () => cleanRun(undefined, { detail: null }),
-      /cannot be read/,
+      'MEMBER_SYNC_UNREADABLE',
     ],
-  ] as const)('refuses an operator on %s', async (_, arrange, message) => {
+    [
+      'reports from two different runs',
+      async () => {
+        await cleanRun()
+        await d1
+          .prepare(
+            'UPDATE job_status SET ran_at = ran_at - 1000 WHERE job = ?1',
+          )
+          .bind(PREFLIGHT_JOB)
+          .run()
+      },
+      'MEMBER_SYNC_CHANGED',
+    ],
+    [
+      'an org with no organizers and no members',
+      async () => {
+        await cleanRun()
+        await d1
+          .prepare("DELETE FROM member WHERE organizationId = 'org-s'")
+          .run()
+      },
+      'NO_MEMBERS',
+    ],
+  ] as const)('refuses an operator on %s', async (_, arrange, reason) => {
     await arrange()
     const res = await gql(platform, SWITCH)
-    expect(res.errors?.[0].extensions.code).toBe('FAILED_PRECONDITION')
-    expect(res.errors?.[0].message).toMatch(message)
+    expect(res.errors?.[0]).toMatchObject({
+      message: SWITCH_REFUSALS[reason],
+      extensions: { code: 'BAD_USER_INPUT', reason },
+    })
     expect(await switched()).toBe(false)
+    expect(await audits()).toEqual([])
+  })
+
+  it('gives an unknown organization its own reason, both ways', async () => {
+    await cleanRun()
+    for (const identity of [true, false]) {
+      const res = await gql(
+        platform,
+        `mutation { setMemberSource(orgId: "org-none", identity: ${identity}) }`,
+      )
+      expect(res.errors?.[0].extensions.reason).toBe('UNKNOWN_ORGANIZATION')
+    }
+  })
+
+  describe('accepted missing organizers (#2309)', () => {
+    const accept = (ids: unknown, db?: D1Database) =>
+      gql(
+        platform,
+        `mutation { setMemberSource(orgId: "org-s", identity: true, acceptedMissing: ${JSON.stringify(ids)}) }`,
+        db,
+      )
+    /** A run whose preflight holds these entries. */
+    const report = (...entries: unknown[]) =>
+      cleanRun(undefined, { status: 'drift' }).then(() =>
+        d1
+          .prepare('UPDATE job_status SET detail = ?1 WHERE job = ?2')
+          .bind(JSON.stringify(entries), PREFLIGHT_JOB)
+          .run(),
+      )
+    const entry = (
+      ids: unknown,
+      counts: Record<string, number> = {},
+      orgId = 'org-s',
+    ) => ({
+      orgId,
+      counts: {
+        missingInIdentity: Array.isArray(ids) ? ids.length : 1,
+        missingInSanity: 0,
+        roleMismatch: 0,
+        ...counts,
+      },
+      missingInIdentityIds: ids,
+    })
+    const refused = async (
+      res: Awaited<ReturnType<typeof gql>>,
+      reason: string,
+    ) => {
+      expect(res.errors?.[0].extensions).toEqual({
+        code: 'BAD_USER_INPUT',
+        reason,
+      })
+      expect(await switched()).toBe(false)
+      expect(await audits()).toEqual([])
+    }
+
+    it('switches when everyone missing is accepted, and audits only ids both accepted and missing', async () => {
+      await report(entry(['sp-1', 'sp-2']))
+      expect(
+        await accept(['sp-2', 'sp-1', 'sp-1', '', ' ', 'sp-not-missing']),
+      ).toEqual({ data: { setMemberSource: true } })
+      expect(await switched()).toBe(true)
+      expect(await audits()).toEqual([
+        {
+          action: 'member_source.identity',
+          detail: {
+            actorId: 'op',
+            orgId: 'org-s',
+            acceptedMissing: ['sp-1', 'sp-2'],
+          },
+        },
+      ])
+    })
+
+    it.each([[['sp-1']], [[]], [null], [['', ' sp-2', 'SP-2', 'sp-1']]])(
+      'refuses when someone missing is not on the list %j',
+      async (ids) => {
+        await report(entry(['sp-1', 'sp-2']))
+        await refused(await accept(ids), 'MISSING_ORGANIZERS_NOT_ACCEPTED')
+      },
+    )
+
+    it('does not use an id missing in another organization', async () => {
+      await report(entry(['sp-1'], {}, 'org-x'), entry(['sp-2']))
+      await refused(await accept(['sp-1']), 'MISSING_ORGANIZERS_NOT_ACCEPTED')
+    })
+
+    it.each<Record<string, number>>([
+      { missingInSanity: 1 },
+      { roleMismatch: 1 },
+    ])('still refuses %j when everyone missing is accepted', async (counts) => {
+      await report(entry(['sp-1'], counts))
+      await refused(await accept(['sp-1']), 'MEMBER_DRIFT')
+    })
+
+    it.each([
+      ['no ids, as an older version wrote it', entry(undefined)],
+      ['fewer ids than the count', entry(['sp-1'], { missingInIdentity: 2 })],
+      ['ids but a zero count', entry(['sp-1'], { missingInIdentity: 0 })],
+      ['the same id twice', entry(['sp-1', 'sp-1'])],
+      ['ids that are not a list', entry('s', { missingInIdentity: 1 })],
+    ])('refuses a report with %s', async (_, e) => {
+      await report(e)
+      await refused(await accept(['sp-1', 's']), 'MISSING_ORGANIZERS_UNKNOWN')
+    })
+
+    it.each([[['']], [[' ']], [[7]]])(
+      'refuses a report whose ids are %j, even when accepted',
+      async (ids) => {
+        await report(entry(ids))
+        await refused(await accept(ids), 'MISSING_ORGANIZERS_UNKNOWN')
+      },
+    )
+
+    it('takes 100 accepted ids and refuses 101', async () => {
+      await report(entry(['sp-1']))
+      const ids = ['sp-1', ...Array.from({ length: 100 }, (_, i) => `x-${i}`)]
+      await refused(await accept(ids), 'TOO_MANY_ACCEPTED')
+      expect(await accept(ids.slice(0, 100))).toEqual({
+        data: { setMemberSource: true },
+      })
+    })
+
+    it('does not switch an organization where nobody is a member yet', async () => {
+      await report(entry(['sp-1']))
+      await d1
+        .prepare("DELETE FROM member WHERE organizationId = 'org-s'")
+        .run()
+      await refused(await accept(['sp-1']), 'NO_MEMBERS')
+    })
+
+    it('does not switch on a report the hourly sync replaced after the check', async () => {
+      await report(entry(['sp-1']))
+      const racing = new Proxy(d1, {
+        get(target, property) {
+          if (property === 'batch')
+            return async (statements: D1PreparedStatement[]) => {
+              await d1
+                .prepare('UPDATE job_status SET ran_at = ran_at + 1')
+                .run()
+              return target.batch(statements)
+            }
+          const v = Reflect.get(target, property)
+          return typeof v === 'function' ? v.bind(target) : v
+        },
+      })
+      await refused(await accept(['sp-1'], racing), 'MEMBER_SYNC_CHANGED')
+    })
+
+    it('switches back without a list, a report or a valid list', async () => {
+      for (const list of [
+        '',
+        `, acceptedMissing: ${JSON.stringify(Array(101).fill('x'))}`,
+      ]) {
+        await report(entry(['sp-1']))
+        await accept(['sp-1'])
+        expect(await switched()).toBe(true)
+        await d1.prepare('DELETE FROM job_status').run()
+        expect(
+          await gql(
+            platform,
+            `mutation { setMemberSource(orgId: "org-s", identity: false${list}) }`,
+          ),
+        ).toEqual({ data: { setMemberSource: true } })
+        expect(await switched()).toBe(false)
+        expect((await audits())[0]).toEqual({
+          action: 'member_source.sanity',
+          detail: { actorId: 'op', orgId: 'org-s' },
+        })
+      }
+    })
   })
 
   it('isIdentitySource is true only for the switched org', async () => {

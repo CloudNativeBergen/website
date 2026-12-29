@@ -8,6 +8,9 @@ export interface MemberSyncDrift {
     ownersBelowTwo?: number
     invitePending?: number
   }
+  /** Speaker ids behind counts.missingInIdentity. Only the preflight report
+   * has them (#2309); a report from an older version does not. */
+  missingInIdentityIds?: string[]
 }
 
 export interface JobStatusRow {
@@ -89,48 +92,100 @@ export async function identityRoleSource(db: D1Database, orgId: string) {
 /** A switch needs a member sync this recent (it runs hourly). */
 export const SWITCH_MAX_SYNC_AGE_MS = 2 * 3600_000
 
+/** Longest list of accepted speaker ids one switch takes. */
+export const MAX_ACCEPTED_MISSING = 100
+
 /**
- * Why the org may not switch to identity-as-source yet, or null. The latest
- * member sync must be recent, not failed, have run after the org was created,
- * and report no access drift for it: nobody in Sanity missing from identity,
- * nobody in identity missing from Sanity, no role that fails
- * org.manage_members. ownersBelowTwo and invitePending are not access drift
- * and do not block. Anything that cannot be read as "no drift" refuses.
+ * Why a switch was refused: the `reason` the gateway passes on (INPUT_REASONS
+ * in api/src/gateway.ts) and its message. Fixed texts, so nothing from the
+ * report or the database reaches the caller.
  */
-export async function switchRefusal(db: D1Database, orgId: string) {
+export const SWITCH_REFUSALS = {
+  UNKNOWN_ORGANIZATION: 'Unknown organization',
+  TOO_MANY_ACCEPTED: `At most ${MAX_ACCEPTED_MISSING} missing organizers can be accepted`,
+  NO_RECENT_MEMBER_SYNC: 'No member sync in the last two hours',
+  MEMBER_SYNC_FAILED: 'The latest member sync failed',
+  ORGANIZATION_NOT_SYNCED: 'No member sync since this organization was created',
+  MEMBER_SYNC_UNREADABLE: 'The latest member sync report cannot be read',
+  MEMBER_SYNC_CHANGED:
+    'The member sync reports are from different runs. Try again in a minute, or after the next hourly sync',
+  MEMBER_DRIFT:
+    'The latest member sync reported drift for this organization that cannot be accepted',
+  MISSING_ORGANIZERS_UNKNOWN:
+    'The latest member sync does not say which organizers are missing. Try again after the next hourly sync',
+  MISSING_ORGANIZERS_NOT_ACCEPTED:
+    'Organizers without a Konf membership are missing from the accepted list',
+  NO_MEMBERS: 'The organization has no members in identity',
+} as const
+export type SwitchRefusal = keyof typeof SWITCH_REFUSALS
+
+/**
+ * Whether the org may switch to identity-as-source: why not, or the sync run
+ * the answer rests on and the accepted organizers it found missing. The latest
+ * member sync must be recent, not failed, have run after the org was created,
+ * and report no access drift for it: nobody in identity missing from Sanity,
+ * no role that fails org.manage_members, and nobody in Sanity missing from
+ * identity except the speaker ids in `accepted` (#2309). ownersBelowTwo and
+ * invitePending are not access drift and do not block. Anything that cannot be
+ * read as "no drift" refuses.
+ */
+export async function checkSwitch(
+  db: D1Database,
+  orgId: string,
+  accepted: readonly string[] = [],
+): Promise<
+  { refusal: SwitchRefusal } | { ranAt: number; acceptedMissing: string[] }
+> {
+  if (accepted.length > MAX_ACCEPTED_MISSING)
+    return { refusal: 'TOO_MANY_ACCEPTED' }
   const org = await db
-    .prepare('SELECT createdAt FROM organization WHERE id = ?1')
+    .prepare(
+      'SELECT createdAt, EXISTS (SELECT 1 FROM member WHERE organizationId = o.id) AS hasMembers FROM organization o WHERE o.id = ?1',
+    )
     .bind(orgId)
-    .first<{ createdAt: number }>()
-  if (!org) return 'Unknown organization'
+    .first<{ createdAt: number; hasMembers: number }>()
+  if (!org) return { refusal: 'UNKNOWN_ORGANIZATION' }
   // Both rows come from one run: the main one for orgs already in drift mode
   // (MEMBER_SOURCE_ORGS), the preflight one for orgs still granting.
-  for (const job of ['identity.member_sync', PREFLIGHT_JOB]) {
-    const row = await memberSyncStatus(db, job)
+  const main = await memberSyncStatus(db)
+  const preflight = await memberSyncStatus(db, PREFLIGHT_JOB)
+  const missing = new Set<string>()
+  for (const row of [main, preflight]) {
     if (!row || Date.now() - row.ran_at > SWITCH_MAX_SYNC_AGE_MS)
-      return 'No member sync in the last two hours'
+      return { refusal: 'NO_RECENT_MEMBER_SYNC' }
     if (row.status !== 'ok' && row.status !== 'drift')
-      return 'The latest member sync failed'
+      return { refusal: 'MEMBER_SYNC_FAILED' }
     // A run lists only drifted orgs, so an org it never saw would read as clean.
     if (!(org.createdAt < row.ran_at))
-      return 'No member sync since this organization was created'
+      return { refusal: 'ORGANIZATION_NOT_SYNCED' }
     let drifted: Partial<MemberSyncDrift>[]
     try {
       drifted = JSON.parse(row.detail ?? '')
       if (!Array.isArray(drifted)) throw new Error('not a list')
     } catch {
-      return 'The latest member sync report cannot be read'
+      return { refusal: 'MEMBER_SYNC_UNREADABLE' }
     }
     const entry = drifted.find((x) => x?.orgId === orgId)
-    // Not `> 0`: a missing count is NaN here, and unknown is not zero.
-    const c = entry?.counts
+    if (!entry) continue
+    // `=== 0`: a missing count is undefined here, and unknown is not zero.
+    const c = entry.counts
+    if (!(c && c.missingInSanity === 0 && c.roleMismatch === 0))
+      return { refusal: 'MEMBER_DRIFT' }
+    const ids = entry.missingInIdentityIds ?? []
     if (
-      entry &&
-      !(c && c.missingInIdentity + c.missingInSanity + c.roleMismatch === 0)
+      !Array.isArray(ids) ||
+      !ids.every((id) => typeof id === 'string' && id.trim()) ||
+      new Set(ids).size !== c.missingInIdentity
     )
-      return 'The latest member sync reported drift for this organization'
+      return { refusal: 'MISSING_ORGANIZERS_UNKNOWN' }
+    for (const id of ids) missing.add(id)
   }
-  return null
+  const acceptedMissing = [...missing].filter((id) => accepted.includes(id))
+  if (acceptedMissing.length !== missing.size)
+    return { refusal: 'MISSING_ORGANIZERS_NOT_ACCEPTED' }
+  // An empty org reports no drift, but nobody could administer it.
+  if (!org.hasMembers) return { refusal: 'NO_MEMBERS' }
+  return { ranAt: main!.ran_at, acceptedMissing }
 }
 
 /** Switch on (after the gate) or off (rollback, always allowed). Audited. */
@@ -139,38 +194,53 @@ export async function setMemberSource(
   orgId: string,
   identity: boolean,
   actorId: string,
-): Promise<string | null> {
-  if (
-    !(await db
-      .prepare('SELECT 1 FROM organization WHERE id = ?1')
-      .bind(orgId)
-      .first())
-  )
-    return 'Unknown organization'
-  if (identity) {
-    const refusal = await switchRefusal(db, orgId)
-    if (refusal) return refusal
-  }
-  const write = identity
-    ? db
-        .prepare(
-          'INSERT INTO member_source (organizationId, switchedAt, switchedBy) VALUES (?1, ?2, ?3) ON CONFLICT DO NOTHING',
-        )
-        .bind(orgId, Date.now(), actorId)
-    : db
-        .prepare('DELETE FROM member_source WHERE organizationId = ?1')
+  accepted?: readonly string[],
+): Promise<SwitchRefusal | null> {
+  const audit =
+    'INSERT INTO audit_event (action, userId, detail) SELECT ?1, ?2, ?3'
+  if (!identity) {
+    if (
+      !(await db
+        .prepare('SELECT 1 FROM organization WHERE id = ?1')
         .bind(orgId)
-  await db.batch([
-    write,
+        .first())
+    )
+      return 'UNKNOWN_ORGANIZATION'
+    await db.batch([
+      db
+        .prepare('DELETE FROM member_source WHERE organizationId = ?1')
+        .bind(orgId),
+      db
+        .prepare(audit)
+        .bind(
+          'member_source.sanity',
+          actorId,
+          JSON.stringify({ actorId, orgId }),
+        ),
+    ])
+    return null
+  }
+  const check = await checkSwitch(db, orgId, accepted)
+  if ('refusal' in check) return check.refusal
+  const { ranAt, acceptedMissing } = check
+  // In the write itself: both reports must still be from the run that was
+  // checked. The hourly sync may have replaced one, and the new one may name
+  // someone nobody accepted.
+  const sameRun = `(SELECT COUNT(*) FROM job_status WHERE job IN ('identity.member_sync', '${PREFLIGHT_JOB}') AND ran_at = ?4) = 2`
+  const [, audited] = await db.batch([
     db
       .prepare(
-        'INSERT INTO audit_event (action, userId, detail) VALUES (?1, ?2, ?3)',
+        `INSERT INTO member_source (organizationId, switchedAt, switchedBy) SELECT ?1, ?2, ?3 WHERE ${sameRun} ON CONFLICT DO NOTHING`,
       )
+      .bind(orgId, Date.now(), actorId, ranAt),
+    db
+      .prepare(`${audit} WHERE ${sameRun}`)
       .bind(
-        identity ? 'member_source.identity' : 'member_source.sanity',
+        'member_source.identity',
         actorId,
-        JSON.stringify({ actorId, orgId }),
+        JSON.stringify({ actorId, orgId, acceptedMissing }),
+        ranAt,
       ),
   ])
-  return null
+  return audited.meta.changes ? null : 'MEMBER_SYNC_CHANGED'
 }

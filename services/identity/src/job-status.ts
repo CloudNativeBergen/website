@@ -1,6 +1,10 @@
 import { createGraphQLError } from 'graphql-yoga'
 import { builder } from './builder'
-import type { JobStatusRow, MemberSyncDrift } from './data/job-status'
+import {
+  SWITCH_REFUSALS,
+  type JobStatusRow,
+  type MemberSyncDrift,
+} from './data/job-status'
 
 const Drift = builder.objectRef<MemberSyncDrift>('MemberSyncDrift').implement({
   fields: (t) => ({
@@ -70,10 +74,15 @@ builder.mutationField('setMemberSource', (t) =>
   t.boolean({
     tag: 'operator',
     description:
-      "Platform operators only (#2101). identity: true makes identity the source of the org's roles: the hourly sync stops granting and the site reads organizers from identity. Refused unless the latest member sync (under two hours old, not failed) reported no access drift for the org. identity: false rolls back. Audited.",
+      "Platform operators only (#2101). identity: true makes identity the source of the org's roles: the hourly sync stops granting and the site reads organizers from identity. Refused unless the latest member sync (under two hours old, not failed) reported no access drift for the org, other than missing organizers named in acceptedMissing, and the org has members in identity. identity: false rolls back and ignores acceptedMissing. Refusals are BAD_USER_INPUT with a reason. Audited.",
     args: {
       orgId: t.arg.id({ required: true }),
       identity: t.arg.boolean({ required: true }),
+      acceptedMissing: t.arg.idList({
+        required: false,
+        description:
+          'Speaker ids of organizers who have no Konf membership yet and lose /admin at the switch. Everyone missing must be named; ids that are not missing are ignored.',
+      }),
     },
     resolve: async (_, a, ctx) => {
       const e = ctx.envelope
@@ -86,10 +95,11 @@ builder.mutationField('setMemberSource', (t) =>
         String(a.orgId),
         a.identity,
         e.userId,
+        a.acceptedMissing?.map(String),
       )
       if (refusal)
-        throw createGraphQLError(refusal, {
-          extensions: { code: 'FAILED_PRECONDITION' },
+        throw createGraphQLError(SWITCH_REFUSALS[refusal], {
+          extensions: { code: 'BAD_USER_INPUT', reason: refusal },
         })
       return true
     },
