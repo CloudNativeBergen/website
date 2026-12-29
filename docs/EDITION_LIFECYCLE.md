@@ -65,24 +65,31 @@ While the edition is a draft, Sanity holds its settings. Once it is live, D1 hol
 4. The conference service publishes the row, and the public API shows the edition.
 5. The site drops its caches for the edition's hosts.
 
-A stop before step 3 leaves the edition a draft. A failure in step 4 or 5 answers `GO_LIVE_INCOMPLETE`: the edition is live, but not finished. In both cases, make the same call again. A repeat on a live edition does not copy from Sanity, so edits made since are kept.
+A stop before step 3 leaves the edition a draft, but the site may already have moved the short address to it. A failure in step 4 or 5 answers `GO_LIVE_INCOMPLETE`: the edition is live, but not finished. In both cases, make the same call again, and do not leave it half done: until the call succeeds, the site and the API can disagree about the short address. A repeat on a live edition does not copy from Sanity, so edits made since are kept.
 
 The answer's `bindingMismatch` names the ticketing settings that differ between Sanity and D1. They are never copied and never stop the go-live. Show them to whoever published. Null means they could not be compared.
 
+Reopening a cancelled or archived edition skips step 1. The plan is checked before the first write, on the ticketing settings in both D1 and Sanity. Step 4 checks it again, so `PLAN_REQUIRED` on an edition that is already live means that it is live but not published. Upgrade the plan and go live again.
+
+**Setting `draft` again** takes the conference row down first and changes the lifecycle second. The edition then disappears from the public API. If either step fails the answer is `DRAFT_INCOMPLETE`: the change is not finished, and the edition may or may not be public. Set `draft` again to finish, or go live to publish it. `draft` on an edition that is already a draft takes the row down again. Do not set `draft` and `live` on the same edition at the same time. If that happens, repeat the one you want.
+
 **There is no supported undo.** `repointAlias` changes D1 only, so moving the short address back also needs a manual edit in Sanity.
+
+To roll back the Workers, follow the order in [api/README.md](../api/README.md#rolling-back).
 
 Refusals are `BAD_USER_INPUT` with a `reason`:
 
-| Reason                      | When                                                                                                    |
-| --------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `API_READ_WITHOUT_D1_WRITE` | A draft with `api_read` on and `d1_write` off goes live. Later saves would not reach the public API.    |
-| `LAST_ADDRESS`              | The short address is the only address of the edition that has it.                                       |
-| `EDITION_CHANGED`           | The edition, its flags or the short address changed during the call. Try again.                         |
-| `GO_LIVE_INCOMPLETE`        | The edition is live, but publishing the row or refreshing the site failed. Go live again.               |
-| `D1_WRITE_ON`               | `draft` on an edition with `d1_write` on.                                                               |
-| `HOLDS_SHORT_ADDRESS`       | `draft` on the edition that holds the short address.                                                    |
-| `ONLY_LIVE_EDITION`         | `draft` on the organization's only live edition.                                                        |
-| `EDITION_IS_DRAFT`          | An operator calls `updateConference` on a draft. Going live would replace the edit with Sanity's value. |
+| Reason                      | When                                                                                                                              |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `API_READ_WITHOUT_D1_WRITE` | A draft with `api_read` on and `d1_write` off goes live, or is cancelled or archived. Later saves would not reach the public API. |
+| `LAST_ADDRESS`              | The short address is the only address of the edition that has it.                                                                 |
+| `EDITION_CHANGED`           | The edition, its flags or the short address changed during the call. Try again.                                                   |
+| `GO_LIVE_INCOMPLETE`        | The edition is live, but publishing the row or refreshing the site failed. Go live again.                                         |
+| `DRAFT_INCOMPLETE`          | The change to `draft` did not finish. Set `draft` again, or go live.                                                              |
+| `D1_WRITE_ON`               | `draft` on an edition with `d1_write` on.                                                                                         |
+| `HOLDS_SHORT_ADDRESS`       | `draft` on the edition that holds the short address.                                                                              |
+| `ONLY_LIVE_EDITION`         | `draft` on the organization's only live edition.                                                                                  |
+| `EDITION_IS_DRAFT`          | An operator calls `updateConference` on a draft. Going live would replace the edit with Sanity's value.                           |
 
 A draft that is set to `cancelled` or `archived` has its settings copied first too, because D1 holds them from then on.
 

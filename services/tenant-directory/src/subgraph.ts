@@ -972,7 +972,7 @@ builder.mutationType({
       type: ConferenceEdition,
       nullable: true,
       description:
-        "Sets the request's Conference lifecycle. `cancelled` or `archived` set the homepage override; null clears it (back to `live`; a draft stays draft) and does nothing on a `live` edition: after GO_LIVE_INCOMPLETE, send `live`. `draft` unpublishes and `live` publishes. Going live also moves the organization's short address (`<org>.konf.run`) to this Conference, unless a later edition has it. Org owner or admin, or an operator acting for the org (#1997). `draft` is refused for the edition that holds the short address, for the only live edition, and once `d1_write` is on (#2308).",
+        "Sets the request's Conference lifecycle. `cancelled` or `archived` set the homepage override; null clears it (back to `live`; a draft stays draft) and does nothing on a `live` edition: after GO_LIVE_INCOMPLETE, send `live`. `draft` unpublishes (after DRAFT_INCOMPLETE, send `draft` again) and `live` publishes. Going live also moves the organization's short address (`<org>.konf.run`) to this Conference, unless a later edition has it. Org owner or admin, or an operator acting for the org (#1997). `draft` is refused for the edition that holds the short address, for the only live edition, and once `d1_write` is on (#2308).",
       args: {
         status: t.arg({ type: LifecycleOverride }),
         conferenceId: t.arg.id({

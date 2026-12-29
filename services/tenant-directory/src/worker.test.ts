@@ -64,6 +64,8 @@ const prepareEdition: EditionsRpc['prepareEdition'] = async () => ({
   bindingMismatch: ['titoEventSlug'],
 })
 const setPublished: EditionsRpc['setPublished'] = async () => {}
+const requirePublishPlan: EditionsRpc['requirePublishPlan'] = async () => {}
+const unpublishRow: EditionsRpc['unpublish'] = async () => {}
 const bindingMismatch: EditionsRpc['bindingMismatch'] = async () => [
   'checkinEventId',
 ]
@@ -72,6 +74,8 @@ const editionsRpc = {
   deleteEdition: vi.fn(deleteEdition),
   prepareEdition: vi.fn(prepareEdition),
   setPublished: vi.fn(setPublished),
+  requirePublishPlan: vi.fn(requirePublishPlan),
+  unpublish: vi.fn(unpublishRow),
   bindingMismatch: vi.fn(bindingMismatch),
 }
 vi.mock('./data/cloudflare', () => ({ cloudflareHostnames: () => hostnames }))
@@ -483,6 +487,10 @@ beforeEach(() => {
   editionsRpc.deleteEdition.mockReset().mockImplementation(deleteEdition)
   editionsRpc.prepareEdition.mockReset().mockImplementation(prepareEdition)
   editionsRpc.setPublished.mockReset().mockImplementation(setPublished)
+  editionsRpc.requirePublishPlan
+    .mockReset()
+    .mockImplementation(requirePublishPlan)
+  editionsRpc.unpublish.mockReset().mockImplementation(unpublishRow)
   editionsRpc.bindingMismatch.mockReset().mockImplementation(bindingMismatch)
 })
 
@@ -1905,6 +1913,55 @@ describe('going live moves the short address (#2119)', () => {
       expect((await byId(NEXT)).body.errors).toBeUndefined()
     })
 
+    it.each(['cancelled', 'archived'])(
+      'refuses api_read without d1_write on a draft that is %s too',
+      async (s) => {
+        flag(NEXT, 'api_read')
+        const { body } = await set(NEXT, s)
+        expect(body.errors[0].extensions.reason).toBe(
+          'API_READ_WITHOUT_D1_WRITE',
+        )
+        expect(editionsRpc.prepareEdition).not.toHaveBeenCalled()
+        expect(lifecycle(NEXT)).toBe('draft')
+        flag(NEXT, 'd1_write')
+        expect((await set(NEXT, s)).body.errors).toBeUndefined()
+        expect(lifecycle(NEXT)).toBe(s)
+      },
+    )
+
+    it('an edition that was live is cancelled and reopened with any flags', async () => {
+      flag(first, 'api_read')
+      for (const [s, want] of [
+        ['cancelled', 'cancelled'],
+        [null, 'live'],
+        ['archived', 'archived'],
+        ['live', 'live'],
+      ]) {
+        expect((await set(first, s)).body.errors).toBeUndefined()
+        expect(lifecycle(first)).toBe(want)
+      }
+    })
+
+    it('reopening asks for the plan before any write', async () => {
+      await set(NEXT, 'cancelled')
+      site.operators.length = 0
+      editionsRpc.requirePublishPlan.mockRejectedValueOnce(
+        Object.assign(new Error('needs a plan'), {
+          extensions: { code: 'BAD_USER_INPUT', reason: 'PLAN_REQUIRED' },
+        }),
+      )
+      const { body } = await set(NEXT, null)
+      expect(body.errors[0].extensions.reason).toBe('PLAN_REQUIRED')
+      expect(editionsRpc.requirePublishPlan).toHaveBeenCalledWith(
+        'organization.acme',
+        NEXT,
+        'free',
+      )
+      expect(lifecycle(NEXT)).toBe('cancelled')
+      expect(alias()).toEqual([first, first])
+      expect(site.operators).toEqual([])
+    })
+
     it("answers the same for another org's id as for no such id", async () => {
       const other = conferenceOf((await provision('bravo', 'k2')).id)
       const [foreign, unknown] = [await byId(other), await byId('nope')]
@@ -1999,8 +2056,70 @@ describe('going live moves the short address (#2119)', () => {
             .run(first, HOST)
         return prepare(sql)
       }
-      expect(await refusal(first)).toBe('EDITION_CHANGED')
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      expect(await refusal(first)).toBe('DRAFT_INCOMPLETE')
       expect(lifecycle(first)).toBe('live')
+    })
+
+    it('an edition that becomes the only live one in the same moment', async () => {
+      await set(NEXT, 'live')
+      editionsRpc.unpublish.mockImplementationOnce(
+        async () =>
+          void sqlite
+            .prepare(
+              "UPDATE conferences SET lifecycle = 'cancelled' WHERE id = ?",
+            )
+            .run(NEXT),
+      )
+      expect(await refusal(first)).toBe('DRAFT_INCOMPLETE')
+      expect(lifecycle(first)).toBe('live')
+    })
+
+    it('a refusal comes before the row is taken down', async () => {
+      expect(await refusal(first)).toBe('HOLDS_SHORT_ADDRESS')
+      sqlite.prepare('DELETE FROM domains WHERE hostname = ?').run(HOST)
+      expect(await refusal(first)).toBe('ONLY_LIVE_EDITION')
+      expect(editionsRpc.unpublish).not.toHaveBeenCalled()
+    })
+
+    it.each([null, 'cancelled', 'archived'])(
+      'takes the row down first; a stop leaves the edition as it was (%s)',
+      async (s) => {
+        vi.spyOn(console, 'error').mockImplementation(() => {})
+        await set(NEXT, 'live')
+        if (s) await set(first, s)
+        const before = lifecycle(first)
+        const seen: unknown[] = []
+        editionsRpc.unpublish.mockImplementation(async (org, id) => {
+          seen.push([org, id, lifecycle(first)])
+          if (seen.length === 1) throw new Error('down')
+        })
+        expect(await refusal(first)).toBe('DRAFT_INCOMPLETE')
+        expect(lifecycle(first)).toBe(before)
+        expect(await refusal(first)).toBeUndefined()
+        expect(lifecycle(first)).toBe('draft')
+        const call = ['organization.acme', first, before]
+        expect(seen).toEqual([call, call])
+      },
+    )
+
+    it('draft on a draft takes the row down again, and reports a failure', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      editionsRpc.unpublish.mockRejectedValueOnce(new Error('down'))
+      expect(await refusal(NEXT)).toBe('DRAFT_INCOMPLETE')
+      expect(await refusal(NEXT)).toBeUndefined()
+      expect(editionsRpc.unpublish).toHaveBeenCalledTimes(2)
+    })
+
+    it('draft on a draft that goes live in the same moment is not "done"', async () => {
+      editionsRpc.unpublish.mockImplementationOnce(
+        async () =>
+          void sqlite
+            .prepare("UPDATE conferences SET lifecycle = 'live' WHERE id = ?")
+            .run(NEXT),
+      )
+      expect(await refusal(NEXT)).toBe('DRAFT_INCOMPLETE')
+      expect(lifecycle(NEXT)).toBe('live')
     })
 
     it('an edition with d1_write on', async () => {
@@ -2012,7 +2131,13 @@ describe('going live moves the short address (#2119)', () => {
       expect(lifecycle(first)).toBe('live')
     })
 
-    it('a draft stays a draft without a refusal', async () => {
+    it('a draft stays a draft without a refusal, with d1_write and the short address too', async () => {
+      sqlite
+        .prepare('UPDATE conferences SET d1_write = 1 WHERE id = ?')
+        .run(NEXT)
+      sqlite
+        .prepare('UPDATE domains SET conference_id = ? WHERE hostname = ?')
+        .run(NEXT, HOST)
       const { body } = await set(NEXT, 'draft')
       expect(body.errors).toBeUndefined()
       expect(body.data.setConferenceLifecycle.lifecycleStatus).toBe('draft')

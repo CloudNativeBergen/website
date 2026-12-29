@@ -1,7 +1,7 @@
 // Taking a draft edition live (#2308): the conference Worker's two steps,
-// called by tenant-directory over the Editions entrypoint. While an edition is
-// a draft, Sanity holds the truth; once live, D1 does. Both steps are safe to
-// repeat. The copied row holds Slack invite URLs: never log it, return it or
+// called by tenant-directory over the Editions entrypoint, and the way back.
+// While an edition is a draft, Sanity holds the truth; once live, D1 does. Every
+// step is safe to repeat. The copied row holds Slack invite URLs: never log it, return it or
 // let it reach an error.
 import { and, eq, getTableColumns, sql } from 'drizzle-orm'
 import { planAllows, requirePlan, sellsTickets } from '@runkonf/tenancy'
@@ -119,6 +119,20 @@ export async function bindingMismatch(
   return differing(await fromSanity(env, orgId, conferenceId), row)
 }
 
+/** Refuses a plan that cannot publish what Sanity says the edition sells. */
+export async function requirePublishPlan(
+  env: ScheduledEnv,
+  orgId: string,
+  conferenceId: string,
+  plan: unknown,
+): Promise<void> {
+  if (
+    !planAllows(plan, GATE) &&
+    sellsTickets(await fromSanity(env, orgId, conferenceId))
+  )
+    requirePlan(plan, GATE)
+}
+
 /**
  * Publishes the row: the last step, once the directory says `live`. The plan
  * gate runs on a repeat too, and also sees a binding only Sanity has.
@@ -130,12 +144,8 @@ export async function setPublished(
   plan: unknown,
 ): Promise<void> {
   const row = await stored(env, orgId, conferenceId)
-  if (
-    !planAllows(plan, GATE) &&
-    (sellsTickets(row) ||
-      sellsTickets(await fromSanity(env, orgId, conferenceId)))
-  )
-    requirePlan(plan, GATE)
+  if (sellsTickets(row)) requirePlan(plan, GATE)
+  await requirePublishPlan(env, orgId, conferenceId, plan)
   if (row.published) return
   const written = await rawDb(env.DB)
     .update(conferences)
@@ -144,4 +154,19 @@ export async function setPublished(
     .returning({ id: conferences.conferenceId })
   if (!written.length)
     throw new Error(`conference ${conferenceId} not found in this org`)
+}
+
+/**
+ * Takes the row down, before the directory says `draft`. An edition without a
+ * row, or already unpublished, is left as it is.
+ */
+export async function unpublish(
+  env: ScheduledEnv,
+  orgId: string,
+  conferenceId: string,
+): Promise<void> {
+  await rawDb(env.DB)
+    .update(conferences)
+    .set({ published: false, updatedAt: new Date().toISOString() })
+    .where(and(rowOf(orgId, conferenceId), eq(conferences.published, true)))
 }

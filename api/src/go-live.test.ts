@@ -76,7 +76,10 @@ const names = Object.keys(SUBGRAPHS)
 let mf: Miniflare
 let env: Env
 let dbs: { identity: D1Database; directory: D1Database; conference: D1Database }
-let editions: Record<'prepareEdition' | 'setPublished', () => Promise<unknown>>
+let editions: Record<
+  'prepareEdition' | 'setPublished' | 'unpublish',
+  (...args: string[]) => Promise<unknown>
+>
 /** The website: each call's body, and one failure to inject. */
 const site = {
   calls: [] as Record<string, unknown>[],
@@ -519,6 +522,71 @@ describe('taking a draft edition live (#2308)', () => {
     expect(await state()).toMatchObject({ lifecycle: 'live', short: DRAFT })
     expect(await shown(H27)).toMatchObject({ title: 'edited while live' })
   })
+
+  it.each(['before the row is taken down', 'after it'])(
+    'back to draft, stopped %s: never listed as a draft, and going live publishes it again',
+    async (when) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      await role('admin', 1)
+      await goLive(as.member())
+      const d1Write = (on: number) =>
+        dbs.directory
+          .prepare('UPDATE conferences SET d1_write = ? WHERE id = ?')
+          .bind(on, LIVE)
+          .run()
+      await d1Write(0)
+      const listed = async () => {
+        const out = await run(
+          '{ conferenceEditions { id } }',
+          as.anonymous(SHORT),
+        )
+        return (out.data!.conferenceEditions as { id: string }[]).map(
+          (e) => e.id,
+        )
+      }
+      const lifecycle = () =>
+        dbs.directory
+          .prepare('SELECT lifecycle FROM conferences WHERE id = ?')
+          .bind(LIVE)
+          .first('lifecycle')
+      const back = () =>
+        run(
+          'mutation { setConferenceLifecycle(status: draft) { lifecycleStatus } }',
+          { ...as.operator(LIVE), [OPERATOR_TENANT_HEADER]: SHORT },
+        )
+      expect(await listed()).toEqual([DRAFT, LIVE])
+
+      const real = editions.unpublish.bind(editions)
+      vi.spyOn(editions, 'unpublish').mockImplementationOnce(
+        async (...args) => {
+          if (when === 'after it') await real(...args)
+          throw new Error('stopped')
+        },
+      )
+      expect((await back()).errors![0].extensions.reason).toBe(
+        'DRAFT_INCOMPLETE',
+      )
+      expect(await lifecycle()).toBe('live')
+      expect(await listed()).toEqual(
+        when === 'after it' ? [DRAFT] : [DRAFT, LIVE],
+      )
+
+      expect(await back()).toEqual({
+        data: { setConferenceLifecycle: { lifecycleStatus: 'draft' } },
+      })
+      expect(await lifecycle()).toBe('draft')
+      expect(await listed()).toEqual([DRAFT])
+
+      await d1Write(1)
+      const again = await goLive(
+        { ...as.operator(), [OPERATOR_TENANT_HEADER]: SHORT },
+        LIVE,
+      )
+      expect(again.errors).toBeUndefined()
+      expect(await listed()).toEqual([DRAFT, LIVE])
+      expect(await shown(H26)).toMatchObject({ id: LIVE })
+    },
+  )
 
   it('an operator cannot save settings on a draft, only once it is live', async () => {
     await role('admin', 1)

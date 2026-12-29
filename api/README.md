@@ -80,6 +80,19 @@ pnpm --filter @runkonf/api build      # compose, then wrangler deploy --dry-run 
 Run `pnpm compose` first, then deploy with `npx wrangler deploy --env preview` or `--env production` from
 `api/`.
 
+### Rolling back
+
+The gateway asks the subgraphs for fields, and tenant-directory calls
+konf-conference. Roll back the caller first, in the opposite order of a deploy:
+
+1. The gateway (`konf-api`).
+2. `konf-tenant-directory`.
+3. `konf-conference`.
+
+The gateway reads `lifecycle` when it looks up a tenant (#2308). A
+tenant-directory from before that field fails every lookup, so never roll it
+back while the newer gateway runs.
+
 ## Environments
 
 | Env          | Worker             | Host                           |

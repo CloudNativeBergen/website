@@ -711,6 +711,7 @@ describe('gateway', () => {
       'EDITION_CHANGED',
       'EDITION_IS_DRAFT',
       'GO_LIVE_INCOMPLETE',
+      'DRAFT_INCOMPLETE',
     ])('passes the lifecycle reason %s (#2308)', (reason) => {
       const masked = maskError(
         subgraphError('BAD_USER_INPUT', 'why', { reason }),

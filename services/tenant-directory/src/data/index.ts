@@ -105,6 +105,14 @@ export interface DataEnv extends CloudflareEnv {
       lifecycle: string,
       plan: unknown,
     ): Promise<{ bindingMismatch: string[] }>
+    /** Reopening: refuses a plan that cannot publish the edition. */
+    requirePublishPlan(
+      orgId: string,
+      conferenceId: string,
+      plan: unknown,
+    ): Promise<void>
+    /** Becoming a draft again. Idempotent, also without a row. */
+    unpublish(orgId: string, conferenceId: string): Promise<void>
     /** Going live, once the lifecycle here is `live`. */
     setPublished(
       orgId: string,
@@ -201,6 +209,7 @@ type Reason =
   | 'API_READ_WITHOUT_D1_WRITE'
   | 'EDITION_CHANGED'
   | 'GO_LIVE_INCOMPLETE'
+  | 'DRAFT_INCOMPLETE'
 const refuse = (reason: Reason, message: string, field?: string) =>
   createGraphQLError(message, {
     extensions: { code: 'BAD_USER_INPUT', reason, ...(field && { field }) },
@@ -759,6 +768,10 @@ export function createData(
      * later has it) and the lifecycle here, publish the row, then drop the
      * site's caches. Each step repeats safely, so calling again after a
      * failure finishes the rest.
+     *
+     * Becoming a draft takes the row down first, so a stop leaves an edition
+     * that is live but not public. Setting `draft` again finishes it, also on
+     * an edition that is a draft already.
      */
     async setLifecycle(
       orgId: string,
@@ -782,7 +795,8 @@ export function createData(
       const next =
         status ??
         (['draft', 'live'].includes(conf.lifecycle) ? conf.lifecycle : 'live')
-      if (next === conf.lifecycle && status !== 'live') return conf
+      if (next === conf.lifecycle && status !== 'live' && status !== 'draft')
+        return conf
 
       // Every write below holds only while what was checked here still does.
       const unchanged = and(
@@ -800,36 +814,63 @@ export function createData(
       const changed = () =>
         refuse('EDITION_CHANGED', 'the edition changed meanwhile; try again')
 
+      // D1 holds the settings of every edition that is no longer a draft.
+      if (wasDraft && next !== 'draft' && conf.apiRead && !conf.d1Write)
+        throw refuse(
+          'API_READ_WITHOUT_D1_WRITE',
+          'this edition reads its settings from the new database but does not save them there; a platform operator must turn on d1_write first',
+        )
+
       if (next === 'draft') {
-        if (conf.d1Write)
+        if (!wasDraft && conf.d1Write)
           throw refuse(
             'D1_WRITE_ON',
             'this edition saves its settings in the new database, so it cannot become a draft again',
           )
-        if (alias?.conferenceId === id)
+        if (!wasDraft && alias?.conferenceId === id)
           throw refuse(
             'HOLDS_SHORT_ADDRESS',
             `this edition holds the short address ${alias.hostname}; take another edition live first`,
           )
-        const otherLive = sql`EXISTS (SELECT 1 FROM conferences o WHERE o.org_id = ${orgId} AND o.id <> ${id} AND o.lifecycle = 'live')`
-        const [row] = await set(
-          sql`NOT EXISTS (SELECT 1 FROM domains d WHERE d.conference_id = ${id} AND d.kind = 'platform-alias')`,
-          ...(conf.lifecycle === 'live' ? [otherLive] : []),
+        const wasLive = conf.lifecycle === 'live'
+        if (
+          wasLive &&
+          !(await db.query.conferences.findFirst({
+            where: and(
+              eq(conferences.orgId, orgId),
+              ne(conferences.id, id),
+              eq(conferences.lifecycle, 'live'),
+            ),
+          }))
         )
-        if (row) return row
-        const live = await db.query.conferences.findFirst({
-          where: and(
-            eq(conferences.orgId, orgId),
-            ne(conferences.id, id),
-            eq(conferences.lifecycle, 'live'),
-          ),
-        })
-        if (conf.lifecycle === 'live' && !live)
           throw refuse(
             'ONLY_LIVE_EDITION',
             "this is the organization's only live edition; take another edition live first",
           )
-        throw changed()
+        // Checked again at the write; a draft that stays one needs neither.
+        const still = [
+          ...(wasDraft
+            ? []
+            : [
+                sql`NOT EXISTS (SELECT 1 FROM domains d WHERE d.conference_id = ${id} AND d.kind = 'platform-alias')`,
+              ]),
+          ...(wasLive
+            ? [
+                sql`EXISTS (SELECT 1 FROM conferences o WHERE o.org_id = ${orgId} AND o.id <> ${id} AND o.lifecycle = 'live')`,
+              ]
+            : []),
+        ]
+        try {
+          await env.EDITIONS.unpublish(orgId, id)
+          const [row] = await set(...still)
+          if (row) return row
+        } catch (error) {
+          console.error(`[tenant-directory] draft of ${id} stopped`, error)
+        }
+        throw refuse(
+          'DRAFT_INCOMPLETE',
+          'the change to draft did not finish, and the edition may or may not be public now; set it to draft again, or go live to publish it',
+        )
       }
 
       if (next !== 'live') {
@@ -845,11 +886,8 @@ export function createData(
 
       // Before any write: without the site, going live cannot be finished.
       const site = siteUrl()
-      if (wasDraft && conf.apiRead && !conf.d1Write)
-        throw refuse(
-          'API_READ_WITHOUT_D1_WRITE',
-          'this edition reads its settings from the new database but does not save them there; a platform operator must turn on d1_write first',
-        )
+      if (!wasDraft && conf.lifecycle !== 'live')
+        await editions(env.EDITIONS.requirePublishPlan(orgId, id, plan))
       const prepared = wasDraft
         ? await editions(
             env.EDITIONS.prepareEdition(orgId, id, conf.lifecycle, plan),

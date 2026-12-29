@@ -2,7 +2,13 @@
 // services/program binds to (programDate is D1-owned, #2023).
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { createData, isTicketed } from './data'
-import { bindingMismatch, prepareEdition, setPublished } from './data/go-live'
+import {
+  bindingMismatch,
+  prepareEdition,
+  requirePublishPlan,
+  setPublished,
+  unpublish,
+} from './data/go-live'
 import worker, { type WorkerEnv } from './worker'
 
 export class ProgramDate extends WorkerEntrypoint<WorkerEnv> {
@@ -137,11 +143,21 @@ export class Editions extends WorkerEntrypoint<WorkerEnv> {
   }
 
   /**
-   * Going live, last step: once the directory says `live`. Publishes only;
-   * nothing here takes an edition down again.
+   * Reopening a cancelled or archived edition, before the directory changes:
+   * the plan check setPublished repeats, on what Sanity says.
    */
+  requirePublishPlan(orgId: string, conferenceId: string, plan: unknown) {
+    return requirePublishPlan(this.env, orgId, conferenceId, plan)
+  }
+
+  /** Going live, last step: once the directory says `live`. */
   setPublished(orgId: string, conferenceId: string, plan: unknown) {
     return setPublished(this.env, orgId, conferenceId, plan)
+  }
+
+  /** Becoming a draft again, before the directory says so. Idempotent. */
+  unpublish(orgId: string, conferenceId: string) {
+    return unpublish(this.env, orgId, conferenceId)
   }
 
   /** The vendor binding fields where Sanity and D1 differ. Read-only. */

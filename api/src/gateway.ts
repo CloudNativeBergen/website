@@ -242,6 +242,7 @@ export const INPUT_REASONS: ReadonlySet<string> = new Set([
   'EDITION_CHANGED',
   'EDITION_IS_DRAFT',
   'GO_LIVE_INCOMPLETE',
+  'DRAFT_INCOMPLETE',
 ])
 
 /** Plans a PLAN_REQUIRED refusal may name in `requiredPlan`. */

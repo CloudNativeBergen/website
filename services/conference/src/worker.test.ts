@@ -1513,7 +1513,12 @@ describe('Editions entrypoint (provisioned editions)', () => {
   it('is bound by tenant-directory only; ProgramDate has no write methods', async () => {
     const { ProgramDate } = await import('./index')
     const methods = Object.getOwnPropertyNames(ProgramDate.prototype)
-    for (const m of ['createEdition', 'prepareEdition', 'setPublished'])
+    for (const m of [
+      'createEdition',
+      'prepareEdition',
+      'setPublished',
+      'unpublish',
+    ])
       expect(methods).not.toContain(m)
     const services = new URL('../../', import.meta.url)
     const binders = readdirSync(services).filter((d) => {
@@ -1932,6 +1937,20 @@ describe('Editions going live (#2308)', () => {
       },
     )
 
+    it('reopening is refused for an event bound only in Sanity, writing nothing', async () => {
+      inSanity()
+      const before = row()
+      const check = async (plan: string) =>
+        (await rpc()).requirePublishPlan('org-a', ID, plan)
+      await expect(check('free')).rejects.toMatchObject(planRequired)
+      sanityFetch.mockClear()
+      await check('basic')
+      expect(sanityFetch).not.toHaveBeenCalled()
+      sanityFetch.mockResolvedValue([doc])
+      await check('free')
+      expect(row()).toEqual(before)
+    })
+
     it.each([
       ['Sanity', inSanity],
       ['D1', inD1],
@@ -1962,6 +1981,35 @@ describe('Editions going live (#2308)', () => {
     const before = row()
     await publish()
     expect(row()).toEqual(before)
+  })
+
+  it('unpublish takes down that row only, repeatably, and going live publishes it again', async () => {
+    const unpublish = async (org = 'org-a', id = ID) =>
+      (await rpc()).unpublish(org, id)
+    await prepare()
+    await publish()
+    const listed = async () =>
+      (
+        await gql(tenant('org-a', 'conf-a'), '{ conferenceEditions { id } }')
+      ).body.data.conferenceEditions.map((e: { id: string }) => e.id)
+    set("visibility = 'live'")
+    expect(await listed()).toContain(ID)
+    await unpublish('org-b')
+    expect(row().published).toBe(1)
+
+    await unpublish()
+    expect(row()).toMatchObject({ published: 0, title: 'A 2027 final' })
+    expect(await listed()).toEqual(['conf-a'])
+    expect(row('conf-b').published).toBe(1)
+    const before = row()
+    await unpublish()
+    expect(row()).toEqual(before)
+    // An edition without a row has nothing to take down.
+    await expect(unpublish('org-a', 'conf-none')).resolves.toBeUndefined()
+
+    await prepare()
+    await publish()
+    expect(row().published).toBe(1)
   })
 
   it("neither step touches the org's other draft", async () => {
