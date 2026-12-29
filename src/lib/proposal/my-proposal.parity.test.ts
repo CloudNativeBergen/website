@@ -18,6 +18,10 @@ const h = vi.hoisted(() => ({
   apiCalls: 0,
   apiFails: false,
   hasIdentityToken: true,
+  // A fresh cookie per test: the identity match is memoised per token.
+  cookie: 0,
+  identityUser: { email: 'ada@example.com', emailVerified: true },
+  identityAccounts: [{ providerId: 'github', accountId: '1' }],
   tokenSpeaker: 'sp_me',
   origins: [] as string[],
 }))
@@ -43,7 +47,7 @@ vi.mock('next/headers', () => ({
   cookies: async () => ({
     get: (name: string) =>
       name === IDENTITY_SESSION_COOKIE && h.hasIdentityToken
-        ? { value: 'test-session-cookie' }
+        ? { value: `session-${h.cookie}` }
         : undefined,
   }),
 }))
@@ -119,6 +123,7 @@ const DATASET = [
     _id: 'sp_me',
     _type: 'speaker',
     name: 'Ada Lovelace',
+    providers: ['github:1'],
     email: 'ada@example.com',
     title: 'Engineer',
     bio: 'Ada bio',
@@ -138,6 +143,7 @@ const DATASET = [
     _id: 'sp_co',
     _type: 'speaker',
     name: 'Grace Hopper',
+    providers: ['github:2'],
     email: 'grace@example.com',
     title: 'Admiral',
     bio: 'Grace PRIVATE bio',
@@ -271,6 +277,10 @@ vi.stubGlobal('fetch', async (input: unknown, init?: RequestInit) => {
     if (!h.hasIdentityToken) return new Response(null, { status: 401 })
     return Response.json({ token: 'test-jwt-token' })
   }
+  if (req.url.includes('/api/auth/get-session'))
+    return Response.json({ session: {}, user: h.identityUser })
+  if (req.url.includes('/api/auth/list-accounts'))
+    return Response.json(h.identityAccounts)
   h.apiCalls++
   if (h.apiFails) return new Response('down', { status: 502 })
   const host = new URL(req.headers.get('origin')!).host
@@ -316,6 +326,9 @@ beforeEach(() => {
   h.apiCalls = 0
   h.apiFails = false
   h.hasIdentityToken = true
+  h.cookie++
+  h.identityUser = { email: 'ada@example.com', emailVerified: true }
+  h.identityAccounts = [{ providerId: 'github', accountId: '1' }]
   h.tokenSpeaker = 'sp_me'
   h.origins = []
   delete process.env.KONF_API_DISABLED
@@ -390,6 +403,13 @@ function consumed(p: ProposalExisting, me = 'sp_me') {
       lastRemindedAt: i.lastRemindedAt ?? undefined,
     })),
   }
+}
+
+/** The identity cookie is Grace's (sp_co) while the site session is Ada's. */
+function identityIsGrace() {
+  h.identityUser = { email: 'grace@example.com', emailVerified: true }
+  h.identityAccounts = [{ providerId: 'github', accountId: '2' }]
+  h.tokenSpeaker = 'sp_co'
 }
 
 const sanityRead = async (id: string, speakerId = 'sp_me') => {
@@ -533,5 +553,31 @@ describe('proposal detail through the API per host (#2135)', () => {
     const r = await getMyProposal({ id: 'talk_other', speakerId: 'sp_me' })
     expect(r.proposal).toBeFalsy()
     expect(await sanityRead('talk_other')).toBeFalsy()
+  })
+
+  it("a mismatched identity session never gives the other user's view (#2156)", async () => {
+    const sanity = await sanityRead('talk_b')
+    identityIsGrace()
+    // Control: both speak on talk_b, so the API would answer, as Grace: her
+    // own profile in full and Ada's reduced to a co-speaker's.
+    const asGrace = await fetchMyProposal('b.example', 'talk_b', 'jwt')
+    expect(JSON.stringify(asGrace)).toContain('Grace PRIVATE bio')
+    expect(JSON.stringify(asGrace)).not.toContain('Ada bio')
+    h.apiCalls = 0
+
+    const { proposal } = await getMyProposal({
+      id: 'talk_b',
+      speakerId: 'sp_me',
+    })
+    expect(JSON.stringify(proposal)).toContain('Ada bio')
+    expect(proposal).toEqual(sanity)
+    expect(h.apiCalls).toBe(0)
+  })
+
+  it("the other user's own proposal is not served to a mismatched session", async () => {
+    identityIsGrace()
+    const r = await getMyProposal({ id: 'talk_other', speakerId: 'sp_me' })
+    expect(JSON.stringify(r)).not.toContain('Other Speaker Talk')
+    expect(h.apiCalls).toBe(0)
   })
 })
