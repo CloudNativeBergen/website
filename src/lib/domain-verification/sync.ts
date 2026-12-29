@@ -12,11 +12,7 @@
 import { normalizeDomain } from '@/lib/conference/domains'
 import { isDevOnlyHost, isWildcardEntry } from './challenge'
 import { isPlatformZoneHost } from './platform'
-import {
-  ensureDomainVerification,
-  getDomainVerification,
-  revokeDomainVerification,
-} from './sanity'
+import { ensureDomainVerification, revokeDomainVerification } from './sanity'
 import { readConferenceDomainVerifications } from './source'
 import { workshopSignInStanding } from './sign-in-standing'
 import {
@@ -77,6 +73,10 @@ export async function syncDomainVerifications(
  * blocks the rightful tenant from ever being given that hostname. Rejecting the
  * payload keeps the claim itself from being made.
  *
+ * Reads this conference's own records through `./source`, live: the per-host
+ * read is cached, and a stale hit would pass an allocation that has moved. A
+ * failed read throws, so an outage refuses the save instead of guessing.
+ *
  * Hosts outside the platform zone are never returned: custom domains are none of
  * this function's business and keep proving themselves by DNS-TXT.
  */
@@ -84,26 +84,26 @@ export async function findUnallocatedPlatformDomains(
   conferenceId: string,
   domains: readonly string[],
 ): Promise<string[]> {
+  // A port or trailing dot does not take a host out of the zone. No allocation
+  // is ever spelled that way, so such an entry is refused below.
   const inZone = domains
     .map(normalizeDomain)
-    .filter(Boolean)
-    .filter((hostname) => isPlatformZoneHost(hostname))
+    .filter((entry) => isPlatformZoneHost(entry.replace(/\.?(:\d+)?$/, '')))
   if (inZone.length === 0) return []
 
-  const verdicts = await Promise.all(
-    inZone.map(async (hostname) => {
-      const record = await getDomainVerification(hostname)
-      // The allocation is the record the PLATFORM wrote, naming this conference.
-      // A `dns-txt` record — however verified — is not an allocation, and one
-      // naming another conference is emphatically not.
-      const allocated =
-        record !== null &&
-        record.method === 'platform-owned' &&
-        record.conferenceId === conferenceId
-      return allocated ? null : hostname
-    }),
+  // The allocation is the record the PLATFORM wrote, naming this conference.
+  // A `dns-txt` record — however verified — is not an allocation, and one
+  // naming another conference is emphatically not.
+  const allocated = new Set(
+    (await readConferenceDomainVerifications(conferenceId))
+      .filter(
+        (record) =>
+          record.method === 'platform-owned' &&
+          record.conferenceId === conferenceId,
+      )
+      .map((record) => normalizeDomain(record.hostname)),
   )
-  return verdicts.filter((hostname): hostname is string => hostname !== null)
+  return inZone.filter((hostname) => !allocated.has(hostname))
 }
 
 /**

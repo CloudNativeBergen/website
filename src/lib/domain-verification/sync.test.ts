@@ -16,14 +16,21 @@ const revokeDomainVerification = vi.fn(async () => {})
 
 vi.mock('./sanity', () => ({
   ensureDomainVerification,
+  // Only so a reverted guard fails on its value: the guard lists instead.
   getDomainVerification: async (hostname: string) =>
     records.get(hostname) ?? null,
-  listDomainVerificationsForConference: vi.fn(async () => []),
+  // Every record, whoever holds it: the guard must not lean on the filter.
+  listDomainVerificationsForConference: async () => [...records.values()],
   revokeDomainVerification,
+}))
+vi.mock('@/lib/konf-api/client', () => ({
+  konfApiUrl: () => 'https://api.test/graphql',
+  konfApiHeaders: async () => ({}),
 }))
 
 const { findUnallocatedPlatformDomains, syncDomainVerifications } =
   await import('./sync')
+const { clearMissCache } = await import('./source')
 
 const OURS = 'conference-1'
 const THEIRS = 'conference-2'
@@ -125,6 +132,17 @@ describe('findUnallocatedPlatformDomains', () => {
     )
   })
 
+  it.each([
+    'rival.konf.run:3000',
+    'rival.konf.run.',
+    'rival.konf.run.:443',
+    ' RIVAL.konf.run ',
+  ])('REFUSES %j, another spelling of an in-zone host', async (entry) => {
+    expect(await findUnallocatedPlatformDomains(OURS, [entry])).toEqual([
+      entry.trim().toLowerCase(),
+    ])
+  })
+
   it('returns every offending host, keeping the good ones', async () => {
     seed('kubeday.konf.run')
     expect(
@@ -144,6 +162,97 @@ describe('findUnallocatedPlatformDomains', () => {
     expect(
       await findUnallocatedPlatformDomains(OURS, ['anything.konf.run']),
     ).toEqual([])
+  })
+})
+
+describe('findUnallocatedPlatformDomains on DOMAIN_VERIFICATION_SOURCE=d1', () => {
+  const HOST = 'kubeday.konf.run'
+  const row = (over: Record<string, unknown> = {}) => ({
+    hostname: HOST,
+    conferenceId: OURS,
+    method: 'platform',
+    status: 'verified',
+    ...over,
+  })
+  const answer = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status })
+  const rows = (...list: unknown[]) =>
+    answer({ data: { siteDomainRecords: list } })
+  const gateway = vi.fn<(url: string, init: { body: string }) => unknown>()
+
+  beforeEach(() => {
+    clearMissCache()
+    gateway.mockReset()
+    vi.stubGlobal('fetch', gateway)
+    vi.stubEnv('DOMAIN_VERIFICATION_SOURCE', 'd1')
+    vi.stubEnv('DOMAIN_VERIFICATION_D1_HOST', 'dir.example.com')
+    vi.stubEnv('KONF_SITE_SIGNING_KEY', '{}')
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('accepts a host allocated in D1 that Sanity has no record of', async () => {
+    gateway.mockImplementation(async () => rows(row()))
+    expect(await findUnallocatedPlatformDomains(OURS, [HOST])).toEqual([])
+    // Only this conference's rows are asked for, never the typed host's.
+    expect(JSON.parse(gateway.mock.calls[0][1].body).variables).toEqual({
+      c: OURS,
+    })
+  })
+
+  it('REFUSES a host only Sanity says is allocated', async () => {
+    seed(HOST)
+    gateway.mockImplementation(async () => rows())
+    expect(await findUnallocatedPlatformDomains(OURS, [HOST])).toEqual([HOST])
+  })
+
+  it.each([
+    ['another conference', { conferenceId: THEIRS }],
+    ['no conference', { conferenceId: null }],
+    ['a dns-txt record', { method: 'dns-txt' }],
+    ['no method', { method: null }],
+    ['another host', { hostname: 'other.konf.run' }],
+  ])('REFUSES on a row with %s', async (_, over) => {
+    gateway.mockImplementation(async () => rows(row(over)))
+    expect(await findUnallocatedPlatformDomains(OURS, [HOST])).toEqual([HOST])
+  })
+
+  it.each([
+    ['an HTTP error', () => answer({}, 503)],
+    ['a null list', () => answer({ data: { siteDomainRecords: null } })],
+    [
+      'rows alongside an error',
+      () =>
+        answer({
+          data: { siteDomainRecords: [row()] },
+          errors: [{ message: 'x' }],
+        }),
+    ],
+    [
+      'an unreachable gateway',
+      () => {
+        throw new TypeError('fetch failed')
+      },
+    ],
+  ])('throws on %s, even when Sanity has the record', async (_, reply) => {
+    seed(HOST)
+    gateway.mockImplementation(async () => reply())
+    await expect(findUnallocatedPlatformDomains(OURS, [HOST])).rejects.toThrow()
+  })
+
+  it('asks again every time, so a moved allocation is refused at once', async () => {
+    gateway.mockImplementationOnce(async () => rows(row()))
+    expect(await findUnallocatedPlatformDomains(OURS, [HOST])).toEqual([])
+    gateway.mockImplementation(async () => rows())
+    expect(await findUnallocatedPlatformDomains(OURS, [HOST])).toEqual([HOST])
+  })
+
+  it('never asks about a list without platform hosts', async () => {
+    expect(
+      await findUnallocatedPlatformDomains(OURS, ['cloudnativedays.no']),
+    ).toEqual([])
+    expect(gateway).not.toHaveBeenCalled()
   })
 })
 

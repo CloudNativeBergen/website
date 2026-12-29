@@ -784,6 +784,19 @@ describe('conference router — domains (safeguarded)', () => {
     expect(syncDomainVerificationsMock).not.toHaveBeenCalled()
   })
 
+  it('writes nothing when the allocation cannot be read', async () => {
+    findUnallocatedPlatformDomainsMock.mockRejectedValueOnce(
+      new Error('siteDomainRecords: HTTP 503'),
+    )
+    await expect(
+      makeCaller({ isOrganizer: true }).updateDomains({
+        domains: [CURRENT, 'kubeday.konf.run'],
+      }),
+    ).rejects.toMatchObject({ code: 'INTERNAL_SERVER_ERROR' })
+    expect(commitMock).not.toHaveBeenCalled()
+    expect(syncDomainVerificationsMock).not.toHaveBeenCalled()
+  })
+
   it('accepts a platform-zone host that IS allocated to this conference', async () => {
     findUnallocatedPlatformDomainsMock.mockResolvedValue([])
     const result = await makeCaller({ isOrganizer: true }).updateDomains({

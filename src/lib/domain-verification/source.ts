@@ -2,8 +2,9 @@
  * #2207 phase 6: the ONE place the site's readers of "is this host proven?"
  * get their records from. Routing (`routing.ts`), the redirect allowlist
  * (`allowlist.ts`, behind the OAuth redirect guard), the sign-in destination
- * (`destination.ts`), sign-in standing and the admin/system-status views all
- * read through here, so they switch together and cannot disagree.
+ * (`destination.ts`), sign-in standing, the admin/system-status views and the
+ * platform-host check on domain settings (`sync.ts`) all read through here, so
+ * they switch together and cannot disagree.
  *
  * `DOMAIN_VERIFICATION_SOURCE=d1` reads tenant-directory D1 `domains` through
  * the gateway's site lane (`siteDomainRecords`); anything else (the default)
@@ -169,7 +170,7 @@ export async function readAllowlistCandidates(): Promise<
     : sanity.listAllowlistCandidates()
 }
 
-/** One conference's records, for the admin and system-status views. */
+/** One conference's records, live: admin views and the platform-host check. */
 export async function readConferenceDomainVerifications(
   conferenceId: string,
 ): Promise<DomainVerificationRecord[]> {
