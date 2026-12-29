@@ -5,6 +5,7 @@ import { createGraphQLError } from 'graphql-yoga'
 import {
   ScopedRepository,
   can,
+  DRAFT_SCOPE,
   principalOf,
   requirePlan,
   sellsTickets,
@@ -109,6 +110,12 @@ class Conferences extends ScopedRepository {
         'FORBIDDEN',
       )
     }
+    // Going live copies Sanity over this row, so the edit would be lost.
+    if (scopes.includes(DRAFT_SCOPE))
+      throw createGraphQLError(
+        'this edition is a draft; take it live before changing its settings here',
+        { extensions: { code: 'BAD_USER_INPUT', reason: 'EDITION_IS_DRAFT' } },
+      )
     const { org_id, conference_id } = this.columns
     if (!conference_id) throw fail('no conference in this request', 'NOT_FOUND')
     const where = and(

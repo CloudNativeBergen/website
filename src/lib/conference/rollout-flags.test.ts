@@ -127,6 +127,22 @@ describe('rolloutFlags (#1925)', () => {
       )
     })
 
+    it('a save does not trust a last good "no d1Write" (#2308)', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      reply({ ...on, d1Write: false })
+      await rolloutFlags('went-live.example', conf, { verify: true })
+      fetchMock.mockRejectedValue(new Error('down'))
+      vi.advanceTimersByTime(60_000)
+      expect(
+        await rolloutFlags('went-live.example', conf, { verify: true }),
+      ).toEqual({ ...off, unverified: true })
+      // A page still shows with the last good flags.
+      expect(await rolloutFlags('went-live.example', conf)).toEqual({
+        ...on,
+        d1Write: false,
+      })
+    })
+
     it('is bounded in age: older than 10 minutes is unverified', async () => {
       vi.useFakeTimers({ toFake: ['Date'] })
       reply(on)

@@ -125,7 +125,9 @@ const Conference = builder
 // Contributes lifecycleStatus (#1971) and primaryHost (#1977) to the
 // conference subgraph's editions. Lifecycle and hostnames live in this D1.
 const ConferenceEdition = builder
-  .objectRef<Row<'id' | 'orgId' | 'lifecycle'>>('ConferenceEdition')
+  .objectRef<
+    Row<'id' | 'orgId' | 'lifecycle'> & { bindingMismatch?: string[] | null }
+  >('ConferenceEdition')
   .implement({
     fields: (t) => ({
       id: t.exposeID('id'),
@@ -150,6 +152,12 @@ const ConferenceEdition = builder
           ctx.envelope?.typ === 'tenant' && ctx.envelope.orgId === c.orgId
             ? toOrgKind(ctx.envelope.orgKind)
             : null,
+      }),
+      bindingMismatch: t.stringList({
+        nullable: true,
+        description:
+          'Only in the answer of `setConferenceLifecycle(status: live)`: the ticketing settings (`checkinEventId`, `titoAccountSlug`, `titoEventSlug`) that differ between Sanity and the new database. They never stop the go-live; show them to whoever published. Empty: none differ. Null: not compared.',
+        resolve: (c) => c.bindingMismatch ?? null,
       }),
     }),
   })
@@ -193,6 +201,7 @@ const Domain = builder
       flags?: Flags
       plan?: string
       orgKind?: string
+      lifecycle?: string
     }
   >('Domain')
   .implement({
@@ -215,6 +224,12 @@ const Domain = builder
         nullable: true,
         tag: 'internal',
         resolve: (d) => d.orgKind ?? null,
+      }),
+      // For the gateway (#2308); only tenantByHost fills it.
+      lifecycle: t.string({
+        nullable: true,
+        tag: 'internal',
+        resolve: (d) => d.lifecycle ?? null,
       }),
       hostname: t.exposeString('hostname'),
       kind: t.exposeString('kind'),
@@ -957,9 +972,15 @@ builder.mutationType({
       type: ConferenceEdition,
       nullable: true,
       description:
-        "Sets the request's Conference lifecycle. `cancelled` or `archived` set the homepage override; null clears it (back to `live`; a draft stays draft). `draft` unpublishes and `live` publishes. Going live also moves the organization's short address (`<org>.konf.run`) to this Conference, unless a later edition has it. Org owner or admin, or an operator acting for the org (#1997). A draft can today only be published by a platform operator who names the edition: its own host does not resolve (#2308).",
-      args: { status: t.arg({ type: LifecycleOverride }) },
-      resolve: async (_, { status }, ctx) => {
+        "Sets the request's Conference lifecycle. `cancelled` or `archived` set the homepage override; null clears it (back to `live`; a draft stays draft) and does nothing on a `live` edition: after GO_LIVE_INCOMPLETE, send `live`. `draft` unpublishes (after DRAFT_INCOMPLETE, send `draft` again) and `live` publishes. Going live also moves the organization's short address (`<org>.konf.run`) to this Conference, unless a later edition has it. Org owner or admin, or an operator acting for the org (#1997). `draft` is refused for the edition that holds the short address, for the only live edition, and once `d1_write` is on (#2308).",
+      args: {
+        status: t.arg({ type: LifecycleOverride }),
+        conferenceId: t.arg.id({
+          description:
+            "Another Conference of the request's organization to take live (#2308): a draft's own host does not resolve. Only with `status: live`, and only for a draft or an edition that is already live, so a go-live that stopped halfway can be repeated. NOT_FOUND for any id outside the organization.",
+        }),
+      },
+      resolve: async (_, { status, conferenceId }, ctx) => {
         const e = ctx.envelope
         // Guard before fetch: a refusal says nothing about the row.
         if (
@@ -971,7 +992,30 @@ builder.mutationType({
             { extensions: { code: 'FORBIDDEN' } },
           )
         }
-        if (!e.conferenceId) return null
+        let id = e.conferenceId
+        // An explicit null is a caller that lost its id, not "this host".
+        if (conferenceId !== undefined) {
+          if (conferenceId === null || status !== 'live')
+            throw bad(
+              'conferenceId',
+              'conferenceId names an edition to take live; it needs status live',
+            )
+          const named = await ctx.data.conferenceOf(
+            e.orgId,
+            String(conferenceId),
+          )
+          if (!named)
+            throw createGraphQLError('conference not found', {
+              extensions: { code: 'NOT_FOUND' },
+            })
+          if (!['draft', 'live'].includes(named.lifecycle))
+            throw bad(
+              'conferenceId',
+              `only a draft can be taken live by id; this edition is ${named.lifecycle}`,
+            )
+          id = named.id
+        }
+        if (!id) return null
         // Going live (clearing a cancelled or archived override, or
         // publishing with `live`): a ticketed edition needs a paid plan
         // (#2129). No read on a paid plan or for any other change.
@@ -979,20 +1023,21 @@ builder.mutationType({
           (status == null || status === 'live') &&
           !planAllows(e.plan, 'conference.publish_ticketed')
         ) {
-          const conf = await ctx.data.conferenceOf(e.orgId, e.conferenceId)
+          const conf = await ctx.data.conferenceOf(e.orgId, id)
           if (
             conf &&
             conf.lifecycle !== 'live' &&
             (status === 'live' || conf.lifecycle !== 'draft') &&
-            (await ctx.data.ticketed(e.orgId, e.conferenceId))
+            (await ctx.data.ticketed(e.orgId, id))
           )
             requirePlan(e.plan, 'conference.publish_ticketed')
         }
         return ctx.data.setLifecycle(
           e.orgId,
-          e.conferenceId,
+          id,
           status ?? null,
           e.userId!,
+          e.plan,
         )
       },
     }),

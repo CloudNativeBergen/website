@@ -139,11 +139,8 @@ previous holder and claimed by the new one **inside the same Sanity
 transaction**, which is all-or-nothing and fails if either document changed since
 it was read.
 
-**Do not take an edition created as a draft live until
-[#2308](https://github.com/CloudNativeBergen/website/issues/2308) is fixed.** The
-move itself works, but the public API then answers `conference: null` on the
-short address, and there is no supported way to move it back: setting the edition
-to `draft` leaves the address on it, and an edition that starts earlier never
+There is no supported way to move it back (#2308): `draft` is refused for the
+edition that holds the short address, and an edition that starts earlier never
 takes it. See docs/EDITION_LIFECYCLE.md §2.
 
 `planEditionPlatformHosts` (`src/lib/conference/platformEditionHosts.ts`) plans
@@ -167,7 +164,8 @@ tenant-directory through `POST /api/provisioning/service/alias`:
   tenant-directory's `platform-alias` row. Sanity moves first, D1 second; if the
   second step is lost the edition is still unpublished, and publishing it again
   finishes the move. The site is asked once more after D1, to drop what it
-  cached in between, for every host of both editions.
+  cached in between for the published edition's hosts. If that fails, the caller
+  gets `GO_LIVE_INCOMPLETE`.
 - **Provisioning an organization never transfers.** It creates the _first_
   edition and nothing else (a second provisioning under the same slug is refused
   by `isOrgSlugTaken`), so the short address is always claimed fresh there.

@@ -10,7 +10,7 @@ Lifecycle state is split across stores:
 - **Sanity homepage override:** Sanity `lifecycleStatus` (`cancelled | archived`, `sanity/schemaTypes/conference.ts:2229-2248`) acts as a homepage presentation toggle (`src/lib/homepage/lifecycle.ts:25-50`). Tenant-directory D1 `lifecycle` is the authoritative source of truth.
 - **Ended editions:** Editions whose `endDate` has passed remain `live` indefinitely until archived. There is no auto-archive timer.
 - **Existing create-edition flow:** The new-edition wizard (`src/app/(admin)/admin/settings/new-edition/page.tsx`) calls `api.conference.createEdition` (`src/server/routers/conference.ts:1520-1685`), cloning Sanity settings into a new document with `visibility: 'unlisted'`. It does not provision tenant-directory D1 or conference D1 rows; the `provisionConference` mutation does (docs/PROVISIONING_API.md). Neither takes the short address from the live edition (#2119).
-- **Tenant provisioning (#1924):** Inserts conferences with `lifecycle: 'draft'`, hiding them from the public API. Going live does not make them fully public there yet (#2308, see §2).
+- **Tenant provisioning (#1924):** Inserts conferences with `lifecycle: 'draft'`, hiding them from the public API. Going live publishes them (#2308, see §2).
 
 ## 2. Lifecycle State Machine
 
@@ -41,7 +41,7 @@ reopen  │             │            ▼
   - `archived`: Ended edition. Permanent historical record at `<org>-<year>.konf.run` and `<year>.<customDomain>`. Admin is read-only; programme and content frozen. Stores `archived_by` and `archived_at`.
   - `cancelled`: Explicit abort before or during event. Public homepage shows cancellation notice.
 - **Transitions and Drivers:**
-  - `draft -> live`: **Does not work end to end yet, see "Known problems" below (#2308).** The design: a manual action in Kontroll or `/admin`. Guardrails: valid dates, contact email, verified domain, and quota check against the org's live-edition allowance. If ready, bare platform alias points here.
+  - `draft -> live`: `setConferenceLifecycle` with the edition's id, see "Taking a draft live" below (#2308). Neither Kontroll nor `/admin` has a button for it yet. The design: a manual action in Kontroll or `/admin`. Guardrails: valid dates, contact email, verified domain, and quota check against the org's live-edition allowance. If ready, bare platform alias points here.
   - `live -> archived`: Deliberate guided workflow initiated by an organizer or operator in Kontroll or `/admin`. Never automatic. Requires completing a checklist and explicit confirmation. Records `archived_by` and `archived_at`.
   - `live -> cancelled` / `draft -> cancelled`: Manual action with type-to-confirm dialog (`src/server/routers/conference.ts:471`).
   - `archived -> live`: Restricted to platform operators. Re-evaluates subscription live-edition quota before reopening.
@@ -49,18 +49,51 @@ reopen  │             │            ▼
   - When an event ends, the bare `<org>.konf.run` host (and root custom domain) continues serving the ended edition with a "Conference ended — see you next year" banner until the next edition goes `live`.
   - The move happens in one place (#2119): `setConferenceLifecycle` putting an edition `live`. Tenant-directory asks the site to move the entry in `conference.domains[]`, then updates its own alias row together with the lifecycle. If the site cannot be reached, the edition stays unpublished. Publishing again finishes a move that stopped halfway. An edition that starts later keeps the address.
   - The move never takes an edition's last address. If the edition holding the short address has no other host of its own that the site serves (a wildcard entry does not count), the site refuses with `last_address`, nothing changes, and the new edition stays unpublished. Give the older edition a custom domain first. Its permanent `<org>-<year>` host works too, but only if the platform has already allocated it to that edition: the site admin refuses to add one that is not allocated.
-  - After a move the site drops its caches for every host of both editions, not only the short address. When the address stays with a later edition, it drops them for the edition being published. For an edition of an organization without a short address, `POST /api/provisioning/service/alias` takes `{ orgId, conferenceId }` alone: it drops the caches for that edition's hosts and writes nothing. Tenant-directory does not send that form yet. A lifecycle change made in the site's own admin does the same for the edition it is made on.
+  - After a move the site drops its caches for every host of both editions, not only the short address. When the address stays with a later edition, it drops them for the edition being published. For an edition of an organization without a short address, `POST /api/provisioning/service/alias` takes `{ orgId, conferenceId }` alone: it drops the caches for that edition's hosts and writes nothing. Tenant-directory sends that form last on every go-live, also when no address moved. A lifecycle change made in the site's own admin does the same for the edition it is made on.
   - An edition without a `conferences` row in D1 (made by the wizard and not backfilled) cannot be published this way, so the address stays where it is.
   - Archiving edition N locks its content but keeps serving the ended-edition banner on the bare host until edition N+1 transitions from `draft` to `live`.
 
-### Known problems when a draft goes live (#2308)
+### Taking a draft live (#2308)
 
-**An edition created as a draft must not be taken live until [#2308](https://github.com/CloudNativeBergen/website/issues/2308) is fixed.** Creating it and preparing it as a draft is fine.
+An owner or admin of the organization, or a platform operator, calls `setConferenceLifecycle(status: live, conferenceId: "...")` from a host of the organization that resolves, such as the previous edition's. The draft's own host does not resolve until the edition is live. `conferenceId` works only with `status: live`, for a draft or an edition that is already live. An id outside the organization answers `NOT_FOUND`, like an id that does not exist.
 
-- **Owners and admins cannot publish a draft.** The gateway does not resolve a draft's host, so they get `FORBIDDEN` there. "Publish" in Kontroll sends `status: null`, which leaves a draft a draft. Only a platform operator can publish one: through a host of the org that resolves, naming the edition, with `status: live`.
-- **The public API answers `conference: null` on `<org>.konf.run` afterwards.** The conference D1 row is created with `published = 0`, and going live does not set it.
-- **There is no supported undo.** Setting the edition back to `draft` leaves the short address on the hidden draft, and publishing the previous edition again does not take it back. `repointAlias` changes D1 only, so Sanity would need a manual edit too.
-- **Edits made while it was a draft can be lost.** They are saved in Sanity only, while D1 keeps the title and dates from creation. With `apiRead` on, the D1 values win once the edition is live.
+While the edition is a draft, Sanity holds its settings. Once it is live, D1 holds them. The steps, in order:
+
+1. The conference service copies the settings from Sanity to the edition's D1 row.
+2. The site moves the short address, unless a later edition has it.
+3. Tenant-directory sets the edition `live`, together with its own copy of the short address.
+4. The conference service publishes the row, and the public API shows the edition.
+5. The site drops its caches for the edition's hosts.
+
+A stop before step 3 leaves the edition a draft, but the site may already have moved the short address to it. A failure in step 4 or 5 answers `GO_LIVE_INCOMPLETE`: the edition is live, but not finished. In both cases, make the same call again, and do not leave it half done: until the call succeeds, the site and the API can disagree about the short address. A repeat on a live edition does not copy from Sanity, so edits made since are kept.
+
+The answer's `bindingMismatch` names the ticketing settings that differ between Sanity and D1. They are never copied and never stop the go-live. Show them to whoever published. Null means they could not be compared.
+
+Reopening a cancelled or archived edition skips step 1. The plan is checked before the first write, on the ticketing settings in both D1 and Sanity. Step 4 checks it again, so `PLAN_REQUIRED` on an edition that is already live means that it is live but not published. Upgrade the plan and go live again.
+
+**Setting `draft` again** takes the conference row down first and changes the lifecycle second. The edition then disappears from the public API. If either step fails the answer is `DRAFT_INCOMPLETE`: the change is not finished, and the edition may or may not be public. Set `draft` again to finish, or go live to publish it. `draft` on an edition that is already a draft takes the row down again. Do not set `draft` and `live` on the same edition at the same time. If that happens, repeat the one you want.
+
+**There is no supported undo.** `repointAlias` changes D1 only, so moving the short address back also needs a manual edit in Sanity.
+
+To roll back the Workers, follow the order in [api/README.md](../api/README.md#rolling-back).
+
+Refusals are `BAD_USER_INPUT` with a `reason`:
+
+| Reason                      | When                                                                                                                              |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `API_READ_WITHOUT_D1_WRITE` | A draft with `api_read` on and `d1_write` off goes live, or is cancelled or archived. Later saves would not reach the public API. |
+| `LAST_ADDRESS`              | The short address is the only address of the edition that has it.                                                                 |
+| `EDITION_CHANGED`           | The edition, its flags or the short address changed during the call. Try again.                                                   |
+| `GO_LIVE_INCOMPLETE`        | The edition is live, but publishing the row or refreshing the site failed. Go live again.                                         |
+| `DRAFT_INCOMPLETE`          | The change to `draft` did not finish. Set `draft` again, or go live.                                                              |
+| `D1_WRITE_ON`               | `draft` on an edition with `d1_write` on.                                                                                         |
+| `HOLDS_SHORT_ADDRESS`       | `draft` on the edition that holds the short address.                                                                              |
+| `ONLY_LIVE_EDITION`         | `draft` on the organization's only live edition.                                                                                  |
+| `EDITION_IS_DRAFT`          | An operator calls `updateConference` on a draft. Going live would replace the edit with Sanity's value.                           |
+
+A draft that is set to `cancelled` or `archived` has its settings copied first too, because D1 holds them from then on.
+
+On the site, a save needs to know whether D1 holds the edition's settings. If that lookup fails, a remembered "no" is not trusted, because the edition may have gone live since. The save is refused and can be tried again.
 
 If `PLATFORM_DOMAIN_SUFFIX` on the site is unset or names another zone, a move of the short address is refused with `PLATFORM_HOST_UNAVAILABLE` and nothing changes.
 

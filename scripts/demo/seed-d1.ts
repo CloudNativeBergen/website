@@ -101,13 +101,19 @@ export async function seedDemoD1(
   }
   const skipped: string[] = []
 
+  // A draft's settings are Sanity's; updateConference refuses it (#2308).
+  const published = d1.editions.filter((e) => e.lifecycle !== 'draft')
+  for (const e of d1.editions)
+    if (e.lifecycle === 'draft')
+      skipped.push(`edition ${e.key}: a draft keeps its settings in Sanity`)
+
   if (dryRun)
     return {
       dryRun,
       counts: {
         editions: d1.editions.length,
-        settings: d1.editions.length,
-        lifecycle: d1.editions.length,
+        settings: published.length,
+        lifecycle: published.length,
         members: d1.members.length,
         speakerProfiles: d1.speakerProfiles.length,
         invites: d1.invites.length,
@@ -145,17 +151,16 @@ export async function seedDemoD1(
   }
   const target = (key: string) => idOf.get(key)
 
-  // --- settings (phases 1-3) and lifecycle, per edition.
-  for (const e of d1.editions) {
+  // --- lifecycle and settings (phases 1-3), per edition: live first, because
+  // going live copies Sanity over the settings.
+  for (const e of published) {
     if (!idOf.has(e.key)) continue
+    const setLifecycle = (status: string) =>
+      client.request(host, LIFECYCLE, { status }, target(e.key))
+    await setLifecycle('live')
     await client.request(host, UPDATE, { input: patchOf(e) }, target(e.key))
     counts.settings++
-    await client.request(
-      host,
-      LIFECYCLE,
-      { status: e.lifecycle },
-      target(e.key),
-    )
+    if (e.lifecycle !== 'live') await setLifecycle(e.lifecycle)
     counts.lifecycle++
   }
 

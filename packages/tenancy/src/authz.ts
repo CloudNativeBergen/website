@@ -21,6 +21,12 @@ export type OrgRole = (typeof ORG_ROLES)[number]
 
 /** Minted by the gateway only on its operator lane (#1921). */
 export const OPERATOR_SCOPE = 'platform:operator'
+/**
+ * Beside OPERATOR_SCOPE when the edition the operator named is a draft
+ * (#2308). It grants nothing: a draft's settings are Sanity's, so
+ * updateConference refuses it.
+ */
+export const DRAFT_SCOPE = 'conference:draft'
 /** The site's server lane: a lane marker with three machine capabilities. */
 export const SITE_SCOPE = 'site:server'
 

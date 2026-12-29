@@ -310,6 +310,23 @@ describe('updateConference', () => {
       log.mockRestore()
     })
 
+    it('refuses an operator on a draft: going live would replace the edit (#2308)', async () => {
+      const { body } = await update(
+        as(['platform:operator', 'conference:draft']),
+        { title: 'lost' },
+      )
+      expect(body.errors[0].extensions).toMatchObject({
+        code: 'BAD_USER_INPUT',
+        reason: 'EDITION_IS_DRAFT',
+      })
+      expect(row('conf-a').title).toBe('A 2026')
+      // The mark grants nothing by itself.
+      const alone = await update(as(['conference:draft'], 'member'), {
+        title: 'x',
+      })
+      expect(alone.body.errors[0].extensions.code).toBe('FORBIDDEN')
+    })
+
     it('refuses other or look-alike scopes, and a forged operator envelope', async () => {
       for (const scopes of [
         ['platform:admin'],
@@ -1496,7 +1513,12 @@ describe('Editions entrypoint (provisioned editions)', () => {
   it('is bound by tenant-directory only; ProgramDate has no write methods', async () => {
     const { ProgramDate } = await import('./index')
     const methods = Object.getOwnPropertyNames(ProgramDate.prototype)
-    for (const m of ['createEdition', 'prepareEdition', 'setPublished'])
+    for (const m of [
+      'createEdition',
+      'prepareEdition',
+      'setPublished',
+      'unpublish',
+    ])
       expect(methods).not.toContain(m)
     const services = new URL('../../', import.meta.url)
     const binders = readdirSync(services).filter((d) => {
@@ -1915,6 +1937,20 @@ describe('Editions going live (#2308)', () => {
       },
     )
 
+    it('reopening is refused for an event bound only in Sanity, writing nothing', async () => {
+      inSanity()
+      const before = row()
+      const check = async (plan: string) =>
+        (await rpc()).requirePublishPlan('org-a', ID, plan)
+      await expect(check('free')).rejects.toMatchObject(planRequired)
+      sanityFetch.mockClear()
+      await check('basic')
+      expect(sanityFetch).not.toHaveBeenCalled()
+      sanityFetch.mockResolvedValue([doc])
+      await check('free')
+      expect(row()).toEqual(before)
+    })
+
     it.each([
       ['Sanity', inSanity],
       ['D1', inD1],
@@ -1947,6 +1983,35 @@ describe('Editions going live (#2308)', () => {
     expect(row()).toEqual(before)
   })
 
+  it('unpublish takes down that row only, repeatably, and going live publishes it again', async () => {
+    const unpublish = async (org = 'org-a', id = ID) =>
+      (await rpc()).unpublish(org, id)
+    await prepare()
+    await publish()
+    const listed = async () =>
+      (
+        await gql(tenant('org-a', 'conf-a'), '{ conferenceEditions { id } }')
+      ).body.data.conferenceEditions.map((e: { id: string }) => e.id)
+    set("visibility = 'live'")
+    expect(await listed()).toContain(ID)
+    await unpublish('org-b')
+    expect(row().published).toBe(1)
+
+    await unpublish()
+    expect(row()).toMatchObject({ published: 0, title: 'A 2027 final' })
+    expect(await listed()).toEqual(['conf-a'])
+    expect(row('conf-b').published).toBe(1)
+    const before = row()
+    await unpublish()
+    expect(row()).toEqual(before)
+    // An edition without a row has nothing to take down.
+    await expect(unpublish('org-a', 'conf-none')).resolves.toBeUndefined()
+
+    await prepare()
+    await publish()
+    expect(row().published).toBe(1)
+  })
+
   it("neither step touches the org's other draft", async () => {
     sqlite.exec(
       "INSERT INTO conferences (conference_id, org_id, title, published) VALUES ('conf-a-draft-2', 'org-a', 'other', 0)",
@@ -1969,6 +2034,21 @@ describe('Editions going live (#2308)', () => {
     beforeUpdate(() => set("title = 'edit', updated_at = 'now'"))
     await expect(prepare()).rejects.toThrow('changed meanwhile')
     expect(row().title).toBe('edit')
+  })
+
+  it('bindingMismatch names what differs, writes nothing, and only for its own org', async () => {
+    sanityFetch.mockResolvedValue([{ ...doc, titoEventSlug: 'a-2027' }])
+    set('checkin_event_id = 7')
+    const before = row()
+    const ask = async (org: string) => (await rpc()).bindingMismatch(org, ID)
+    expect((await ask('org-a')).sort()).toEqual([
+      'checkinEventId',
+      'titoEventSlug',
+    ])
+    expect(row()).toEqual(before)
+    sanityFetch.mockClear()
+    await expect(ask('org-b')).rejects.toThrow('not found in this org')
+    expect(sanityFetch).not.toHaveBeenCalled()
   })
 
   it('setPublished fails when the row is gone by the time it writes', async () => {
