@@ -470,7 +470,7 @@ export const MAX_DEFAULT = 2000
 export const MAX_SOCIAL_LINKS = 20
 
 /** Throws on the first invalid field; returns the patch otherwise. */
-function validate(input: Record<string, unknown>): ConferencePatch {
+export function validate(input: Record<string, unknown>): ConferencePatch {
   // The message is constant per rule and never echoes the value.
   const bad = (field: string, why: string) => {
     throw createGraphQLError(`${field}: ${why}`, {

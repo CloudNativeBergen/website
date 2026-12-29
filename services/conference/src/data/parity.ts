@@ -43,23 +43,29 @@ const OWN = new Set([
 
 type Drift = ReturnType<typeof findDrift>
 
-async function sweep(env: ScheduledEnv, now: number) {
+/** Also the go-live copy's client (go-live.ts). */
+export function sanityClient(env: ScheduledEnv, requestTagPrefix: string) {
   // A private dataset read without a token returns [], not an error.
   if (!env.SANITY_API_TOKEN_READ) throw new Error('SANITY_API_TOKEN_READ unset')
+  return createClient({
+    projectId: env.SANITY_PROJECT_ID,
+    dataset: env.SANITY_DATASET,
+    apiVersion: '2023-05-03',
+    useCdn: false,
+    token: env.SANITY_API_TOKEN_READ,
+    requestTagPrefix,
+  })
+}
+
+async function sweep(env: ScheduledEnv, now: number) {
+  const sanity = sanityClient(env, 'conference.parity')
   const { results } = await env.DB.prepare(
     // Unpublished rows too: a split cancel must not drop out of the sweep.
     'SELECT * FROM conferences ORDER BY conference_id',
   ).all<Row>()
   if (!results.length) throw new Error('d1 returned no rows')
   const rows = window(results, now)
-  const docs = await createClient({
-    projectId: env.SANITY_PROJECT_ID,
-    dataset: env.SANITY_DATASET,
-    apiVersion: '2023-05-03',
-    useCdn: false,
-    token: env.SANITY_API_TOKEN_READ,
-    requestTagPrefix: 'conference.parity',
-  }).fetch<SanityConference[]>(QUERY, {
+  const docs = await sanity.fetch<SanityConference[]>(QUERY, {
     ids: rows.map((r) => r.conference_id),
   })
   if (!docs?.length) throw new Error('sanity returned no documents')
