@@ -517,6 +517,28 @@ describe('verification', () => {
     expect(snapshotOf('versions.rel.talk-1')).toBeUndefined()
   })
 
+  it('reports a commit whose verification cannot be read as erased, not verified; a re-run verifies', async () => {
+    seed(talk('talk-1', [ADA, BOB], { speakerSnapshot: snapshot(ADA) }))
+    store().put(speaker(ADA, { mergedWith: BARE_TRAIL }))
+    let failing = true
+    store().afterNextCommit(() => store().failReadsThat(() => failing))
+
+    const result = await erase()
+
+    expect(store().doc(ADA)?.name).toBe('Deleted speaker')
+    expect(result).toMatchObject({
+      err: null,
+      committed: true,
+      verification: null,
+    })
+    // The merged ids stay: nobody has looked under them.
+    expect(store().doc(ADA)?.mergedWith).toEqual(BARE_TRAIL)
+
+    failing = false
+    expect((await erase()).verification?.clean).toBe(true)
+    expect(store().doc(ADA)).not.toHaveProperty('mergedWith')
+  })
+
   it('is not CLEAN when the releases cannot be listed: unknown is not 0', async () => {
     // Bob speaks too, so the Session Feedback branch has nothing to hold.
     seed(talk('talk-1', [ADA, BOB]))

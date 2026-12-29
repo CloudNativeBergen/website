@@ -35,8 +35,10 @@ import {
 } from '@/lib/conference/merge'
 import { groq } from 'next-sanity'
 import { clientReadUncached, clientWrite } from '@/lib/sanity/client'
+import { versionsClient } from '@/lib/feedback/sanity'
 import { normalizeEmail } from '@/lib/speaker/email'
 import {
+  ERASED_NOT_VERIFIED,
   eraseSpeakerInPlace,
   type EraseSpeakerOptions,
   type ErasurePlan,
@@ -137,8 +139,10 @@ async function sharedReason(
     ),
   ]
   if (ids.length === 0) return null
+  // The plan may hold Content Release copies (`versions.**`), which the default
+  // clients' API version does not return.
   const owners =
-    (await clientReadUncached.fetch<
+    (await versionsClient().fetch<
       {
         _id: string
         owner?: string | null
@@ -149,7 +153,7 @@ async function sharedReason(
       // to REFUSE a write into another organization's documents.
       groq`*[_id in $ids]{ _id, "owner": coalesce(organization._ref, conference->organization._ref, sponsorForConference->conference->organization._ref, proposal->conference->organization._ref), "members": organizations[]._ref }`,
       { ids },
-      { cache: 'no-store' },
+      { cache: 'no-store', perspective: 'raw' },
     )) ?? []
   // Raw ids, drafts and release versions included. A row the probe cannot
   // read is not proven ours, so it counts as foreign and the erase is refused.
@@ -533,8 +537,11 @@ function isConflict(error: Error): boolean {
 }
 
 function verificationLine(id: string, v: ErasureVerification | null): string {
-  if (!v) return `Speaker ${id}: speaker document not found.`
-  return `Speaker ${id}: ${v.clean ? 'CLEAN' : `RESIDUAL DATA FOUND ${JSON.stringify(v.residual)}`}`
+  if (!v) return `Speaker ${id}: ${ERASED_NOT_VERIFIED}`
+  // Counted, not named: one can be another organization's talk, which the
+  // preview does not name either. The operator gets the ids from the CLI.
+  const residual = { ...v.residual, talkSnapshotIds: undefined }
+  return `Speaker ${id}: ${v.clean ? 'CLEAN' : `RESIDUAL DATA FOUND ${JSON.stringify(residual)}`}`
 }
 
 /**

@@ -66,8 +66,9 @@ exactly as below. Then:
    snapshot the run cannot clear (step 3e) is listed as kept, with the reason.
 2. Type the email address to confirm, and erase. The server plans again from the
    address; it never uses the plan the page showed.
-3. File the verification it prints (`CLEAN`, or `RESIDUAL DATA FOUND`) with the
-   DSR record, as with the CLI in step 5. If a speaker is not `CLEAN`, finish
+3. File the verification it prints (`CLEAN`, or `NOT CLEAN` with what was found or
+   not checked) with the DSR record, as with the CLI in step 5. If a speaker is
+   not `CLEAN`, or `ERASED, NOT VERIFIED` (step 5), finish
    with the CLI and the speaker id in that line: the address is gone, so the page
    cannot find the person again.
 
@@ -479,8 +480,12 @@ Cases nothing finds. Check the talks by hand when they apply:
 
 - **An archived release.** Its documents are not in the dataset, so a snapshot in
   one is not seen, cleared or counted, and unarchiving the release restores it.
-  If a release that held one of the person's talks was archived before the
-  erasure, unarchive it, re-run `--commit`, and archive it again.
+  If a release that held one of the person's talks was archived earlier,
+  unarchive it **before the first `--commit`**, and archive it again after. If the
+  person is already erased, unarchive it, re-run `--commit`, and archive it again.
+  If they also had merged duplicates, check the talks in that release by hand:
+  `CLEAN` does not cover them, because the ids of the duplicates are gone and a
+  copy that names only a duplicate is not found.
 - **The seconds around the run.** Sanity's queries can lag a write by about a
   second, so a snapshot written just before or during the run can be missed. Run
   `--verify` a minute later; it cannot look under a merged duplicate any more. A
@@ -535,6 +540,12 @@ check of the document fields, the image asset and every reference-borne
 residual — but it cannot recount anything keyed on an address. See
 [the limit](#the-limit---verify-on-its-own-cannot-recount-the-trail) before
 quoting its `CLEAN` at anyone.
+
+If the commit printed `ERASED, NOT VERIFIED`, the erasure was written but its
+verification could not be read. Re-run step 2 with the same speaker id. That run
+no longer has the person's addresses, name or accounts, so its `CLEAN` has the
+same limit as a standalone `--verify`: check the email-keyed records and the post
+variants by hand, and write in the DSR record that you did.
 
 If it reports residual data, re-run step 2. A re-run finishes what a failed or
 raced run left, but not what is held: for a non-zero `talkSnapshots` or

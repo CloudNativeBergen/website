@@ -44,5 +44,8 @@ describe('ErasurePreview confirm step', () => {
     expect(
       screen.getByText(/send that line to the platform operator/),
     ).toBeTruthy()
+    expect(screen.getByRole('heading').textContent).toBe(
+      'Verification: NOT CLEAN',
+    )
   })
 })

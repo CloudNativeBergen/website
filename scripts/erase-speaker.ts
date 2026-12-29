@@ -20,6 +20,7 @@
 
 import { acceptedSharedHandleLines } from '@/lib/speaker/erasure-mentions'
 import {
+  ERASED_NOT_VERIFIED,
   eraseSpeakerInPlace,
   verifySpeakerErasure,
   type ErasurePlan,
@@ -237,7 +238,9 @@ async function main(): Promise<number> {
   console.log(`\nCache tags to invalidate (see the runbook):`)
   for (const tag of result.cache.tags) console.log(`  ${tag}`)
 
-  printVerification(result.verification)
+  if (result.verification) printVerification(result.verification)
+  else
+    console.log(`\nVerification: speaker ${speakerId}: ${ERASED_NOT_VERIFIED}`)
 
   return result.verification?.clean ? 0 : 1
 }

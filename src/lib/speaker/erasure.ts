@@ -1389,6 +1389,10 @@ export const FEEDBACK_SETTLE_MS =
     SUBMIT_MAX_DURATION_S * 1000,
   ) + 30_000
 
+/** What a run whose verification is `null` prints after the speaker id. */
+export const ERASED_NOT_VERIFIED =
+  'ERASED, NOT VERIFIED. The verification could not be read, so data may be left. The platform operator re-runs the CLI with this speaker id (runbook, step 5).'
+
 /** What the operator gets back. */
 export interface EraseSpeakerResult {
   plan: ErasurePlan | null
@@ -1402,6 +1406,7 @@ export interface EraseSpeakerResult {
    */
   linkedFiles: LinkedFileDeletion[]
   cache: { tags: string[]; revalidated: boolean; error: string | null }
+  /** After a commit, `null` means erased but not verified: never CLEAN. */
   verification: ErasureVerification | null
   /**
    * Each talk whose Feedback Responses were folded after the transaction
@@ -1936,7 +1941,14 @@ export async function eraseSpeakerInPlace(
         identity,
         inputs.speaker ? mergedSpeakerIds(inputs.speaker) : [],
       )
-    const first = await verify(inputs.mentions.identity)
+    // The erasure has committed: a failed read here must not report it as
+    // failed, since the address no longer finds the speaker for a retry.
+    const first = await verify(inputs.mentions.identity).catch(
+      (error: unknown) => {
+        console.error('[speaker-erasure] verification failed', error)
+        return null
+      },
+    )
     let last = first
     let repairedPostVariants = 0
 
