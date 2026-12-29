@@ -204,6 +204,7 @@ const settled = async () => {
 
 const { default: worker } = await import('./worker')
 const { schema } = await import('./subgraph')
+const { ONE: ONE_TALK } = await import('./data/mine')
 
 const PROFILE = {
   name: 'Me Speaker',
@@ -904,6 +905,11 @@ describe('the portal fields', () => {
           ],
         },
       ],
+      ...['data:text/html,x', '//evil.example', '/\\evil.example'].map(
+        (href) => [
+          { ...PT[0], markDefs: [{ _type: 'link', _key: 'l1', href }] },
+        ],
+      ),
       [{ ...PT[0], markDefs: [{ _type: 'internalLink', _key: 'l1' }] }],
       Array.from({ length: 201 }, () => PT[1]),
       span({ text: 'x'.repeat(60_000) }),
@@ -936,6 +942,273 @@ describe('the portal fields', () => {
       },
     })
     expect(JSON.stringify(doc('t_sub').description)).not.toMatch(/evil|"x"/)
+  })
+})
+
+// #2120: the site stores rich text; an API client may only speak plain text.
+describe('an edit keeps the rich abstract', () => {
+  const span = (text: string, ...marks: string[]) => ({
+    _type: 'span',
+    _key: `s_${text}`,
+    text,
+    marks,
+  })
+  const block = (_key: string, children: object[], more = {}) => ({
+    _type: 'block',
+    _key,
+    style: 'normal',
+    markDefs: [],
+    children,
+    ...more,
+  })
+  const LINK = [{ _type: 'link', _key: 'l1', href: 'https://x.no' }]
+  // blockquote and code: the site and Studio can store them, the API refuses them.
+  const RICH = [
+    block('b1', [span('What you learn')], { style: 'h2' }),
+    block(
+      'b2',
+      [
+        span('Run '),
+        span('fast', 'strong'),
+        span(' clusters, see '),
+        span('the docs', 'l1'),
+        span('.'),
+      ],
+      { markDefs: LINK },
+    ),
+    block('b3', [span('First bullet')], { listItem: 'bullet', level: 1 }),
+    block('b4', [span('')]),
+    block('b5', [span('Second bullet')], { listItem: 'bullet', level: 1 }),
+    block('b6', [span('A quote with '), span('code', 'code')], {
+      style: 'blockquote',
+    }),
+  ]
+  const TEXT =
+    'What you learn\n\nRun fast clusters, see the docs.\n\nFirst bullet\n\n\n\nSecond bullet\n\nA quote with code'
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- stored JSON
+  const stored = (id = 't_sub') => doc(id).description as any[]
+  const textOf = (b: { children: { text: string }[] }) =>
+    b.children.map((c) => c.text).join('')
+  const edit = async (input: object, id = 't_sub') => {
+    const r = await gql(UPDATE, as('u_me'), { id, input })
+    expect(r.errors).toBeUndefined()
+    return stored(id)
+  }
+  beforeEach(() => {
+    for (const id of ['t_sub', 't_acc'])
+      doc(id).description = structuredClone(RICH)
+  })
+
+  it.each(['t_sub', 't_acc'])(
+    'the abstract sent back unchanged leaves %s as stored',
+    async (id) => {
+      const read = await gql(ONE, as('u_me'), { id })
+      expect(read.data.myProposal.abstract).toBe(TEXT)
+      for (const abstract of [TEXT, TEXT.replace(/\n/g, '\r\n') + '\n']) {
+        expect(await edit({ title: 'New title', abstract }, id)).toEqual(RICH)
+        expect(doc(id).title).toBe('New title')
+      }
+    },
+  )
+
+  it('an unchanged abstract or description alone writes nothing', async () => {
+    await edit({ abstract: TEXT })
+    // Key order is no difference; the refused blockquote is no error.
+    const reordered = RICH.map((b) =>
+      Object.fromEntries(Object.entries(b).reverse()),
+    )
+    await edit({ description: reordered })
+    expect(doc('t_sub')._rev).toBe('r0')
+  })
+
+  it('a title edit alone leaves the description out of the write', async () => {
+    expect(await edit({ title: 'T' })).toEqual(RICH)
+  })
+
+  it('a rich client can edit one block beside one the API would refuse', async () => {
+    const next = [block('b1', [span('New')], { style: 'h1' }), ...RICH.slice(1)]
+    expect(await edit({ description: next })).toEqual(next)
+    // Changed, it is judged like any other block.
+    const r = await gql(UPDATE, as('u_me'), {
+      id: 't_sub',
+      input: { description: [{ ...RICH[5], children: [span('changed')] }] },
+    })
+    expect(errOf(r)?.[0].code).toBe('BAD_USER_INPUT')
+  })
+
+  it('edited words keep the marks around them; other blocks are untouched', async () => {
+    const got = await edit({
+      abstract: TEXT.replace('Run', 'Operate').replace(
+        'the docs.',
+        'the guide.',
+      ),
+    })
+    expect(got.map((b, i) => (i === 1 ? null : b))).toEqual(
+      RICH.map((b, i) => (i === 1 ? null : b)),
+    )
+    expect(got[1].markDefs).toEqual(LINK)
+    expect(
+      got[1].children.map((c: { text: string; marks: string[] }) => [
+        c.text,
+        ...c.marks,
+      ]),
+    ).toEqual([
+      ['Operate '],
+      ['fast', 'strong'],
+      [' clusters, see '],
+      ['the guide', 'l1'],
+      ['.'],
+    ])
+  })
+
+  it('text added right after a link does not join the link', async () => {
+    doc('t_sub').description = [
+      block('b', [span('See '), span('docs', 'l1')], { markDefs: LINK }),
+    ]
+    const [b] = await edit({ abstract: 'See docs now' })
+    expect(b.children[1]).toEqual(span('docs', 'l1'))
+    expect(b.children[2]).toMatchObject({ text: ' now', marks: [] })
+  })
+
+  it('a paragraph added or removed leaves the others as stored', async () => {
+    const added = await edit({
+      abstract: TEXT.replace('First bullet', 'Brand new.\n\nFirst bullet'),
+    })
+    expect(added).toHaveLength(RICH.length + 1)
+    expect(added[2]).toMatchObject({
+      style: 'normal',
+      children: [{ text: 'Brand new.', marks: [] }],
+    })
+    expect(added.filter((_, i) => i !== 2)).toEqual(RICH)
+    const removed = await edit({
+      abstract: TEXT.replace('Run fast clusters, see the docs.\n\n', ''),
+    })
+    expect(removed).toEqual(RICH.filter((_, i) => i !== 1))
+  })
+
+  it('a paragraph rewritten outright keeps its style and list, not its links', async () => {
+    const got = await edit({
+      abstract: TEXT.replace('What you learn', 'Agenda')
+        .replace('Run fast clusters, see the docs.', 'Nothing alike')
+        .replace('First bullet', 'Etcd'),
+    })
+    expect(got[0]).toMatchObject({ style: 'h2', _key: 'b1' })
+    expect(got[1]).toMatchObject({ markDefs: [], children: [{ marks: [] }] })
+    expect(got[2]).toMatchObject({ listItem: 'bullet', level: 1 })
+    expect(got.map(textOf)[2]).toBe('Etcd')
+  })
+
+  it('a block with blank lines in it splits only when it is edited', async () => {
+    const both = block('b', [span('One '), span('bold\n\nTwo', 'strong')], {
+      style: 'h3',
+    })
+    doc('t_sub').description = [both, block('c', [span('Last')])]
+    const same = await edit({ abstract: 'One bold\n\nTwo\n\nLast one' })
+    expect(same[0]).toEqual(both)
+    const split = await edit({ abstract: 'One bold\n\nTwo more\n\nLast one' })
+    expect(split.map(textOf)).toEqual(['One bold', 'Two more', 'Last one'])
+    expect(split[0].children[1]).toMatchObject({
+      text: 'bold',
+      marks: ['strong'],
+    })
+    expect(split.map((b) => b.style)).toEqual(['h3', 'h3', 'normal'])
+    expect(new Set(split.map((b) => b._key)).size).toBe(3)
+  })
+
+  it('any edit stores exactly the text sent, and never half an emoji', async () => {
+    // Seeded, so a failure repeats.
+    let n = 7
+    const rnd = (max: number) => (n = (n * 48271) % 2147483647) % max
+    const bits = ['a', 'docs', ' ', '.', '😀', '😁', '\n\n', '\n', 'fast', 'é']
+    for (let run = 0; run < 150; run++) {
+      doc('t_sub').description = structuredClone(RICH)
+      const chars = [...TEXT]
+      for (let k = 0; k <= rnd(6); k++)
+        chars.splice(
+          rnd(chars.length),
+          rnd(9),
+          ...Array.from({ length: rnd(4) }, () => bits[rnd(bits.length)]),
+        )
+      const abstract = chars.join('')
+      const got = await edit({ abstract })
+      expect(
+        got
+          .map(textOf)
+          .flatMap((t) => t.split(/\n\s*\n/))
+          .map((t) => t.trim())
+          .filter(Boolean),
+        JSON.stringify(abstract),
+      ).toEqual(
+        abstract
+          .split(/\n\s*\n/)
+          .map((t) => t.trim())
+          .filter(Boolean),
+      )
+      for (const b of got)
+        for (const c of b.children) expect(c.text.isWellFormed()).toBe(true)
+    }
+  })
+
+  it('an emoji is one character to the edit, also across spans', async () => {
+    doc('t_sub').description = [
+      block('b', [span('go 😀', 'l1'), span('😁')], { markDefs: LINK }),
+    ]
+    const [b] = await edit({ abstract: 'go 😁' })
+    expect(textOf(b)).toBe('go 😁')
+    for (const c of b.children) expect(c.text.isWellFormed()).toBe(true)
+  })
+
+  it('a change between the read and the write is a CONFLICT, not overwritten', async () => {
+    const real = fetch.getMockImplementation()!
+    fetch.mockImplementation(async (q, params) => {
+      const seen = structuredClone(await real(q, params))
+      if (q === ONE_TALK)
+        Object.assign(doc('t_sub'), {
+          description: blocks('theirs'),
+          _rev: 'r1',
+        })
+      return seen
+    })
+    const r = await gql(UPDATE, as('u_me'), {
+      id: 't_sub',
+      input: { abstract: TEXT + ' mine' },
+    })
+    fetch.mockImplementation(real)
+    expect(errOf(r)?.[0].code).toBe('CONFLICT')
+    expect(stored()).toEqual(blocks('theirs'))
+  })
+
+  it('an unsafe stored link is not served, nor written back by an edit', async () => {
+    const hrefs = [
+      'javascript:alert(1)',
+      ' JavaScript:alert(1)',
+      'data:text/html,x',
+      '//evil.example',
+      '/\\evil.example',
+      '/\t/evil.example',
+      'https:evil.example',
+      undefined,
+    ]
+    const good = ['/tickets', 'https://x.no', 'mailto:a@x.no']
+    doc('t_sub').description = [...hrefs, ...good].map((href, i) =>
+      block(`b${i}`, [span(`word ${i} `), span('here', 'strong', 'l1')], {
+        markDefs: [{ _type: 'link', _key: 'l1', href }],
+      }),
+    )
+    const r = await gql(FULL, as('u_me'), { id: 't_sub' })
+    const seen = r.data.myProposal.description
+    expect(
+      seen.flatMap((b: { markDefs: { href: string }[] }) =>
+        b.markDefs.map((d) => d.href),
+      ),
+    ).toEqual(good)
+    expect(seen[0].children[1]).toEqual({ ...span('here', 'strong') })
+    const list = await gql('{ myProposals { id description } }', as('u_me'))
+    expect(JSON.stringify(list.data)).not.toMatch(/evil|alert|data:/)
+    const abstract = seen.map(textOf).join('\n\n') + ' edited'
+    expect(JSON.stringify(await edit({ abstract }))).not.toMatch(
+      /evil|alert|data:/,
+    )
   })
 })
 

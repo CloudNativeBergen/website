@@ -15,6 +15,16 @@
 // program is published.
 import type { SanityClient } from '@sanity/client'
 import type { NotificationEvent } from '@runkonf/tenancy/notify'
+import {
+  type Blocks,
+  canonical,
+  key,
+  mergeText,
+  paragraphs,
+  readBlocks,
+  toBlocks,
+  toText,
+} from './rich-text'
 import { OPTIONS, type Tenant } from './source'
 
 /** konf-identity `SpeakerLink`: safe match keys and the profile. */
@@ -111,9 +121,6 @@ export interface ScheduleInfo {
   startTime: string | null
   endTime: string | null
 }
-/** Portable Text blocks, as validated by `toPortableText`. */
-export type Blocks = Row[]
-
 /** The speaker's own view: their text and status. No review, score or note. */
 export interface MyProposal {
   id: string
@@ -324,13 +331,18 @@ const keyOf = (v: unknown) =>
  * Validates Portable Text from a caller and rebuilds it from allowed parts
  * only: unknown keys are dropped, an unknown block type, style, list, mark
  * or link scheme is refused. Text length is capped by the abstract rule.
+ * A block equal to one in `stored` is kept as it is: the site and Studio can
+ * store styles this refuses, and sending those back is not a change.
  */
-export function toPortableText(v: unknown): Blocks {
+export function toPortableText(v: unknown, stored: Blocks = []): Blocks {
   const bad = (m: string) => no('BAD_USER_INPUT', `Description: ${m}`)
   if (!Array.isArray(v)) return bad('must be a list of blocks')
   if (v.length > MAX_BLOCKS) bad('too many blocks')
   if (JSON.stringify(v).length > MAX_JSON) bad('too large')
+  const kept = new Map(stored.map((b) => [canonical(b), b]))
   return v.map((b) => {
+    const same = kept.get(canonical(b))
+    if (same) return same
     if (!isObj(b) || b._type !== 'block') return bad('only text blocks')
     const style = b.style ?? 'normal'
     if (typeof style !== 'string' || !STYLES.has(style)) bad('style')
@@ -383,17 +395,29 @@ export function toPortableText(v: unknown): Blocks {
   })
 }
 
-/** `description` (Portable Text) wins over `abstract`; both is an error. */
-function withDescription(p: ProposalFields): ProposalFields {
-  if (p.description == null) {
-    const { description, ...rest } = p
-    void description
-    return rest
-  }
-  if (p.abstract != null)
+/**
+ * Resolves `description` (Portable Text) or `abstract` (plain text) to the
+ * blocks to write and the text the rules judge; both is an error. On an edit
+ * (`stored`), text that equals what the client read is no change and is left
+ * out, and an edited `abstract` goes into the stored blocks (#2120).
+ */
+function withDescription(
+  { description, abstract, ...rest }: ProposalFields,
+  stored: Blocks | null = null,
+): ProposalFields {
+  if (description != null && abstract != null)
     no('BAD_USER_INPUT', 'Send description or abstract, not both')
-  const blocks = toPortableText(p.description)
-  return { ...p, description: blocks, abstract: toText(blocks) ?? '' }
+  if (description != null) {
+    if (stored && canonical(description) === canonical(stored)) return rest
+    const blocks = toPortableText(description, stored ?? [])
+    return { ...rest, description: blocks, abstract: toText(blocks) ?? '' }
+  }
+  if (abstract === undefined) return rest
+  if (abstract === null || !stored) return { ...rest, abstract }
+  const sent = paragraphs(abstract).join('\n\n')
+  if (sent && sent === paragraphs(toText(stored) ?? '').join('\n\n'))
+    return rest
+  return { ...rest, abstract, description: mergeText(stored, abstract) }
 }
 
 // ---- Sanity ----------------------------------------------------------------
@@ -452,31 +476,6 @@ export const CONFERENCE_CFP = `*[_type == "conference" && _id == $conferenceId &
       formats, "topicIds": topics[]._ref
     }`
 
-// Portable text <-> plain text: the API speaks paragraphs.
-const toText = (v: unknown) => {
-  const text = (Array.isArray(v) ? (v as Row[]) : [])
-    .filter((b) => b?._type === 'block')
-    .map((b) =>
-      (Array.isArray(b.children) ? (b.children as Row[]) : [])
-        .map((c) => (typeof c.text === 'string' ? c.text : ''))
-        .join(''),
-    )
-    .join('\n\n')
-  return text.trim() || null
-}
-const key = () => crypto.randomUUID().replace(/-/g, '').slice(0, 12)
-export const toBlocks = (text: string) =>
-  text
-    .split(/\n\s*\n/)
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .map((p) => ({
-      _type: 'block',
-      _key: key(),
-      style: 'normal',
-      markDefs: [],
-      children: [{ _type: 'span', _key: key(), text: p, marks: [] }],
-    }))
 const ref = (id: string) => ({ _type: 'reference', _ref: id, _key: key() })
 
 const s = (v: unknown) => (typeof v === 'string' && v.trim()) || null
@@ -547,9 +546,7 @@ const toProposal = (r: Row, speakerId: string, now: Date): Stored => {
         ? { bio: s(p.bio), links: strs(p.links), consent: consent(p.consent) }
         : { bio: null, links: [], consent: null }),
     })),
-    description: Array.isArray(r.description)
-      ? (r.description as Blocks)
-      : null,
+    description: readBlocks(r.description),
     tos: r.tos === true,
     withdrawnReason: s(r.withdrawnReason),
     conference: { id: r.conferenceId as string },
@@ -700,8 +697,8 @@ export class MyProposals {
 
   async update(w: Who, id: string, raw: ProposalFields) {
     this.assertWritable()
-    const input = withDescription(raw)
     const cur = await this.load(w, id)
+    const input = withDescription(raw, cur.description)
     const now = this.now()
     const keys = Object.keys(input).filter(
       (k) => input[k as keyof ProposalFields] !== undefined,
