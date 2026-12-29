@@ -471,21 +471,24 @@ so they would still say "not switched".
 The mutation refuses unless the latest member sync is under two hours old, did
 not fail, ran after the org was created, and reported no access drift for the org
 (missing in identity, missing in Sanity, role mismatch). A report it cannot read
-refuses too, and so does an org with no members in identity. A sync that is
-running during the switch cannot grant either: the grant itself is conditional on
-there being no `member_source` row. Orgs still
-granting get the same check every hour, report-only, in job
+refuses too, and so does an org where no member in identity can manage members
+(owner or admin). The write repeats that member check, and checks that the report
+is still the same one. A sync that is running during the switch cannot grant
+either: the grant itself is conditional on there being no `member_source` row.
+Orgs still granting get the same check every hour, report-only, in job
 `identity.member_sync.preflight`. `ownersBelowTwo` does not block.
 
 Organizers who have no Konf account yet can be accepted (#2309): the preflight
 row in identity D1 `job_status` holds their speaker ids in
-`missingInIdentityIds`, and `acceptedMissing: ["<speaker id>"]` names them in the
-mutation. Everyone missing must be named (at most 100 ids); any other drift still
+`missingInIdentityIds` (query in step 4 below), and
+`acceptedMissing: ["<speaker id>"]` names them in the mutation. Everyone missing must be named (at most 100 ids); any other drift still
 refuses. The audit event records the ids that were both accepted and missing. They
 lose `/admin` at the switch and must be invited in Kontroll; until they join, the
 drift alert lists their ids. In the week of watching the preflight (step 2 below)
 they do not count as drift. A refusal is `BAD_USER_INPUT` with a `reason`
-(`SWITCH_REFUSALS`, `services/identity/src/data/job-status.ts`).
+(`SWITCH_REFUSALS`, `services/identity/src/data/job-status.ts`). The report of an
+org that has switched, or is listed in `MEMBER_SOURCE_ORGS`, has a count but never
+ids, so there `MISSING_ORGANIZERS_UNKNOWN` does not go away after the next sync.
 
 While the row exists, on the site:
 
@@ -588,11 +591,76 @@ before that: the sync would stop granting while the site still reads Sanity.
    with Konf"; so are CLI bearer tokens.
 2. Watch the preflight for a week (owner decision 2): no access drift for the
    org on any day. Fix drift in Kontroll or Sanity, not by switching.
-3. Switch, as an operator on the operator lane:
-   `mutation { setMemberSource(orgId: "<id>", identity: true) }`. Audited as
-   `member_source.identity`.
-4. Check: an organizer's `/admin` still works; Kontroll shows the same members.
-5. Roll back with `identity: false` (always allowed, audited). The sync grants
+3. Check that the org has no draft edition in preparation. After the switch nobody
+   can open `/admin` on a draft's address: identity gives no session, and so no
+   role, on a host that does not resolve publicly. Take the draft live first
+   (`docs/EDITION_LIFECYCLE.md`), or wait with the switch. A draft created after
+   the switch has the same limit. Read-only, in tenant-directory D1
+   (`konf-tenant-directory`); it must return no rows:
+
+   ```sql
+   SELECT id, slug, name FROM conferences
+   WHERE org_id = '<org id>' AND lifecycle = 'draft';
+   ```
+
+4. Read the latest preflight report for the org. Read-only, in identity D1
+   (`konf-identity`):
+
+   ```sql
+   SELECT datetime(j.ran_at / 1000, 'unixepoch') AS ran_at_utc,
+          j.status,
+          json_extract(d.value, '$.counts') AS counts,
+          json_extract(d.value, '$.missingInIdentityIds') AS missing_ids
+   FROM job_status AS j
+   LEFT JOIN json_each(j.detail) AS d
+     ON json_extract(d.value, '$.orgId') = '<org id>'
+   WHERE j.job = 'identity.member_sync.preflight';
+   ```
+
+   - `status` covers all orgs and must be `ok` or `drift`. No row means that the
+     sync has never run.
+   - `counts` is null when the report has no access drift for the org. It is also
+     null for a mistyped org id, or an org the sync has not seen yet. If it is
+     set, `missingInSanity` and `roleMismatch` must be 0, or the switch refuses.
+   - `missing_ids` are the `_id`s of `speaker` documents in Sanity, not user ids.
+     Look up each one before you accept it. The person loses `/admin` at the
+     switch. `[]` in the answer can also mean that you are not logged in to Sanity:
+
+     ```bash
+     npx sanity documents query '*[_type == "speaker" && _id in ["<speaker id>"]]{_id, name}'
+     ```
+
+   Do not change members between this report and the switch, in Kontroll or in
+   Sanity `organizers[]`, and ask the org's organizers not to. The switch reads
+   the report, which can be up to two hours old. Apart from the check that someone
+   can manage members, it does not see later changes. If someone did change, wait
+   for the next hourly sync and read the report again.
+
+5. Switch, as an operator on the operator lane. With nobody missing:
+
+   ```graphql
+   mutation {
+     setMemberSource(orgId: "<org id>", identity: true)
+   }
+   ```
+
+   With missing organizers, name every id from `missing_ids` that you looked up:
+
+   ```graphql
+   mutation {
+     setMemberSource(
+       orgId: "<org id>"
+       identity: true
+       acceptedMissing: ["<speaker id>", "<speaker id>"]
+     )
+   }
+   ```
+
+   Audited as `member_source.identity`. Then invite the accepted people in
+   Kontroll.
+
+6. Check: an organizer's `/admin` still works; Kontroll shows the same members.
+7. Roll back with `identity: false` (always allowed, audited). The sync grants
    again from the next run.
 
 Known gaps, for phase 2 or later:

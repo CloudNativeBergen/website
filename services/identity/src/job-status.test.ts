@@ -285,6 +285,17 @@ describe('member source switch (#2101)', () => {
         "INSERT OR REPLACE INTO member (id, organizationId, userId, role) VALUES ('m-s', 'org-s', 'u-s', 'admin')",
       )
       .run()
+    // An admin elsewhere, in every test: they must never count for org-s.
+    await d1
+      .prepare(
+        "INSERT OR REPLACE INTO organization (id, name, slug, createdAt) VALUES ('org-else', 'e', 'e', 1)",
+      )
+      .run()
+    await d1
+      .prepare(
+        "INSERT OR REPLACE INTO member (id, organizationId, userId, role) VALUES ('m-e', 'org-else', 'u-s', 'admin')",
+      )
+      .run()
     await d1
       .prepare("DELETE FROM audit_event WHERE action LIKE 'member_source.%'")
       .run()
@@ -399,6 +410,36 @@ describe('member source switch (#2101)', () => {
     expect(await switched()).toBe(false)
     expect(await audits()).toEqual([])
   })
+
+  const setRole = (role: string) =>
+    d1
+      .prepare("UPDATE member SET role = ?1 WHERE organizationId = 'org-s'")
+      .bind(role)
+      .run()
+
+  it.each(['member', '', 'ow ner', 'administrator'])(
+    'refuses when the only role in the org is %j, which cannot manage members',
+    async (role) => {
+      await cleanRun()
+      await setRole(role)
+      const res = await gql(platform, SWITCH)
+      expect(res.errors?.[0].extensions.reason).toBe('NO_MEMBERS')
+      expect(await switched()).toBe(false)
+      expect(await audits()).toEqual([])
+    },
+  )
+
+  it.each(['member,admin', ' Admin '])(
+    'switches when the only role in the org is %j, as can() reads it',
+    async (role) => {
+      await cleanRun()
+      await setRole(role)
+      expect(await gql(platform, SWITCH)).toEqual({
+        data: { setMemberSource: true },
+      })
+      expect(await switched()).toBe(true)
+    },
+  )
 
   it('gives an unknown organization its own reason, both ways', async () => {
     await cleanRun()
@@ -550,6 +591,43 @@ describe('member source switch (#2101)', () => {
         ),
         'MEMBER_SYNC_CHANGED',
       )
+    })
+
+    it.each([
+      ['removed', "DELETE FROM member WHERE organizationId = 'org-s'"],
+      [
+        'demoted',
+        "UPDATE member SET role = 'member' WHERE organizationId = 'org-s'",
+      ],
+    ])(
+      'does not switch when the only admin is %s after the check',
+      async (_, sql) => {
+        await report(entry(['sp-1']))
+        await refused(await accept(['sp-1'], racing(sql)), 'NO_MEMBERS')
+      },
+    )
+
+    it('does not promise a switched organization that the next sync helps', async () => {
+      await report(entry(['sp-1']))
+      await accept(['sp-1'])
+      expect(await switched()).toBe(true)
+      // Once switched, the main report has the count and never the ids.
+      await report()
+      await d1
+        .prepare(
+          "UPDATE job_status SET detail = ?1 WHERE job = 'identity.member_sync'",
+        )
+        .bind(JSON.stringify([entry(undefined)]))
+        .run()
+      const res = await accept(['sp-1'])
+      expect(res.errors?.[0]).toMatchObject({
+        message: expect.stringContaining(
+          'If the organization has already switched, no new switch is needed.',
+        ),
+        extensions: { reason: 'MISSING_ORGANIZERS_UNKNOWN' },
+      })
+      expect(await switched()).toBe(true)
+      expect(await audits()).toHaveLength(1)
     })
 
     it('does not switch when the sync had stored only one of its reports at the check', async () => {
