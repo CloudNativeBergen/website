@@ -802,17 +802,28 @@ describe('operator role change (#1967)', () => {
 
 describe('members list above the D1 parameter cap (#2018)', () => {
   it('returns every provider for 150 members in at most 2 queries', async () => {
-    const { orgId, members } = await org(
-      'owner',
-      ...Array<string>(149).fill('member'),
+    const { orgId } = await org()
+    // Batched: one statement per round trip nearly hit the timeout in CI.
+    await d1.batch(
+      Array.from({ length: 150 }, (_, i) => {
+        const userId = `${orgId}-u${i}`
+        return [
+          d1
+            .prepare('INSERT INTO user (id, name, email) VALUES (?1, ?1, ?2)')
+            .bind(userId, `${userId}@example.com`),
+          d1
+            .prepare(
+              'INSERT INTO member (id, organizationId, userId, role) VALUES (?, ?, ?, ?)',
+            )
+            .bind(`${orgId}-m${i}`, orgId, userId, i ? 'member' : 'owner'),
+          d1
+            .prepare(
+              "INSERT INTO account (id, accountId, providerId, userId) VALUES (?, ?, 'github', ?)",
+            )
+            .bind(`a-${userId}`, `gh-${userId}`, userId),
+        ]
+      }).flat(),
     )
-    for (const m of members)
-      await run(
-        "INSERT INTO account (id, accountId, providerId, userId) VALUES (?, ?, 'github', ?)",
-        `a-${m.userId}`,
-        `gh-${m.userId}`,
-        m.userId,
-      )
     let queries = 0
     const DB = new Proxy(d1, {
       get: (t, k) =>
