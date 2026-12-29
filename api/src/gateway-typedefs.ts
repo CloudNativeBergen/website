@@ -6,4 +6,19 @@
  */
 export const GATEWAY_TYPEDEFS = `
   type SiteRolloutFlags { apiRead: Boolean! identityLogin: Boolean! d1Write: Boolean! }
-  extend type Query { health: String! rolloutFlags: SiteRolloutFlags }`
+  type MemberAuthority {
+    "The org that holds the asserted host in the directory."
+    orgId: ID!
+    "True when identity owns this org's roles (#2101): the site reads its organizers from here, not Sanity."
+    identitySource: Boolean!
+    "The caller's live org role; null without a signed-in user or membership."
+    role: String
+  }
+  extend type Query {
+    health: String!
+    rolloutFlags: SiteRolloutFlags
+    """
+    Who owns the roles of the org on the site's asserted host, also when the host is unverified, inactive or a draft (#2101). Null for a host the directory does not hold, and for every caller but the site's signed server lane.
+    """
+    memberAuthority: MemberAuthority
+  }`
