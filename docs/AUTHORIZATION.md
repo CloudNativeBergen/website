@@ -601,11 +601,12 @@ Nothing is logged:
   admin. If the identity role could not be read, a possible `identity_only` is
   missed; the preflight finds it;
 - when Sanity could not be read;
-- when the gateway cannot answer and this instance has not read the host as "not
-  switched" in the last 10 minutes. `/admin` is then refused, with an
-  `[authz-deny]` line;
-- when the request org is unresolved, or the directory and Sanity hold the host
-  for different orgs (also `[authz-deny]`);
+- when the directory and Sanity hold the host for different orgs. `/admin` is then
+  refused, with an `[authz-deny]` line;
+- when the gateway cannot answer or the request org is unresolved, and this
+  instance has not read the host as "not switched" in the last 10 minutes (also
+  refused, with `[authz-deny]`). Within those 10 minutes Sanity still decides,
+  and an organizer in Sanity is logged as `unknown`;
 - for a switched org, or by an instance that has seen the switch;
 - in development and preview builds, or with `KONF_API_DISABLED=1`;
 - when the server stops before the check after the response is done.
