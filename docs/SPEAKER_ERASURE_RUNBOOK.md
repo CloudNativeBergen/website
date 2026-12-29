@@ -481,8 +481,10 @@ Cases nothing finds. Check the talks by hand when they apply:
 - **An archived release.** Its documents are not in the dataset, so a snapshot in
   one is not seen, cleared or counted, and unarchiving the release restores it.
   If a release that held one of the person's talks was archived earlier,
-  unarchive it **before the first `--commit`**, and archive it again after. If the
-  person is already erased, unarchive it, re-run `--commit`, and archive it again.
+  unarchive it **before the first `--commit`** (an erasure from the admin page
+  counts as one). If the person is already erased, unarchive it and re-run
+  `--commit`. Archive it again only once the run says `CLEAN`: archiving hides a
+  copy that was not cleared, and the next run would then say `CLEAN` too.
   If they also had merged duplicates, check the talks in that release by hand:
   `CLEAN` does not cover them, because the ids of the duplicates are gone and a
   copy that names only a duplicate is not found.

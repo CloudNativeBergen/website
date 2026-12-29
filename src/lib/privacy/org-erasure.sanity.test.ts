@@ -145,6 +145,24 @@ describe('the ownership probe and a copy in an active release', () => {
     expect(plan.fullSpeakerIds).toEqual([])
   })
 
+  it('keeps a speaker whose release copy has no owner the probe can read', async () => {
+    // The other organization's new edition exists only in the release.
+    seed(
+      {
+        _id: 'versions.rel.conf-new',
+        _type: 'conference',
+        organization: ref('org-b'),
+      },
+      talk('versions.rel.talk-2', 'conf-new', {
+        speakerSnapshot: snapshot('ada'),
+      }),
+    )
+
+    const plan = await planOrgErasure(EMAIL, 'org-a')
+
+    expect(plan.fullSpeakerIds).toEqual([])
+  })
+
   it('keeps a speaker when the probe cannot see a document of the plan', async () => {
     seed(
       talk('versions.rel.talk-1', 'conf-a', {

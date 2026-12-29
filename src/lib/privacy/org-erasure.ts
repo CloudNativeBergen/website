@@ -157,12 +157,15 @@ async function sharedReason(
     )) ?? []
   // Raw ids, drafts and release versions included. A row the probe cannot
   // read is not proven ours, so it counts as foreign and the erase is refused.
+  // So does a release copy with no owner: its conference may exist only in that
+  // release. Other ownerless rows, such as sign-in tokens, are allowed.
   const seen = new Set(owners.map((o) => o._id))
   const foreign =
     ids.filter((id) => !seen.has(id)).length +
     owners.filter(
       (o) =>
         (o.owner && o.owner !== orgId) ||
+        (!o.owner && !o.members?.length && o._id.startsWith('versions.')) ||
         (o.members ?? []).some((m) => m && m !== orgId),
     ).length
   return foreign > 0
