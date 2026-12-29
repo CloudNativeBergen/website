@@ -59,13 +59,12 @@ const deleteEdition = async (orgId: string, id: string) => {
   if (subgraphRows.get(id) === orgId) subgraphRows.delete(id)
 }
 /** What going live asks konf-conference for, in order (#2308). */
-const prepareEdition = async (
-  ..._: [orgId: string, id: string, lifecycle: string, plan: unknown]
-) => ({ bindingMismatch: ['titoEventSlug'] })
-const setPublished = async (
-  ..._: [orgId: string, id: string, plan: unknown]
-): Promise<void> => undefined
-const bindingMismatch = async (..._: [orgId: string, id: string]) => [
+type EditionsRpc = NonNullable<Parameters<typeof worker.fetch>[1]>['EDITIONS']
+const prepareEdition: EditionsRpc['prepareEdition'] = async () => ({
+  bindingMismatch: ['titoEventSlug'],
+})
+const setPublished: EditionsRpc['setPublished'] = async () => {}
+const bindingMismatch: EditionsRpc['bindingMismatch'] = async () => [
   'checkinEventId',
 ]
 const editionsRpc = {
