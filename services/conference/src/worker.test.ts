@@ -1971,6 +1971,15 @@ describe('Editions going live (#2308)', () => {
     expect(row().title).toBe('edit')
   })
 
+  it('setPublished fails when the row is gone by the time it writes', async () => {
+    beforeUpdate(() =>
+      sqlite.exec(`DELETE FROM conferences WHERE conference_id = '${ID}'`),
+    )
+    await expect(publish()).rejects.toThrow(
+      `conference ${ID} not found in this org`,
+    )
+  })
+
   // The caller's order: prepare, then the directory says live, then publish.
   describe('stopped, then repeated', () => {
     let lifecycle: string
