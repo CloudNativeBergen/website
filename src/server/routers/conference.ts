@@ -757,7 +757,7 @@ export const conferenceRouter = router({
       // so a failure here is logged, not reported as a failed save.
       try {
         const domains = await clientReadUncached.fetch<string[] | null>(
-          // groq-global: keyed by the SERVER-resolved conference id, never client input.
+          // groq-global-scoped: point read by the SERVER-resolved conference id.
           `*[_type == "conference" && _id == $id][0].domains`,
           { id: conferenceId },
         )
