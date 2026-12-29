@@ -236,8 +236,10 @@ async function sweep(
  * `versions` holds the draft and the versions in an `active` release, which
  * a write patches. `locked` holds the versions in any other release: Sanity
  * locks a scheduled release's versions, and patching one would fail the whole
- * transaction on every attempt. `releasesListed` is false when the release
- * list did not load; release versions are then left out of both.
+ * transaction on every attempt. `releasesListed` is false when the versions may
+ * be incomplete: the release list did not load (release versions are then left
+ * out of both), or the version lookup did not answer with a list (a version in
+ * a release the list does not name yet is then missing). Unknown is not "none".
  */
 export async function readTalkVersions(
   client: VersionsClient,
@@ -286,6 +288,9 @@ export async function readTalkVersions(
       `[feedback] could not list releases; skipping release versions of ${talkId}`,
     )
   }
+  if (!Array.isArray(found)) {
+    console.error(`[feedback] could not look up the versions of ${talkId}`)
+  }
   const ids = new Set([
     `drafts.${talkId}`,
     // Asked for by id too, since GROQ can lag; a release that ended holds
@@ -311,7 +316,7 @@ export async function readTalkVersions(
     published: published ?? null,
     versions: docs.filter(writable),
     locked: docs.filter((d) => !writable(d)),
-    releasesListed,
+    releasesListed: releasesListed && Array.isArray(found),
   }
 }
 

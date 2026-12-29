@@ -38,7 +38,7 @@ export function ErasurePreview({
         className="space-y-2 rounded-lg border border-gray-200 p-4 dark:border-gray-700"
       >
         <h2 className="text-lg font-semibold">
-          Verification: {result.clean ? 'CLEAN' : 'RESIDUAL DATA FOUND'}
+          Verification: {result.clean ? 'CLEAN' : 'NOT CLEAN'}
         </h2>
         <ul className="font-mono text-sm">
           {result.verification.map((line) => (
@@ -47,8 +47,10 @@ export function ErasurePreview({
         </ul>
         {!result.clean && (
           <p className="text-sm text-red-700 dark:text-red-400">
-            Something is left. Run the preview again, or ask the platform
-            operator to use the CLI.
+            Something is left or could not be checked. If a speaker line above
+            says so, send that line to the platform operator, who finishes with
+            the CLI: the address is erased, so this page cannot find the speaker
+            again. For any other line, run the preview again.
           </p>
         )}
       </section>

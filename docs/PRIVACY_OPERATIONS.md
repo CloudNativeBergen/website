@@ -48,7 +48,7 @@ Note: The conference does not share attendee lists with sponsors and does not pr
 - Data: name, bio, photo, contact info, talk details, travel arrangement data (if applicable), media (recordings), bank details for reimbursements.
 - Purposes: CFP selection, scheduling, logistics, publication of talk info and recordings, travel support if offered, reimbursements.
 - Legal bases: contract (speaking engagement), legitimate interests (publishing talk info/recordings as core event output), consent (optional promotional uses beyond core publication), legal obligation (financial records).
-- Retention: program archive indefinitely (talk title, abstract, speaker name/bio); raw recordings per media policy; financial records 5 years.
+- Retention: program archive indefinitely (talk title, abstract); speaker name, bio and photo until the speaker is erased ([decision 8](./AUTHORIZATION.md)); raw recordings per media policy; financial records 5 years.
 
 ### C) Sponsors
 
@@ -140,7 +140,8 @@ Adjust as needed; document exceptions.
 - Registration (name, email, ticket, check‑in): 12 months after event
 - Accounting/finance (invoices, reimbursements): 5 years (Norwegian law)
 - Marketing consent logs: duration of consent + 24 months inactive, then delete or re-permission
-- Speaker program archive (talk title, abstract, speaker name/bio): indefinitely (archival/public interest)
+- Speaker program archive (talk title, abstract): indefinitely (archival/public interest)
+- Speaker name, bio and photo in that archive, including the profile snapshot stored on a talk: until the speaker is erased, then cleared ([decision 8](./AUTHORIZATION.md): name and photo stay only with the speaker's consent to archival, and no such consent is recorded today; [runbook](./SPEAKER_ERASURE_RUNBOOK.md) step 3e)
 - Raw video/photo assets: 12–24 months, then keep only mastered/publication versions needed for archive
 - Safety/incident logs: 3 years unless legal need requires longer
 - Session Feedback (anonymous colour and optional comment per session): 24 months after the conference ends, then folded into per-session totals and deleted (daily `/api/cron/feedback-fold`); earlier when every speaker of the session is erased (speaker erasure, [runbook](./SPEAKER_ERASURE_RUNBOOK.md) step 3d). A session held by a scheduled Content Release keeps its responses until the release is published or archived; answers a session got before it was moved to another conference are deleted only on request (runbook step 3d has the commands).

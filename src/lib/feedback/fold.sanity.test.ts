@@ -27,6 +27,7 @@ const h = vi.hoisted(() => ({
   store: null as null | VersionedSanityStore,
   releases: [] as { name: string; state: string }[],
   releasesFail: false,
+  versionsUnread: false,
   rolloutFlags: vi.fn(),
   mergeKonfApiConference: vi.fn(),
   revalidateTag: vi.fn(),
@@ -53,6 +54,7 @@ vi.mock('@/lib/sanity/client', async () => {
   const withReleases = (w: Writer): Writer => ({
     ...w,
     fetch: async (query, params, options) => {
+      if (h.versionsUnread && query.includes('sanity::versionOf')) return null
       if (!query.includes('releases::all()')) {
         return w.fetch(query, params, options)
       }
@@ -171,6 +173,7 @@ const deletesPerCommit = () =>
 beforeEach(() => {
   h.releases = []
   h.releasesFail = false
+  h.versionsUnread = false
   h.revalidateTag.mockReset()
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -604,6 +607,19 @@ describe('foldTalkFeedback: chunks and guards', () => {
       conference('conf-old', '2024-09-01'),
       talk('talk-1'),
       { ...talk('versions.rel-s.talk-1'), _rev: 'rev-rel' },
+      response('r-1', 'green'),
+    ])
+    const outcome = await foldTalkFeedback('talk-1', { now: NOW })
+    expect(outcome).toEqual({ status: 'held', responses: 0 })
+    expect(store().commits).toEqual([])
+    expect(store().doc('r-1')).toBeDefined()
+  })
+
+  it('holds the talk when the version lookup answers no list, writing nothing', async () => {
+    h.versionsUnread = true
+    store().reset([
+      conference('conf-old', '2024-09-01'),
+      talk('talk-1'),
       response('r-1', 'green'),
     ])
     const outcome = await foldTalkFeedback('talk-1', { now: NOW })

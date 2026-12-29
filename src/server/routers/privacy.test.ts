@@ -12,6 +12,7 @@ const createMock = vi.fn()
 vi.mock('@/lib/sanity/client', () => ({
   clientReadUncached: { fetch: (q: string, p?: unknown) => fetchMock(q, p) },
   clientWrite: {
+    withConfig: () => ({ fetch: (q: string, p?: unknown) => fetchMock(q, p) }),
     create: (doc: unknown) => createMock(doc),
     transaction: () => {
       const tx = {
@@ -135,6 +136,7 @@ function plan(over: Record<string, unknown> = {}) {
     refusals: [],
     revocations: [],
     sharedByLinkOnly: [],
+    snapshotsHeld: [],
     ...over,
   }
 }

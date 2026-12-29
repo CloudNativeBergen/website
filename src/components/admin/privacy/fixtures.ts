@@ -45,3 +45,35 @@ export const sharedSpeakerPreview: OrgErasurePreview = {
     'The speaker profile, and the talks that point at it, stay: the person also has data at another organization.',
   ],
 }
+
+/** A full erasure that has to leave a profile copy in a scheduled release. */
+export const heldSnapshotPreview: OrgErasurePreview = {
+  email: 'ada@example.com',
+  nothingFound: false,
+  refusals: [],
+  groups: [
+    {
+      kind: 'speaker',
+      title: 'Speaker profile',
+      action: 'erase',
+      note: 'Anonymised in place: name becomes "Deleted speaker", email, photo, bio, links and logins are removed.',
+      items: [{ id: 'speaker-1', label: 'Ada Lovelace' }],
+    },
+    {
+      kind: 'heldSnapshots',
+      title: 'Profile copies on talks that cannot be cleared now',
+      action: 'keep',
+      note: 'A talk keeps a copy of the speaker’s profile from when it was submitted. These copies stay, and the verification will not say CLEAN. Do what each line says and run the preview again before you erase: afterwards only the platform operator can finish, with the CLI.',
+      items: [
+        {
+          id: 'versions.rAutumn.talk-1',
+          label:
+            'Analytical engines: the copy waits in a release that is not active (Sanity locks it): unschedule the release, re-run, then schedule or archive it again. Do not archive it first: that only hides the copy, and unarchiving brings it back',
+        },
+      ],
+    },
+  ],
+  remains: [
+    'Data held by other organizations is neither shown nor touched here.',
+  ],
+}

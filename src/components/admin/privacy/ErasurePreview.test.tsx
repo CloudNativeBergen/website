@@ -32,4 +32,20 @@ describe('ErasurePreview confirm step', () => {
     expect(screen.queryByRole('button', { name: 'Erase' })).toBeNull()
     expect(screen.getByText('sole organizer')).toBeTruthy()
   })
+
+  it('sends an unfinished speaker to the operator, since the address no longer finds them', () => {
+    render(
+      <ErasurePreview
+        preview={sharedSpeakerPreview}
+        onErase={vi.fn()}
+        result={{ clean: false, verification: ['Speaker s'], counts: {} }}
+      />,
+    )
+    expect(
+      screen.getByText(/send that line to the platform operator/),
+    ).toBeTruthy()
+    expect(screen.getByRole('heading').textContent).toBe(
+      'Verification: NOT CLEAN',
+    )
+  })
 })

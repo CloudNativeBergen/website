@@ -113,6 +113,7 @@ function inputs(overrides: Partial<ErasureInputs> = {}): ErasureInputs {
       linkOnlyShared: [],
     },
     feedback: { talks: [] },
+    snapshots: { copies: [], unlistedTalkIds: [] },
     now: NOW,
     ...overrides,
   }
@@ -227,14 +228,31 @@ describe('the field patch — replace, never unset', () => {
       // accounts whose links this same plan unsets.
       'socialTagOptOut',
       'socialTagOptOutAt',
-      // The merge trail holds ANOTHER person's deleted record — name, email,
-      // bio, possibly gender/country. Leaving it would keep personal data alive
-      // on a document we have just told someone was erased.
-      'mergedWith',
       'consent.dataProcessing.ipAddress',
     ]) {
       expect(plan.speakerUnset, `${field} must be unset`).toContain(field)
     }
+  })
+
+  it('cuts the merge trail down to bare ids, and unsets one that holds no id', () => {
+    // Each entry holds ANOTHER person's deleted record — name, email, bio,
+    // possibly gender/country. Only the id stays, until the verification has
+    // looked for talk snapshots under it.
+    const plan = buildErasurePlan(inputs())
+    expect(plan.speakerSet.mergedWith).toEqual([
+      {
+        _key: 'speaker-dup',
+        _type: 'speakerMergeRecord',
+        loserId: 'speaker-dup',
+      },
+    ])
+    expect(plan.speakerUnset).not.toContain('mergedWith')
+
+    const noId = [{ _key: 'm', snapshot: '{"loser":{}}' }]
+    expect(
+      buildErasurePlan(inputs({ speaker: speakerDoc({ mergedWith: noId }) }))
+        .speakerUnset,
+    ).toContain('mergedWith')
   })
 
   it('carries the speaker _rev so its own patch can be revision-guarded', () => {
@@ -428,6 +446,7 @@ describe('idempotency — the whole patch is a fixed point', () => {
         linkOnlyShared: [],
       },
       feedback: { talks: [] },
+      snapshots: { copies: [], unlistedTalkIds: [] },
       now: '2099-12-31T23:59:59.000Z',
     }
   }
@@ -1575,34 +1594,40 @@ describe('buildErasurePlan — Session Feedback (speaker feedback spec §12.3)',
 })
 
 describe('cfp speaker snapshot (#2078)', () => {
-  it("clears the subject's profile snapshot on a talk, and only theirs", () => {
-    const snap = (id: string) => ({
-      speaker: { _type: 'reference', _ref: id, _weak: true },
-      name: 'Real Name',
-      bio: 'bio',
-      photoKey: 'p.jpg',
-    })
+  const copy = (id: string, extra: object = {}) => ({
+    id,
+    rev: `rev-${id}`,
+    locked: false,
+    attributed: true,
+    ...extra,
+  })
+
+  it('clears the reachable copies, and holds a locked one, an unattributed one and an unlisted talk', () => {
     const plan = buildErasurePlan(
       inputs({
-        referencingDocs: [
-          {
-            _id: 'talk-s',
-            _type: 'talk',
-            _rev: 'r1',
-            speakerSnapshot: snap(SPEAKER),
-          },
-          {
-            _id: 'talk-o',
-            _type: 'talk',
-            _rev: 'r2',
-            speakerSnapshot: snap('other'),
-          },
-        ],
+        snapshots: {
+          copies: [
+            copy('talk-s'),
+            copy('versions.r.talk-s', { locked: true }),
+            copy('talk-u', { attributed: false }),
+          ],
+          unlistedTalkIds: ['talk-x'],
+        },
       }),
     )
-    expect(plan.documentPatches.filter((p) => p.id === 'talk-s')).toMatchObject(
-      [{ rev: 'r1', unset: ['speakerSnapshot'] }],
-    )
-    expect(plan.documentPatches.map((p) => p.id)).not.toContain('talk-o')
+    expect(plan.documentPatches).toEqual([
+      {
+        id: 'talk-s',
+        type: 'talk',
+        rev: 'rev-talk-s',
+        unset: ['speakerSnapshot'],
+        reason: 'speaker profile snapshot',
+      },
+    ])
+    expect(plan.snapshotsHeld.map((h) => h.id)).toEqual([
+      'talk-u',
+      'versions.r.talk-s',
+      'talk-x',
+    ])
   })
 })

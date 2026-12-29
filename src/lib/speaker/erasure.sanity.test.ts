@@ -157,6 +157,12 @@ function routeFetch(query: string, params: Record<string, unknown> = {}) {
   if (query.includes('references($speakerId)')) {
     return Promise.resolve(world.referencing)
   }
+  // The snapshot branch (`./erasure-snapshots.ts`): null is a failed read.
+  if (query.includes('references($subjectIds)')) {
+    return Promise.resolve(
+      world.referencing.filter((d) => d._type === 'talk').map((d) => d._id),
+    )
+  }
   if (query.includes('issuedSpeakerTickets')) {
     return Promise.resolve(world.ticketTalks)
   }

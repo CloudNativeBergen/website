@@ -65,6 +65,11 @@
  * in a release is never patched (it would fail the transaction on every run):
  * the talk is reported as held. See `./erasure-feedback.ts`.
  *
+ * TALK PROFILE SNAPSHOT (#2078). The copy of the subject's profile that cfp
+ * stores on a talk at submission is cleared whole, on every version of the
+ * talk, one kept under a duplicate merged into them included. See
+ * `./erasure-snapshots.ts`.
+ *
  * SENT COMMUNICATIONS (#1265). Every `sponsorActivity` send record naming the
  * subject as a recipient — by ADDRESS, it holds no reference — has that
  * entry's name and email replaced by a marker; the subject, body and the rest
@@ -125,6 +130,11 @@ import {
   residualSpeakerFeedback,
   type SpeakerFeedbackInputs,
 } from './erasure-feedback'
+import {
+  fetchSpeakerSnapshotInputs,
+  planSpeakerSnapshotErasure,
+  type SpeakerSnapshotInputs,
+} from './erasure-snapshots'
 // Not through the `@/lib/feedback/server` barrel: it loads the summary's
 // email config, which asserts RESEND_API_KEY at import, and
 // `pnpm erase-speaker` must run without the email key.
@@ -181,7 +191,9 @@ const ID_SUFFIX_LENGTH = 8
  *    DELETED, and their data now lives inside somebody else's trail — is not
  *    reachable by id (that document is gone) and not reachable by GROQ inside
  *    the `snapshot` JSON string either, so it has its own email-keyed sweep:
- *    see {@link MERGE_TRAIL_ERASURE} and `mergeTrailDocs`.
+ *    see {@link MERGE_TRAIL_ERASURE} and `mergeTrailDocs`. The transaction
+ *    cuts the trail down to bare ids; they are unset last, once the
+ *    verification finds no talk profile snapshot ({@link dropMergedIds}).
  *  - `socialTagOptOut` / `socialTagOptOutAt` — a refusal to be @-mentioned in
  *    posts, and when it was made. `links` (the accounts it is ABOUT) is unset
  *    on the line above, so the pair describes nothing after an erasure; the
@@ -425,6 +437,8 @@ export interface ErasureInputs {
    * §12.3). See `./erasure-feedback.ts`.
    */
   feedback: SpeakerFeedbackInputs
+  /** Talk profile snapshots of the subject. See `./erasure-snapshots.ts`. */
+  snapshots: SpeakerSnapshotInputs
   /** Erasure timestamp, injected so tests are deterministic. */
   now: string
 }
@@ -512,6 +526,12 @@ export interface ErasurePlan {
    * patched (a locked version would fail the whole transaction); re-run.
    */
   feedbackHeld: { talkId: string; reason: string }[]
+  /**
+   * Talk documents whose profile snapshot this run cannot clear, and why: a
+   * locked release copy, a snapshot that names nobody on a co-spoken talk, or
+   * releases that could not be listed.
+   */
+  snapshotsHeld: { id: string; reason: string }[]
   /** Conference ids whose caches must be revalidated. */
   affectedConferenceIds: string[]
   /** Non-empty ⇒ the operation must not run. */
@@ -558,6 +578,24 @@ export function speakerEmailMatchSet(speaker: ErasureSpeakerDoc): string[] {
     .map((e) => normalizeEmail(typeof e === 'string' ? e : ''))
     .filter((e) => e.length > 0)
   return [...new Set(all)]
+}
+
+/** The deleted duplicates merged into this speaker, from its own trail. */
+function mergedSpeakerIds(speaker: ErasureSpeakerDoc): string[] {
+  const trail = Array.isArray(speaker.mergedWith) ? speaker.mergedWith : []
+  return trail.flatMap((entry: MergeTrailEntry | null) =>
+    typeof entry?.loserId === 'string' ? [entry.loserId] : [],
+  )
+}
+
+/** True when an erasure already cut every entry down to its ids. */
+function isTrailOfIds(trail: unknown): boolean {
+  if (!Array.isArray(trail)) return false
+  return trail.every((entry: MergeTrailEntry | null) =>
+    Object.keys(entry ?? {}).every((key) =>
+      ['_key', '_type', 'loserId'].includes(key),
+    ),
+  )
 }
 
 /** Union of two match sets, normalised and deduplicated. */
@@ -672,8 +710,26 @@ export function buildErasurePlan(inputs: ErasureInputs): ErasurePlan {
     speakerSet.email = targetEmail
   }
 
+  // The profile snapshots on their talks (#2078). One may be kept under a
+  // duplicate merged into them, and only `mergedWith` leads there. So the trail
+  // is cut down to the ids of the deleted duplicates (no personal data), never
+  // dropped here: a snapshot this run leaves, or one put back while it runs,
+  // would be invisible to a re-run, which would then report CLEAN. They are
+  // dropped once the verification finds none (`dropMergedIds`).
+  const snapshotPlan = planSpeakerSnapshotErasure(inputs.snapshots)
+  const mergedIds = [...new Set(mergedSpeakerIds(speaker))]
+  if (mergedIds.length > 0 && !isTrailOfIds(speaker.mergedWith)) {
+    speakerSet.mergedWith = mergedIds.map((loserId) => ({
+      _key: loserId,
+      _type: 'speakerMergeRecord',
+      loserId,
+    }))
+  }
+
   const speakerUnset = ERASURE_UNSET_FIELDS.filter(
-    (field) => !isAbsent(speaker, field),
+    (field) =>
+      !isAbsent(speaker, field) &&
+      !(field === 'mergedWith' && mergedIds.length > 0),
   ) as string[]
 
   // The marketing files this erasure deletes, RECORDED on the speaker in the
@@ -743,20 +799,6 @@ export function buildErasurePlan(inputs: ErasureInputs): ErasurePlan {
           ?._ref
         if (typeof conferenceRef === 'string') {
           affectedConferenceIds.add(conferenceRef)
-        }
-        // The profile snapshot cfp takes at submission (#2078, #2022): name,
-        // bio, links and photo. Decision 8 keeps name and photo only with
-        // consent, and the snapshot has no consent field: cleared whole. Its
-        // weak `speaker` ref is what lets `references()` find the talk.
-        const snapshot = doc.speakerSnapshot as { speaker?: unknown } | null
-        if (snapshot && refPointsAt(snapshot.speaker, speakerId)) {
-          mergeInto(documentPatches, {
-            id,
-            type,
-            rev,
-            unset: ['speakerSnapshot'],
-            reason: 'speaker profile snapshot',
-          })
         }
         break
       }
@@ -948,6 +990,12 @@ export function buildErasurePlan(inputs: ErasureInputs): ErasurePlan {
   const feedbackPlan = planSpeakerFeedbackErasure(speakerId, inputs.feedback)
   for (const patch of feedbackPlan.patches) mergeInto(documentPatches, patch)
 
+  // --- the profile snapshot on their talks (#2078) -------------------------
+
+  // Merged for the same reason: a talk can hold a ticket, a code and a
+  // snapshot, and gets one patch with one revision guard.
+  for (const patch of snapshotPlan.patches) mergeInto(documentPatches, patch)
+
   const noop =
     refusals.length === 0 &&
     Object.keys(speakerSet).length === 0 &&
@@ -977,6 +1025,7 @@ export function buildErasurePlan(inputs: ErasureInputs): ErasurePlan {
     feedbackFoldTalkIds: feedbackPlan.foldTalkIds,
     feedbackCodeTalkIds: feedbackPlan.codeTalkIds,
     feedbackHeld: feedbackPlan.held,
+    snapshotsHeld: snapshotPlan.held,
     affectedConferenceIds: [...affectedConferenceIds],
     refusals,
     noop,
@@ -1340,6 +1389,10 @@ export const FEEDBACK_SETTLE_MS =
     SUBMIT_MAX_DURATION_S * 1000,
   ) + 30_000
 
+/** What a run whose verification is `null` prints after the speaker id. */
+export const ERASED_NOT_VERIFIED =
+  'ERASED, NOT VERIFIED. The verification could not be read, so data may be left. The platform operator re-runs the CLI with this speaker id (runbook, step 5).'
+
 /** What the operator gets back. */
 export interface EraseSpeakerResult {
   plan: ErasurePlan | null
@@ -1353,6 +1406,7 @@ export interface EraseSpeakerResult {
    */
   linkedFiles: LinkedFileDeletion[]
   cache: { tags: string[]; revalidated: boolean; error: string | null }
+  /** After a commit, `null` means erased but not verified: never CLEAN. */
   verification: ErasureVerification | null
   /**
    * Each talk whose Feedback Responses were folded after the transaction
@@ -1494,6 +1548,19 @@ export interface ErasureVerification {
      * archived, or the releases list again.
      */
     feedbackHeld: number
+    /**
+     * Talk documents, any version, still holding a profile snapshot that is
+     * the subject's or may be: one a re-run clears, one locked in a release,
+     * or one that names nobody on a co-spoken talk (runbook step 3e).
+     */
+    talkSnapshots: number
+    /** Their ids (document ids, no personal data). */
+    talkSnapshotIds: string[]
+    /**
+     * The subject's talks whose release copies could not be listed: a
+     * snapshot there would be unseen, so this is never CLEAN.
+     */
+    talkSnapshotsUnlisted: number
   }
 }
 
@@ -1504,6 +1571,8 @@ const CACHE_TAGS = ['content:speakers', 'content:speaker-detail']
  *   document holds now. Only the verification pass supplies them, and only
  *   because the erasure it verifies has already destroyed the match set the
  *   email-keyed reads select on — see {@link verifySpeakerErasure}.
+ * @param priorMergedIds Likewise the duplicates merged into the subject, whose
+ *   ids the erasure drops with `mergedWith`.
  */
 async function fetchErasureInputs(
   speakerId: string,
@@ -1511,6 +1580,7 @@ async function fetchErasureInputs(
   priorEmails: string[] = [],
   priorFileIds: string[] = [],
   priorMentions: Partial<MentionIdentity> = {},
+  priorMergedIds: string[] = [],
 ): Promise<ErasureInputs> {
   const speaker = await clientRead.fetch<ErasureSpeakerDoc | null>(
     // groq-global: erasure is a GLOBAL operation on a cross-org person
@@ -1654,6 +1724,14 @@ async function fetchErasureInputs(
     referencingDocs ?? [],
   )
 
+  const snapshots = await fetchSpeakerSnapshotInputs([
+    ...new Set([
+      speakerId,
+      ...(speaker ? mergedSpeakerIds(speaker) : []),
+      ...priorMergedIds,
+    ]),
+  ])
+
   return {
     speaker,
     referencingDocs: referencingDocs ?? [],
@@ -1666,6 +1744,7 @@ async function fetchErasureInputs(
     assets: assets.inputs,
     mentions,
     feedback,
+    snapshots,
     now,
   }
 }
@@ -1860,16 +1939,24 @@ export async function eraseSpeakerInPlace(
         inputs.speaker ? speakerEmailMatchSet(inputs.speaker) : [],
         plan.linkedFileIds,
         identity,
+        inputs.speaker ? mergedSpeakerIds(inputs.speaker) : [],
       )
-    const first = await verify(inputs.mentions.identity)
-    let verification = first?.verification ?? null
+    // The erasure has committed: a failed read here must not report it as
+    // failed, since the address no longer finds the speaker for a retry.
+    const first = await verify(inputs.mentions.identity).catch(
+      (error: unknown) => {
+        console.error('[speaker-erasure] verification failed', error)
+        return null
+      },
+    )
+    let last = first
     let repairedPostVariants = 0
 
     // A post variant written since the transaction can carry the name, a
     // handle or a DID again, and this is the LAST moment those are known: a
     // re-run reads an erased speaker and has none of them. So a residual
     // variant is repaired here, once, with the identity read before (#1232).
-    if (verification && verification.residual.postVariants > 0) {
+    if (first && first.verification.residual.postVariants > 0) {
       // Never throws past here: the erasure itself has committed, and a
       // failed repair leaves the residual for the verification to report.
       // Each read can learn a new alias of theirs (a bridge record saved
@@ -1879,7 +1966,7 @@ export async function eraseSpeakerInPlace(
         plan.speakerId,
         inputs.speaker?.organizations,
         inputs.speaker?.links,
-        first?.identity ?? inputs.mentions.identity,
+        first.identity,
       ).catch((error: unknown) => {
         console.error('[speaker-erasure] post-variant repair failed', error)
         return null
@@ -1888,14 +1975,24 @@ export async function eraseSpeakerInPlace(
         repairedPostVariants = repaired.patched
         // A failed re-read keeps the FIRST verification: its residual ids
         // are the only record of a variant the repair had to leave.
-        verification =
-          (
-            await verify(repaired.identity).catch((error: unknown) => {
-              console.error('[speaker-erasure] re-verification failed', error)
-              return null
-            })
-          )?.verification ?? verification
+        last =
+          (await verify(repaired.identity).catch((error: unknown) => {
+            console.error('[speaker-erasure] re-verification failed', error)
+            return null
+          })) ?? first
       }
+    }
+
+    const mergedIdsDropped = last !== null && (await dropMergedIds(last))
+    let verification = last?.verification ?? null
+    if (verification && mergedIdsDropped) {
+      const residual = {
+        ...verification.residual,
+        speakerFields: verification.residual.speakerFields.filter(
+          (field) => field !== 'mergedWith',
+        ),
+      }
+      verification = { clean: isClean(residual), residual }
     }
 
     // A fold that never settled may still have something landing: never
@@ -1932,7 +2029,7 @@ export async function eraseSpeakerInPlace(
 
     return {
       plan,
-      committed: !plan.noop || repairedPostVariants > 0,
+      committed: !plan.noop || repairedPostVariants > 0 || mergedIdsDropped,
       imageAsset,
       linkedFiles,
       feedbackFolds,
@@ -2312,19 +2409,59 @@ export async function verifySpeakerErasure(
 }
 
 /**
- * {@link verifySpeakerErasure}, plus the post-variant identity its read grew
- * to — server-side only, for the commit's repair; never printed or returned
- * to an operator (it IS the erased person's name and accounts).
+ * The erasure's last write: drop the ids of the merged duplicates, once the
+ * verification has looked under them and found no talk profile snapshot.
+ * Anything else (a snapshot found, releases not listed, this write refused)
+ * keeps them, so the run is not CLEAN and a re-run can look again. Returns
+ * whether it wrote.
+ */
+async function dropMergedIds({
+  verification: { residual },
+  speaker,
+}: DetailedVerification): Promise<boolean> {
+  if (
+    !speaker._rev ||
+    !residual.speakerFields.includes('mergedWith') ||
+    residual.talkSnapshots > 0 ||
+    residual.talkSnapshotsUnlisted > 0
+  ) {
+    return false
+  }
+  try {
+    // Guarded: a merge into this document since the read adds an id that
+    // nobody has looked under.
+    await clientWrite
+      .patch(speaker._id)
+      .ifRevisionId(speaker._rev)
+      .unset(['mergedWith'])
+      .commit()
+    return true
+  } catch (error) {
+    console.error('[speaker-erasure] dropping the merged ids failed', error)
+    return false
+  }
+}
+
+interface DetailedVerification {
+  verification: ErasureVerification
+  identity: MentionIdentity
+  /** The speaker document as this verification read it. */
+  speaker: ErasureSpeakerDoc
+}
+
+/**
+ * {@link verifySpeakerErasure}, plus what the commit still needs: the document
+ * it read, and the post-variant identity its read grew to — server-side only,
+ * for the commit's repair; never printed or returned to an operator (it IS the
+ * erased person's name and accounts).
  */
 async function verifyErasureDetailed(
   speakerId: string,
   priorEmails: string[] = [],
   priorFileIds: string[] = [],
   priorMentions: Partial<MentionIdentity> = {},
-): Promise<{
-  verification: ErasureVerification
-  identity: MentionIdentity
-} | null> {
+  priorMergedIds: string[] = [],
+): Promise<DetailedVerification | null> {
   const targetSlug = erasedSlug(speakerId)
   const targetEmail = erasedEmail(speakerId)
 
@@ -2334,6 +2471,7 @@ async function verifyErasureDetailed(
     priorEmails,
     priorFileIds,
     priorMentions,
+    priorMergedIds,
   )
   const doc = inputs.speaker
   if (!doc) return null
@@ -2496,6 +2634,9 @@ async function verifyErasureDetailed(
 
   const feedback = residualSpeakerFeedback(speakerId, inputs.feedback)
 
+  const talkSnapshotIds = inputs.snapshots.copies.map((c) => c.id)
+  const talkSnapshotsUnlisted = inputs.snapshots.unlistedTalkIds.length
+
   const nameIsPlaceholder = doc.name === ERASED_SPEAKER_NAME
   const emailIsAnonymised = doc.email === targetEmail
   const slugIsAnonymised = currentSlug(doc) === targetSlug
@@ -2529,39 +2670,49 @@ async function verifyErasureDetailed(
     feedbackCodes: feedback.codes,
     feedbackResponses: feedback.responses,
     feedbackHeld: feedback.held,
+    talkSnapshots: talkSnapshotIds.length,
+    talkSnapshotIds,
+    talkSnapshotsUnlisted,
   }
-
-  const clean =
-    speakerFields.length === 0 &&
-    nameIsPlaceholder &&
-    emailIsAnonymised &&
-    slugIsAnonymised &&
-    residual.erasedAt !== null &&
-    notifications === 0 &&
-    conversationPreferences === 0 &&
-    dashboardConfigs === 0 &&
-    reminderLogs === 0 &&
-    residual.emailKeyedInvitations === 0 &&
-    signInTokens === 0 &&
-    mergeTrailEntries === 0 &&
-    sentCommunicationRecipients === 0 &&
-    galleryTags === 0 &&
-    curationEntries === 0 &&
-    unpaidBankingDetails === 0 &&
-    ticketEntries === 0 &&
-    imageAsset === 0 &&
-    marketingAssets === 0 &&
-    linkedFileHolders === 0 &&
-    videoProjects === 0 &&
-    linkedFiles === 0 &&
-    postVariants === 0 &&
-    sharedByLinkOnly.length === 0 &&
-    feedback.codes === 0 &&
-    feedback.responses === 0 &&
-    feedback.held === 0
 
   return {
-    verification: { clean, residual },
+    verification: { clean: isClean(residual), residual },
     identity: inputs.mentions.identity,
+    speaker: doc,
   }
+}
+
+/** Every count is 0 and every field is anonymised. */
+function isClean(residual: ErasureVerification['residual']): boolean {
+  return (
+    residual.speakerFields.length === 0 &&
+    residual.nameIsPlaceholder &&
+    residual.emailIsAnonymised &&
+    residual.slugIsAnonymised &&
+    residual.erasedAt !== null &&
+    residual.notifications === 0 &&
+    residual.conversationPreferences === 0 &&
+    residual.dashboardConfigs === 0 &&
+    residual.reminderLogs === 0 &&
+    residual.emailKeyedInvitations === 0 &&
+    residual.signInTokens === 0 &&
+    residual.mergeTrailEntries === 0 &&
+    residual.sentCommunicationRecipients === 0 &&
+    residual.galleryTags === 0 &&
+    residual.curationEntries === 0 &&
+    residual.unpaidBankingDetails === 0 &&
+    residual.ticketEntries === 0 &&
+    residual.imageAsset === 0 &&
+    residual.marketingAssets === 0 &&
+    residual.linkedFileHolders === 0 &&
+    residual.videoProjects === 0 &&
+    residual.linkedFiles === 0 &&
+    residual.postVariants === 0 &&
+    residual.sharedByLinkOnly.length === 0 &&
+    residual.feedbackCodes === 0 &&
+    residual.feedbackResponses === 0 &&
+    residual.feedbackHeld === 0 &&
+    residual.talkSnapshots === 0 &&
+    residual.talkSnapshotsUnlisted === 0
+  )
 }

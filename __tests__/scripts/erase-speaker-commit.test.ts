@@ -14,7 +14,7 @@ import { createServer, type IncomingMessage } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 const ROOT = path.resolve(__dirname, '../..')
 const PROJECT = 'fakeproj'
@@ -34,6 +34,8 @@ interface Seen {
 
 const seen: Seen[] = []
 let speaker: Record<string, unknown> = {}
+/** Refuse the merge-trail read once the erasure has been written. */
+let failVerification = false
 
 function answer(query: string): unknown {
   if (query.includes('releases::all()')) return []
@@ -92,6 +94,15 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify({ documents: [] }))
     return
   }
+  if (
+    failVerification &&
+    speaker._rev === 'rev-after' &&
+    query?.includes('loserEmails')
+  ) {
+    res.statusCode = 400
+    res.end(JSON.stringify({ error: 'refused for the test' }))
+    return
+  }
   if (query !== null) {
     res.end(JSON.stringify({ result: answer(query), ms: 1 }))
     return
@@ -125,6 +136,22 @@ afterAll(() => {
   server.close()
 })
 
+beforeEach(() => {
+  seen.length = 0
+  failVerification = false
+  speaker = {
+    _id: SPEAKER,
+    _type: 'speaker',
+    _rev: 'rev-speaker',
+    name: 'Ada Lovelace',
+    email: 'ada@example.com',
+    knownEmails: ['ada@example.com'],
+    slug: { _type: 'slug', current: 'ada-lovelace' },
+    bio: 'Writes programs.',
+    image: { asset: { _type: 'reference', _ref: ASSET } },
+  }
+})
+
 function run(): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     execFile(
@@ -150,17 +177,6 @@ function run(): Promise<{ code: number; stdout: string; stderr: string }> {
 
 describe('erase-speaker --commit', () => {
   it('erases through the real client: patch, raw count, asset delete, verify', async () => {
-    speaker = {
-      _id: SPEAKER,
-      _type: 'speaker',
-      _rev: 'rev-speaker',
-      name: 'Ada Lovelace',
-      email: 'ada@example.com',
-      knownEmails: ['ada@example.com'],
-      slug: { _type: 'slug', current: 'ada-lovelace' },
-      bio: 'Writes programs.',
-      image: { asset: { _type: 'reference', _ref: ASSET } },
-    }
     const result = await run()
     expect(result.stderr).not.toContain('FAILED')
     expect(result.stdout).toContain(`deleted ${ASSET}`)
@@ -196,5 +212,20 @@ describe('erase-speaker --commit', () => {
       expect(s.auth).toMatch(/^Bearer (read|write)-token-for-test$/)
       expect(s.tag).toMatch(/^web\.(read\.live|write)/)
     }
+  }, 90_000)
+
+  it('exits 1 and says erased, not verified, when the verification cannot be read', async () => {
+    failVerification = true
+
+    const result = await run()
+
+    expect(speaker.name).toBe('Deleted speaker')
+    expect(result.stdout).toContain('Committed: true')
+    expect(result.stdout).toContain(
+      `Verification: speaker ${SPEAKER}: ERASED, NOT VERIFIED`,
+    )
+    expect(result.stdout).not.toContain('CLEAN')
+    expect(result.stdout).not.toContain('document not found')
+    expect(result.code).toBe(1)
   }, 90_000)
 })

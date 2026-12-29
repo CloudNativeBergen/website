@@ -28,14 +28,17 @@
  * erase step re-runs it and never takes a plan from the client.
  */
 
+import { getPublishedId } from '@sanity/client/csm'
 import {
   mergeConferences,
   type ConferenceCandidate,
 } from '@/lib/conference/merge'
 import { groq } from 'next-sanity'
 import { clientReadUncached, clientWrite } from '@/lib/sanity/client'
+import { versionsClient } from '@/lib/feedback/sanity'
 import { normalizeEmail } from '@/lib/speaker/email'
 import {
+  ERASED_NOT_VERIFIED,
   eraseSpeakerInPlace,
   type EraseSpeakerOptions,
   type ErasurePlan,
@@ -53,6 +56,7 @@ const MAX_SPEAKERS = 5
 export type ErasureKind =
   | 'speaker'
   | 'talks'
+  | 'heldSnapshots'
   | 'invitations'
   | 'sponsorContacts'
   | 'agreements'
@@ -135,8 +139,10 @@ async function sharedReason(
     ),
   ]
   if (ids.length === 0) return null
+  // The plan may hold Content Release copies (`versions.**`), which the default
+  // clients' API version does not return.
   const owners =
-    (await clientReadUncached.fetch<
+    (await versionsClient().fetch<
       {
         _id: string
         owner?: string | null
@@ -147,16 +153,19 @@ async function sharedReason(
       // to REFUSE a write into another organization's documents.
       groq`*[_id in $ids]{ _id, "owner": coalesce(organization._ref, conference->organization._ref, sponsorForConference->conference->organization._ref, proposal->conference->organization._ref), "members": organizations[]._ref }`,
       { ids },
-      { cache: 'no-store' },
+      { cache: 'no-store', perspective: 'raw' },
     )) ?? []
   // Raw ids, drafts and release versions included. A row the probe cannot
   // read is not proven ours, so it counts as foreign and the erase is refused.
+  // So does a release copy with no owner: its conference may exist only in that
+  // release. Other ownerless rows, such as sign-in tokens, are allowed.
   const seen = new Set(owners.map((o) => o._id))
   const foreign =
     ids.filter((id) => !seen.has(id)).length +
     owners.filter(
       (o) =>
         (o.owner && o.owner !== orgId) ||
+        (!o.owner && !o.members?.length && o._id.startsWith('versions.')) ||
         (o.members ?? []).some((m) => m && m !== orgId),
     ).length
   return foreign > 0
@@ -376,6 +385,37 @@ export async function planOrgErasure(
     })
   }
 
+  // What the erasure leaves on a talk (`speaker/erasure-snapshots.ts`). Reached
+  // through merged duplicates too, so a talk not known to be this
+  // organization's is counted, not named.
+  const held = full.flatMap((s) => s.plan!.snapshotsHeld)
+  if (held.length > 0) {
+    const items = held.flatMap(({ id, reason }) => {
+      const talk = talks.find(
+        (t) => getPublishedId(t._id) === getPublishedId(id),
+      )
+      return talk ? [{ id, label: `${talk.title ?? talk._id}: ${reason}` }] : []
+    })
+    const unnamed = held.length - items.length
+    groups.push({
+      kind: 'heldSnapshots',
+      title: 'Profile copies on talks that cannot be cleared now',
+      action: 'keep',
+      note: 'A talk keeps a copy of the speaker’s profile from when it was submitted. These copies stay, and the verification will not say CLEAN. Do what each line says and run the preview again before you erase: afterwards only the platform operator can finish, with the CLI.',
+      items: [
+        ...items,
+        ...(unnamed > 0
+          ? [
+              {
+                id: '',
+                label: `${unnamed} on talks this page cannot name. Ask the platform operator, who sees them with the CLI.`,
+              },
+            ]
+          : []),
+      ],
+    })
+  }
+
   const invitationIds = new Set(records.invitations.map((i) => i.id))
   const invitations = [
     ...records.invitations,
@@ -500,8 +540,11 @@ function isConflict(error: Error): boolean {
 }
 
 function verificationLine(id: string, v: ErasureVerification | null): string {
-  if (!v) return `Speaker ${id}: speaker document not found.`
-  return `Speaker ${id}: ${v.clean ? 'CLEAN' : `RESIDUAL DATA FOUND ${JSON.stringify(v.residual)}`}`
+  if (!v) return `Speaker ${id}: ${ERASED_NOT_VERIFIED}`
+  // Counted, not named: one can be another organization's talk, which the
+  // preview does not name either. The operator gets the ids from the CLI.
+  const residual = { ...v.residual, talkSnapshotIds: undefined }
+  return `Speaker ${id}: ${v.clean ? 'CLEAN' : `RESIDUAL DATA FOUND ${JSON.stringify(residual)}`}`
 }
 
 /**
