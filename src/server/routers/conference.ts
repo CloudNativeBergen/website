@@ -1359,21 +1359,6 @@ export const conferenceRouter = router({
           message: `${DOMAIN_ALREADY_CLAIMED}: ${taken.join(', ')}`,
         })
       }
-      // PLATFORM ZONE (#683): a subdomain of the platform's own zone may only be
-      // claimed by the conference the platform ALLOCATED it to. Uniqueness alone
-      // does not cover this — it would make an organizer's grab for an unissued
-      // `<label>.<suffix>` exclusive and permanent, locking the rightful tenant
-      // out forever. Refused before any write, like the guards above.
-      const unallocated = await findUnallocatedPlatformDomains(
-        conferenceId,
-        input.domains,
-      )
-      if (unallocated.length > 0) {
-        throw new TRPCError({
-          code: 'BAD_REQUEST',
-          message: `${PLATFORM_DOMAIN_NOT_ALLOCATED}: ${unallocated.join(', ')}`,
-        })
-      }
       // Read the OUTGOING list before the patch so released entries can be
       // revoked — a domain that leaves `domains[]` must lose its verification
       // standing immediately, or it stays on the OAuth redirect allowlist as a
@@ -1383,6 +1368,22 @@ export const conferenceRouter = router({
         `*[_type == "conference" && _id == $id][0].domains`,
         { id: conferenceId },
       )
+      // PLATFORM ZONE (#683): a subdomain of the platform's own zone may only be
+      // claimed by the conference the platform ALLOCATED it to. Uniqueness alone
+      // does not cover this — it would make an organizer's grab for an unissued
+      // `<label>.<suffix>` exclusive and permanent, locking the rightful tenant
+      // out forever. Refused before any write, like the guards above.
+      const unallocated = await findUnallocatedPlatformDomains(
+        conferenceId,
+        input.domains,
+        previous ?? [],
+      )
+      if (unallocated.length > 0) {
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message: `${PLATFORM_DOMAIN_NOT_ALLOCATED}: ${unallocated.join(', ')}`,
+        })
+      }
       // Billing (#2129): adding a custom domain needs a paid plan. Keeping
       // or removing existing entries, and platform hosts, are never asked.
       const had = new Set((previous ?? []).map(normalizeDomain))

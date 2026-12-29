@@ -123,13 +123,50 @@ describe('findUnallocatedPlatformDomains', () => {
     ).toEqual([])
   })
 
-  it('REFUSES a `*.konf.run` wildcard over the whole platform zone', async () => {
-    // A wildcard can never be allocated (`isPlatformZoneHost` excludes it), so
-    // it is simply outside this guard — and the ordinary DNS-TXT path it falls
-    // back to is unsatisfiable in our zone, which is the intended dead end.
-    expect(await findUnallocatedPlatformDomains(OURS, ['*.konf.run'])).toEqual(
-      [],
-    )
+  it.each([
+    '*.konf.run',
+    '*.foo.konf.run',
+    '*.a.b.konf.run',
+    '*.run',
+    ' *.KONF.run ',
+    '*.konf.run.',
+    '*.konf.run:3000',
+    '*.konf.run.:443',
+  ])('reserves the wildcard %j for the platform', async (entry) => {
+    expect(await findUnallocatedPlatformDomains(OURS, [entry])).toEqual([
+      entry.trim().toLowerCase(),
+    ])
+  })
+
+  it.each([
+    '*.notkonf.run',
+    '*.sub.notkonf.run',
+    '*.konf.run.example.com',
+    '*.xn--knf-sna.run',
+    '*.example.com',
+  ])('leaves the wildcard %j to its own zone', async (entry) => {
+    expect(await findUnallocatedPlatformDomains(OURS, [entry])).toEqual([])
+  })
+
+  it('reserves a platform wildcard whatever its record says', async () => {
+    seed('*.konf.run')
+    seed('kubeday.konf.run')
+    expect(
+      await findUnallocatedPlatformDomains(OURS, [
+        'kubeday.konf.run',
+        '*.konf.run',
+      ]),
+    ).toEqual(['*.konf.run'])
+  })
+
+  it('keeps a reserved wildcard the conference already holds, and only that', async () => {
+    expect(
+      await findUnallocatedPlatformDomains(
+        OURS,
+        ['*.konf.run', '*.foo.konf.run', 'rival.konf.run'],
+        ['*.KONF.run', 'rival.konf.run'],
+      ),
+    ).toEqual(['*.foo.konf.run', 'rival.konf.run'])
   })
 
   it.each([
@@ -160,7 +197,10 @@ describe('findUnallocatedPlatformDomains', () => {
     // governed entirely by DNS-TXT proof, exactly as before this feature.
     vi.stubEnv('PLATFORM_DOMAIN_SUFFIX', undefined)
     expect(
-      await findUnallocatedPlatformDomains(OURS, ['anything.konf.run']),
+      await findUnallocatedPlatformDomains(OURS, [
+        'anything.konf.run',
+        '*.konf.run',
+      ]),
     ).toEqual([])
   })
 })

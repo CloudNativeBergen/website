@@ -11,7 +11,7 @@
 
 import { normalizeDomain } from '@/lib/conference/domains'
 import { isDevOnlyHost, isWildcardEntry } from './challenge'
-import { isPlatformZoneHost } from './platform'
+import { isPlatformZoneHost, isReservedPlatformWildcard } from './platform'
 import { ensureDomainVerification, revokeDomainVerification } from './sanity'
 import { readConferenceDomainVerifications } from './source'
 import { workshopSignInStanding } from './sign-in-standing'
@@ -77,19 +77,29 @@ export async function syncDomainVerifications(
  * read is cached, and a stale hit would pass an allocation that has moved. A
  * failed read throws, so an outage refuses the save instead of guessing.
  *
+ * Wildcard domains under the platform suffix are reserved: no record allocates
+ * one. An entry already in `held`, the conference's stored list, is kept so that
+ * unrelated changes to the list still save.
+ *
  * Hosts outside the platform zone are never returned: custom domains are none of
  * this function's business and keep proving themselves by DNS-TXT.
  */
 export async function findUnallocatedPlatformDomains(
   conferenceId: string,
   domains: readonly string[],
+  held: readonly string[] = [],
 ): Promise<string[]> {
+  const kept = new Set(held.map(normalizeDomain))
+  const reserved = domains
+    .map(normalizeDomain)
+    .filter((entry) => isReservedPlatformWildcard(entry) && !kept.has(entry))
+
   // A port or trailing dot does not take a host out of the zone. No allocation
   // is ever spelled that way, so such an entry is refused below.
   const inZone = domains
     .map(normalizeDomain)
     .filter((entry) => isPlatformZoneHost(entry.replace(/\.?(:\d+)?$/, '')))
-  if (inZone.length === 0) return []
+  if (inZone.length === 0) return reserved
 
   // The allocation is the record the PLATFORM wrote, naming this conference.
   // A `dns-txt` record — however verified — is not an allocation, and one
@@ -103,7 +113,7 @@ export async function findUnallocatedPlatformDomains(
       )
       .map((record) => normalizeDomain(record.hostname)),
   )
-  return inZone.filter((hostname) => !allocated.has(hostname))
+  return [...reserved, ...inZone.filter((hostname) => !allocated.has(hostname))]
 }
 
 /**

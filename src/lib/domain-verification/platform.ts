@@ -165,6 +165,26 @@ export function isPlatformZoneHost(
 }
 
 /**
+ * Is this `domains[]` entry a wildcard reserved for the platform: over its zone,
+ * a name inside it, or a parent of it? A port or trailing dot changes nothing.
+ * Without a configured suffix nothing is reserved.
+ */
+export function isReservedPlatformWildcard(
+  entry: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const suffix = platformDomainSuffix(env)
+  const host = normalizeDomain(entry).replace(/\.?(:\d+)?$/, '')
+  if (suffix === null || !host.startsWith('*.')) return false
+  const base = host.slice(2)
+  return (
+    base === suffix ||
+    isSubdomainOfSuffix(base, suffix) ||
+    isSubdomainOfSuffix(suffix, base)
+  )
+}
+
+/**
  * A single legal DNS label: 1-63 characters, alphanumeric with interior
  * hyphens. Deliberately NOT `ORG_SLUG_RE` — this is a DNS constraint, not a
  * slug-style one, and the 63-octet label ceiling (RFC 1035 §2.3.4) is the half

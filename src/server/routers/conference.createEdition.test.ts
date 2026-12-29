@@ -128,9 +128,9 @@ const syncDomainVerificationsMock = vi.fn(async () => {})
  * holds no allocation of its own; `[]` — nothing withheld — is the default here
  * because these tests use ordinary custom domains.
  */
-const findUnallocatedPlatformDomainsMock = vi.fn(
-  async (): Promise<string[]> => [],
-)
+const findUnallocatedPlatformDomainsMock = vi.fn<
+  (...args: unknown[]) => Promise<string[]>
+>(async () => [])
 // The MINTING rules are the real thing — what host an edition gets and where
 // the short address points are properties under test, not stubs.
 vi.mock('@/lib/domain-verification', async () => {
@@ -140,7 +140,8 @@ vi.mock('@/lib/domain-verification', async () => {
   return {
     syncDomainVerifications: (...args: unknown[]) =>
       syncDomainVerificationsMock(...(args as [])),
-    findUnallocatedPlatformDomains: () => findUnallocatedPlatformDomainsMock(),
+    findUnallocatedPlatformDomains: (...args: unknown[]) =>
+      findUnallocatedPlatformDomainsMock(...args),
     derivePlatformHosts: platform.derivePlatformHosts,
     shouldTakeLatestHost: platform.shouldTakeLatestHost,
     PLATFORM_DOMAIN_NOT_ALLOCATED: platform.PLATFORM_DOMAIN_NOT_ALLOCATED,
@@ -246,6 +247,21 @@ describe('createEdition — domain global uniqueness', () => {
     expect(err.code).toBe('BAD_REQUEST')
     expect(err.message).toContain(DOMAIN_ALREADY_CLAIMED)
     expect(err.message).toContain('*.cnb.no')
+    expect(createSpy).not.toHaveBeenCalled()
+    expect(commitMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects a domain the platform zone check returns, before any write', async () => {
+    findUnallocatedPlatformDomainsMock.mockResolvedValueOnce(['*.konf.run'])
+    const err = await makeCaller({ isOrganizer: true })
+      .createEdition(input({ domains: ['*.konf.run'] }))
+      .catch((e) => e)
+    expect(err.code).toBe('BAD_REQUEST')
+    expect(err.message).toContain('*.konf.run')
+    expect(findUnallocatedPlatformDomainsMock).toHaveBeenCalledWith(
+      expect.any(String),
+      ['*.konf.run'],
+    )
     expect(createSpy).not.toHaveBeenCalled()
     expect(commitMock).not.toHaveBeenCalled()
   })
