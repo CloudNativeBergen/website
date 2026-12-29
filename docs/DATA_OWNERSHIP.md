@@ -243,8 +243,10 @@ gateway URL (previews) nothing is sent.
 
 Phase 6 (reader switch): every reader of "is this host proven?" goes through
 `src/lib/domain-verification/source.ts`: routing, the redirect allowlist (and
-so the OAuth redirect guard), the sign-in destination, sign-in standing, and
-the admin and system-status views. `DOMAIN_VERIFICATION_SOURCE=d1` switches
+so the OAuth redirect guard), the sign-in destination, sign-in standing, the
+admin and system-status views, and the check that a platform host saved in the
+domain settings is allocated to that edition
+(`findUnallocatedPlatformDomains`, a live read, never cached). `DOMAIN_VERIFICATION_SOURCE=d1` switches
 them all at once to tenant-directory D1 through the gateway's
 `siteDomainRecords` query (site server lane, `domain.read_all`); anything else,
 the default, keeps Sanity. The d1 source also needs `KONF_SITE_SIGNING_KEY` and
