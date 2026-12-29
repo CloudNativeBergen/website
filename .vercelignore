@@ -20,7 +20,7 @@ docs/
 /api/
 /services/
 # Except the pure modules the site imports by relative path: the reserved-slug
-# list (#2129) and the DNS challenge (#2207).
+# list (#2129), the DNS challenge (#2207) and the role policy (#2101).
 /packages/*
 !/packages/tenancy/
 /packages/tenancy/*
@@ -29,6 +29,8 @@ docs/
 !/packages/tenancy/src/reserved.ts
 !/packages/tenancy/src/challenge.ts
 !/packages/tenancy/src/verification.ts
+!/packages/tenancy/src/authz.ts
+!/packages/tenancy/src/authz-matrix.ts
 
 # DO NOT ignore cache directories - we need Vercel to rebuild CSS
 # Commenting out potential cache ignores to ensure fresh CSS builds

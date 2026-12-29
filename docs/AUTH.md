@@ -156,6 +156,9 @@ user-visible signal to compensate: that would hand back the enumeration oracle.
 `organizerInvite.accept` is the only way to enter it without an organizer
 already picking you from a list. Its authorization is worth stating here because
 it is the one place a _sign-in mechanism_ is also an _authorization proof_.
+This holds for orgs whose member source is Sanity. Where it is identity,
+`accept` refuses and invitations are identity invitations
+([AUTHORIZATION.md §5.1](./AUTHORIZATION.md#51-phase-1b-runbook-switching-an-org-to-identity-2101)).
 
 **The invitation token is not ownership proof.** Invitation mail is forwarded and
 sits in shared inboxes, so holding the link proves only that you have the link.

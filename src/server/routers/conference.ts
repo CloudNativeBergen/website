@@ -18,6 +18,7 @@ import {
   requireDocumentsInCurrentOrg,
   requireSpeakersInCurrentOrg,
 } from '../tenancy'
+import { requireSanityMemberSource } from '../memberSource'
 import { clientWrite, clientReadUncached } from '@/lib/sanity/client'
 import { isPlatformOperator } from '@/lib/authz/platform'
 import { getDinnerChoiceSummaryInputs } from '@/lib/speaker/dinnerChoice-sanity'
@@ -1418,6 +1419,7 @@ export const conferenceRouter = router({
   updateOrganizers: adminProcedure
     .input(UpdateOrganizersSchema)
     .mutation(async ({ ctx, input }) => {
+      await requireSanityMemberSource()
       if (!input.organizers.includes(ctx.speaker._id)) {
         throw new TRPCError({
           code: 'BAD_REQUEST',

@@ -15,6 +15,38 @@ const h = vi.hoisted(() => ({
   rights: new Map<string, string[] | null>(),
   rightsReads: 0,
   getProposal: vi.fn(),
+  // #2101: request host ('' = outside a request), the gateway's answer per
+  // org source and per JWT, and whether the gateway is down.
+  host: '',
+  identitySource: false,
+  jwt: null as string | null,
+  // Status of identity's token call; 0 = it times out.
+  tokenStatus: 200,
+  roles: new Map<string, string | null>(),
+  gatewayDown: false,
+  gatewayReads: 0,
+  asked: null as { url: string; headers: Headers } | null,
+  // Overrides the gateway's identitySource, for an answer of the wrong shape.
+  badSource: undefined as unknown,
+  // Errors the gateway sends along with its data.
+  errors: undefined as unknown,
+  // identityRoleSource per org id; a missing id = null (unknown org).
+  switched: {} as Record<string, unknown>,
+  // Replaces the whole answer to identityRoleSource.
+  directAnswer: null as (() => Promise<Response>) | null,
+  directAsks: [] as { url: string; init: RequestInit; orgId: string }[],
+  // The org the directory holds the host for; null = no such host.
+  directoryOrg: 'org-A' as string | null,
+  // The request org in Sanity; null = the lookup failed.
+  org: 'org-A' as string | null,
+  identitySession: vi.fn(),
+}))
+vi.mock('next/headers', async (orig) => ({
+  ...(await orig<object>()),
+  cookies: async () => ({ get: () => (h.jwt ? { value: h.jwt } : undefined) }),
+}))
+vi.mock('@/lib/conference/request-domain', () => ({
+  requestDomain: async () => h.host,
 }))
 
 vi.mock('next-auth', () => ({
@@ -31,6 +63,10 @@ vi.mock('next-auth', () => ({
     handlers: { GET: vi.fn(), POST: vi.fn() },
   }),
   AuthError: class AuthError extends Error {},
+}))
+vi.mock('@/lib/auth/identity-session', async (orig) => ({
+  ...(await orig<object>()),
+  identitySession: h.identitySession,
 }))
 vi.mock('@/lib/events/registry', () => ({}))
 vi.mock('@/lib/proposal/server', async (orig) => ({
@@ -51,7 +87,7 @@ vi.mock('@/lib/conference/sanity', () => ({
   getConferenceForCurrentDomain: h.getConference,
 }))
 vi.mock('@/lib/organization/sanity', () => ({
-  getOrganizationRefForCurrentConference: async () => 'org-A',
+  getOrganizationRefForCurrentConference: async () => h.org,
 }))
 vi.mock('@/lib/speaker', async (orig) => ({
   ...(await orig<object>()),
@@ -83,11 +119,16 @@ vi.mock('@/lib/environment/config', async (orig) => {
   }
 })
 
+import { encode } from 'next-auth/jwt'
 import { initTRPC } from '@trpc/server'
 import type { Context } from '@/server/trpc'
 import { appRouter } from '@/server/_app'
 import { getAuthSession } from '@/lib/auth'
-import { clearOrganizerRightsMemo } from '@/lib/authz/live-organizer'
+import {
+  clearOrganizerRightsMemo,
+  requestMemberSource,
+} from '@/lib/authz/live-organizer'
+import { clearOrgAuthorityMemo } from '@/lib/authz/identity-members'
 
 const createCaller = initTRPC
   .context<Context>()
@@ -124,9 +165,65 @@ async function adminAllowed(url = 'http://localhost:3000/'): Promise<boolean> {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   clearOrganizerRightsMemo()
+  clearOrgAuthorityMemo()
+  h.host = ''
+  h.identitySource = false
+  h.jwt = null
+  h.roles.clear()
+  h.gatewayDown = false
+  h.gatewayReads = 0
+  h.asked = null
+  h.badSource = undefined
+  h.tokenStatus = 200
+  h.errors = undefined
+  h.switched = { 'org-A': false }
+  h.directAnswer = null
+  h.directAsks = []
+  process.env.IDENTITY_URL = 'https://identity.test'
+  h.org = 'org-A'
+  h.directoryOrg = 'org-A'
+  process.env.KONF_API_URL = 'https://gateway.test/graphql'
+  // The gateway: memberAuthority for the session org, the role by JWT.
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+    if (String(url) === 'https://identity.test/api/auth/token') {
+      if (!h.tokenStatus) throw new DOMException('timeout', 'TimeoutError')
+      return Response.json({ token: h.jwt }, { status: h.tokenStatus })
+    }
+    const body = JSON.parse(String(init?.body))
+    if (body.query.includes('identityRoleSource')) {
+      const { orgId } = body.variables
+      h.directAsks.push({ url: String(url), init: init!, orgId })
+      if (h.directAnswer) return h.directAnswer()
+      return Response.json({
+        data: { identityRoleSource: h.switched[orgId] ?? null },
+      })
+    }
+    if (
+      String(url) !== 'https://gateway.test/graphql' &&
+      String(url) !== 'https://api.konf.app/graphql'
+    )
+      throw new Error(`unexpected fetch ${url}`)
+    h.gatewayReads++
+    h.asked = { url: String(url), headers: new Headers(init?.headers) }
+    if (h.gatewayDown) return new Response('', { status: 503 })
+    const auth = new Headers(init?.headers).get('authorization')
+    const jwt = auth?.replace('Bearer ', '') ?? null
+    return Response.json({
+      errors: h.errors,
+      data: {
+        memberAuthority: h.directoryOrg && {
+          orgId: h.directoryOrg,
+          identitySource:
+            h.badSource === undefined ? h.identitySource : h.badSource,
+          role: jwt ? (h.roles.get(jwt) ?? null) : null,
+        },
+      },
+    })
+  })
   h.rights.clear()
   h.rightsReads = 0
   h.auth.mockReset()
+  h.identitySession.mockReset().mockResolvedValue(null)
   h.getConference.mockResolvedValue({
     conference: { _id: 'conf-1', organization: { _ref: 'org-A' } },
     domain: 'localhost',
@@ -137,6 +234,8 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 afterEach(() => {
+  delete process.env.KONF_API_URL
+  delete process.env.IDENTITY_URL
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
@@ -282,5 +381,575 @@ describe('live organizer rights (#1923)', () => {
     expect(s2?.isImpersonating).toBeUndefined()
     expect(s2?.speaker?.organizerOrgIds).toEqual([])
     vi.unstubAllEnvs()
+  })
+})
+
+/** Like adminAllowed, but returns the refusal code. */
+async function adminCode(): Promise<string> {
+  try {
+    return (await adminAllowed()) ? 'OK' : 'FORBIDDEN'
+  } catch (err) {
+    return (err as { code?: string }).code ?? 'THREW'
+  }
+}
+
+describe('identity as the member source (#2101)', () => {
+  beforeEach(() => {
+    h.host = 'localhost'
+    h.auth.mockResolvedValue(token('sp-i'))
+  })
+
+  it('an unswitched org decides exactly as Sanity does (cross-reader)', async () => {
+    for (const [sanity, identityRole, want] of [
+      [['org-A'], null, 'OK'],
+      [['org-A'], 'admin', 'OK'],
+      [[], 'admin', 'FORBIDDEN'],
+      [[], null, 'FORBIDDEN'],
+    ] as const) {
+      clearOrganizerRightsMemo()
+      clearOrgAuthorityMemo()
+      h.rights.set('sp-i', [...sanity])
+      h.jwt = 'jwt-i'
+      h.roles.set('jwt-i', identityRole)
+      expect(await adminCode()).toBe(want)
+    }
+    expect(h.gatewayReads).toBeGreaterThan(0) // identity was asked, and ignored
+  })
+
+  it('a switched org: an identity admin is admin, and loses it within 60 s of removal', async () => {
+    h.identitySource = true
+    h.rights.set('sp-i', []) // not in Sanity organizers[] at all
+    h.jwt = 'jwt-i'
+    h.roles.set('jwt-i', 'admin')
+    expect(await adminCode()).toBe('OK')
+    h.roles.set('jwt-i', null) // removed in Kontroll
+    vi.advanceTimersByTime(30_000)
+    expect(await adminCode()).toBe('OK') // memo
+    vi.advanceTimersByTime(31_000)
+    expect(await adminCode()).toBe('FORBIDDEN')
+  })
+
+  it('a switched org: a plain member is not admin', async () => {
+    h.identitySource = true
+    h.rights.set('sp-i', ['org-A'])
+    h.jwt = 'jwt-i'
+    h.roles.set('jwt-i', 'member')
+    expect(await adminCode()).toBe('FORBIDDEN')
+  })
+
+  it('a switched org: a Sanity-only organizer is not admin, with or without a Konf sign-in', async () => {
+    h.identitySource = true
+    h.rights.set('sp-i', ['org-A'])
+    h.jwt = 'jwt-i' // signed in with Konf, not a member there
+    expect(await adminCode()).toBe('FORBIDDEN')
+    clearOrgAuthorityMemo()
+    h.jwt = null // NextAuth only
+    expect(await adminCode()).toBe('FORBIDDEN')
+    const session = await getAuthSession({
+      url: 'http://localhost:3000/',
+      headers: new Headers(),
+    })
+    // The waist turns this into the "sign in with Konf" message.
+    expect(session?.speaker?.adminDenyReason).toBe('konf_sign_in')
+  })
+
+  it('a switched org: a CLI bearer session with a Sanity claim is refused', async () => {
+    vi.stubEnv('AUTH_SECRET', 'test-secret-long-enough-for-jwt-encryption')
+    h.auth.mockResolvedValue(null)
+    h.rights.set('sp-i', ['org-A'])
+    const { speaker, user } = token('sp-i')
+    const bearer = await encode({
+      token: { sub: 'u-1', name: 'x', email: user.email, speaker },
+      secret: 'test-secret-long-enough-for-jwt-encryption',
+      salt: 'authjs.session-token',
+    })
+    const rights = async () => {
+      const session = await getAuthSession({
+        headers: new Headers({ authorization: `Bearer ${bearer}` }),
+      })
+      return session?.speaker
+    }
+    // The same token is an organizer while Sanity owns the roles.
+    expect((await rights())?.organizerOrgIds).toEqual(['org-A'])
+    clearOrgAuthorityMemo()
+    h.identitySource = true
+    const speakerNow = await rights()
+    expect(speakerNow?._id).toBe('sp-i')
+    expect(speakerNow?.organizerOrgIds).toEqual([])
+    expect(speakerNow?.adminDenyReason).toBe('konf_sign_in')
+    vi.unstubAllEnvs()
+  })
+
+  it('a switched org: the Konf session lane goes through the same check', async () => {
+    h.identitySource = true
+    h.auth.mockResolvedValue(null)
+    h.identitySession.mockImplementation(async () => token('sp-i'))
+    h.rights.set('sp-i', ['org-A'])
+    h.jwt = 'jwt-i'
+    h.roles.set('jwt-i', 'member')
+    expect(await adminCode()).toBe('FORBIDDEN')
+    clearOrgAuthorityMemo()
+    h.roles.set('jwt-i', 'owner')
+    expect(await adminCode()).toBe('OK')
+  })
+
+  it('identity down: refused with SERVICE_UNAVAILABLE, not the Sanity answer', async () => {
+    h.rights.set('sp-i', ['org-A'])
+    h.gatewayDown = true
+    expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+  })
+
+  it.each([
+    ['null', null],
+    ['a string', 'false'],
+    ['missing', {}],
+  ])(
+    'an answer whose identitySource is %s is unknown, not "unswitched"',
+    async (_, bad) => {
+      h.rights.set('sp-i', ['org-A'])
+      h.badSource = bad
+      expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+    },
+  )
+
+  it('a switched org whose lookup fails first withholds the Sanity claim', async () => {
+    h.identitySource = true
+    h.rights.set('sp-i', ['org-A'])
+    h.org = null // fails while the session is built, works afterwards
+    const session = await getAuthSession({
+      url: 'http://localhost:3000/',
+      headers: new Headers(),
+    })
+    expect(session?.speaker?.organizerOrgIds).toEqual([])
+    // An org just read as unswitched keeps its claim through such a failure.
+    clearOrgAuthorityMemo()
+    h.identitySource = false
+    h.org = 'org-A'
+    expect(await requestMemberSource()).toBe('sanity')
+    h.org = null
+    const same = await getAuthSession({
+      url: 'http://localhost:3000/',
+      headers: new Headers(),
+    })
+    expect(same?.speaker?.organizerOrgIds).toEqual(['org-A'])
+  })
+
+  // The gateway answers these for a draft, unverified or inactive host as for
+  // any other (api/src/gateway.test.ts), so only the two below are special.
+  it('a host the directory does not hold is refused, not left to Sanity', async () => {
+    h.rights.set('sp-i', ['org-A'])
+    h.directoryOrg = null
+    expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+    expect(await requestMemberSource()).toBe('unknown')
+  })
+
+  it("another org's answer for this host is unknown, and ends the grace", async () => {
+    h.rights.set('sp-i', ['org-A'])
+    expect(await adminCode()).toBe('OK')
+    clearOrgAuthorityMemo()
+    h.directoryOrg = 'org-B' // says "not switched", about org-B
+    expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+    expect(await requestMemberSource()).toBe('unknown')
+    // Nor does an admin role in org-B count for org-A.
+    clearOrgAuthorityMemo()
+    h.identitySource = true
+    h.jwt = 'jwt-i'
+    h.roles.set('jwt-i', 'admin')
+    expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+  })
+
+  it('"not switched" counts for nothing while the request org is unresolved', async () => {
+    h.rights.set('sp-i', ['org-A'])
+    h.org = null
+    expect(await requestMemberSource()).toBe('unknown')
+    const session = await getAuthSession({
+      url: 'http://localhost:3000/',
+      headers: new Headers(),
+    })
+    expect(session?.speaker?.organizerOrgIds).toEqual([])
+  })
+
+  it('upload token on a switched org: a Sanity-only organizer gets no organizer access', async () => {
+    const { POST } = await import('@/app/api/upload/proposal-attachment/route')
+    h.identitySource = true
+    h.rights.set('sp-i', ['org-A'])
+    h.getProposal.mockResolvedValue({ proposal: null, proposalError: null })
+    const id = '11111111-2222-3333-4444-555555555555'
+    await (POST as unknown as (r: unknown) => Promise<Response>)(
+      new Request('http://localhost:3000/api/upload/proposal-attachment', {
+        method: 'POST',
+        body: JSON.stringify({ pathname: `proposal-${id}-1-a.pdf` }),
+      }),
+    )
+    expect(h.getProposal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id, isOrganizer: false, organizerOrgId: null }),
+    )
+  })
+
+  it('requestMemberSource says unknown, not sanity, when identity is down', async () => {
+    expect(await requestMemberSource()).toBe('sanity')
+    clearOrganizerRightsMemo()
+    clearOrgAuthorityMemo()
+    h.gatewayDown = true
+    expect(await requestMemberSource()).toBe('unknown')
+    h.gatewayDown = false
+    h.identitySource = true
+    vi.advanceTimersByTime(5_001)
+    expect(await requestMemberSource()).toBe('identity')
+  })
+
+  it('identity down more than 10 min after an unswitched read refuses', async () => {
+    h.rights.set('sp-i', ['org-A'])
+    expect(await adminCode()).toBe('OK')
+    h.gatewayDown = true
+    clearOrgAuthorityMemo()
+    vi.advanceTimersByTime(10 * 60_000 + 1_000)
+    expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+  })
+
+  it('a switch seen since then ends the grace', async () => {
+    h.rights.set('sp-i', ['org-A'])
+    expect(await adminCode()).toBe('OK')
+    vi.advanceTimersByTime(61_000)
+    h.identitySource = true
+    expect(await adminCode()).toBe('FORBIDDEN')
+    vi.advanceTimersByTime(61_000)
+    h.gatewayDown = true
+    expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+  })
+
+  it.each([
+    ['answers 503', 503],
+    ['times out', 0],
+  ])(
+    'a switch seen ends the grace at once, also when the token call %s',
+    async (_, status) => {
+      h.rights.set('sp-i', ['org-A'])
+      h.jwt = 'jwt-i'
+      expect(await adminCode()).toBe('OK')
+      vi.advanceTimersByTime(61_000)
+      h.identitySource = true
+      h.tokenStatus = status
+      expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+      expect(await requestMemberSource()).toBe('unknown')
+      vi.advanceTimersByTime(61_000)
+      h.gatewayDown = true
+      expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+    },
+  )
+
+  it.each([
+    ['the same host', 'a.example'],
+    ['another host of the org', 'b.example'],
+  ])(
+    'a remembered "not switched" does not restart the grace after a switch seen on %s',
+    async (_, other) => {
+      h.host = 'a.example'
+      h.jwt = 'jwt-a'
+      expect(await requestMemberSource()).toBe('sanity')
+      vi.advanceTimersByTime(20_000)
+      h.identitySource = true
+      h.host = other
+      h.jwt = 'jwt-b'
+      expect(await requestMemberSource()).toBe('identity')
+      vi.advanceTimersByTime(20_000)
+      h.host = 'a.example'
+      h.jwt = 'jwt-a'
+      expect(await requestMemberSource()).toBe('sanity') // for 60 s at most
+      h.gatewayDown = true
+      vi.advanceTimersByTime(21_000)
+      expect(await requestMemberSource()).toBe('unknown')
+    },
+  )
+
+  it('a host that moves to a switched org ends the grace, also when the token call fails', async () => {
+    h.jwt = 'jwt-i'
+    expect(await requestMemberSource()).toBe('sanity')
+    vi.advanceTimersByTime(61_000)
+    h.org = h.directoryOrg = 'org-B'
+    h.identitySource = true
+    h.tokenStatus = 503
+    expect(await requestMemberSource()).toBe('unknown')
+  })
+
+  it('after a switch back, a new "not switched" starts the grace again', async () => {
+    h.identitySource = true
+    expect(await requestMemberSource()).toBe('identity')
+    vi.advanceTimersByTime(61_000)
+    h.identitySource = false
+    expect(await requestMemberSource()).toBe('sanity')
+    vi.advanceTimersByTime(61_000)
+    h.gatewayDown = true
+    expect(await requestMemberSource()).toBe('sanity')
+  })
+
+  it("one signed-in user's answer is never served to another on the same host", async () => {
+    h.identitySource = true
+    h.rights.set('sp-i', [])
+    h.jwt = 'jwt-admin'
+    h.roles.set('jwt-admin', 'admin')
+    expect(await adminCode()).toBe('OK')
+    h.jwt = 'jwt-other'
+    expect(await adminCode()).toBe('FORBIDDEN')
+  })
+
+  it('a switched org: Sanity down does not bring the last Sanity claim back', async () => {
+    h.identitySource = true
+    h.rights.set('sp-i', ['org-A'])
+    h.jwt = 'jwt-i'
+    expect(await adminCode()).toBe('FORBIDDEN')
+    h.rights.set('sp-i', null)
+    vi.advanceTimersByTime(61_000)
+    expect(await adminCode()).toBe('FORBIDDEN')
+    expect(console.warn).toHaveBeenCalledWith(
+      expect.stringContaining('[authz-grace]'),
+    )
+  })
+
+  it.each([
+    ['a list', [{ message: 'partial' }]],
+    ['an object', { message: 'partial' }],
+    ['true', true],
+    ['a string', 'partial'],
+    ['false', false],
+    ['0', 0],
+    ['an empty string', ''],
+  ])(
+    'an answer that comes with errors as %s is unknown, whatever its data says',
+    async (_, errors) => {
+      h.rights.set('sp-i', ['org-A'])
+      h.errors = errors
+      expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+    },
+  )
+
+  it.each([
+    ['null', null],
+    ['an empty list', []],
+  ])('errors as %s is no error', async (_, errors) => {
+    h.rights.set('sp-i', ['org-A'])
+    h.errors = errors
+    expect(await adminCode()).toBe('OK')
+  })
+
+  it.each([
+    ['answers 503', 503],
+    ['times out', 0],
+  ])(
+    'a switched org: when the token call %s the owner is unknown, not signed out',
+    async (_, status) => {
+      h.identitySource = true
+      h.rights.set('sp-i', [])
+      h.jwt = 'jwt-i'
+      h.roles.set('jwt-i', 'owner')
+      h.tokenStatus = status
+      expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+      h.tokenStatus = 200
+      vi.advanceTimersByTime(5_001)
+      expect(await adminCode()).toBe('OK')
+    },
+  )
+
+  it('a switched org: an ended Konf session is signed out, not unknown', async () => {
+    h.identitySource = true
+    h.rights.set('sp-i', ['org-A'])
+    h.jwt = 'jwt-i'
+    h.tokenStatus = 401
+    const session = await getAuthSession()
+    expect(session?.speaker?.adminDenyReason).toBe('konf_sign_in')
+  })
+
+  it('an unswitched org does not need the token call', async () => {
+    h.rights.set('sp-i', ['org-A'])
+    h.jwt = 'jwt-i'
+    h.tokenStatus = 503
+    expect(await adminCode()).toBe('OK')
+  })
+
+  it('asks nothing for a person with no Sanity claim and no Konf session', async () => {
+    h.rights.set('sp-i', [])
+    expect(await adminCode()).toBe('FORBIDDEN')
+    expect(h.gatewayReads).toBe(0)
+    h.jwt = 'jwt-i' // may be an identity admin
+    expect(await adminCode()).toBe('FORBIDDEN')
+    expect(h.gatewayReads).toBe(1)
+  })
+
+  it('a failure is remembered for 5 s, and only as unknown', async () => {
+    h.rights.set('sp-i', ['org-A'])
+    h.gatewayDown = true
+    for (let i = 0; i < 3; i++)
+      expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+    expect(h.gatewayReads).toBe(1)
+    h.gatewayDown = false
+    expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+    vi.advanceTimersByTime(5_001)
+    expect(await adminCode()).toBe('OK')
+    expect(h.gatewayReads).toBe(2)
+  })
+
+  it('identity down shortly after an unswitched read keeps the Sanity answer', async () => {
+    h.rights.set('sp-i', ['org-A'])
+    expect(await adminCode()).toBe('OK')
+    h.gatewayDown = true
+    clearOrgAuthorityMemo()
+    vi.advanceTimersByTime(5 * 60_000)
+    expect(await adminCode()).toBe('OK')
+  })
+})
+
+// Sanity serves these hosts through `domains[]`; no tenant directory holds
+// them. Such builds ask the production API about the org instead.
+describe('localhost and preview builds (#2101)', () => {
+  const PRODUCTION = 'https://api.konf.app/graphql'
+  const DEV = { VERCEL_ENV: '', NODE_ENV: 'development' }
+  const stub = (env: Record<string, string>) => {
+    for (const [k, v] of Object.entries(env)) vi.stubEnv(k, v)
+  }
+  const rights = async () => (await getAuthSession())?.speaker
+  beforeEach(() => {
+    h.auth.mockResolvedValue(token('sp-h'))
+    h.rights.set('sp-h', ['org-A'])
+    h.directoryOrg = null
+    h.host = 'localhost:3000'
+    vi.stubEnv('KONF_SITE_SIGNING_KEY', 'not-to-be-used')
+  })
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  describe.each([
+    ['a development build', DEV],
+    [
+      'a development build with VERCEL_ENV=development',
+      { VERCEL_ENV: 'development' },
+    ],
+    ['a preview', { VERCEL_ENV: 'preview' }],
+    [
+      'a preview without KONF_API_URL',
+      { VERCEL_ENV: 'preview', KONF_API_URL: '' },
+    ],
+    [
+      'a development build with KONF_API_DISABLED=1',
+      { ...DEV, KONF_API_DISABLED: '1' },
+    ],
+    [
+      'a preview with KONF_API_DISABLED=1',
+      { VERCEL_ENV: 'preview', KONF_API_DISABLED: '1' },
+    ],
+  ])('%s', (_, env) => {
+    beforeEach(() => stub(env))
+
+    it('leaves an org that is not switched to Sanity', async () => {
+      expect(await adminCode()).toBe('OK')
+      expect(await requestMemberSource()).toBe('sanity')
+      h.rights.set('sp-h', [])
+      vi.advanceTimersByTime(61_000)
+      expect(await adminCode()).toBe('FORBIDDEN')
+    })
+
+    it('refuses everyone on a switched org, an identity owner too', async () => {
+      h.switched = { 'org-A': true }
+      h.identitySource = true
+      h.directoryOrg = 'org-A'
+      h.jwt = 'jwt-h'
+      h.roles.set('jwt-h', 'owner')
+      expect(await adminCode()).toBe('FORBIDDEN')
+      expect(await requestMemberSource()).toBe('identity')
+      expect(h.gatewayReads).toBe(0) // memberAuthority is never asked
+    })
+  })
+
+  it('asks the production API, and sends nothing but the org id', async () => {
+    stub(DEV)
+    h.jwt = 'jwt-h'
+    expect(await adminCode()).toBe('OK')
+    expect(h.directAsks).toHaveLength(1)
+    const { url, init, orgId } = h.directAsks[0]
+    expect(url).toBe(PRODUCTION) // although KONF_API_URL names another gateway
+    expect(orgId).toBe('org-A')
+    expect([...new Headers(init.headers).keys()]).toEqual(['content-type'])
+    expect(init.cache).toBe('no-store')
+    expect(init.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  const json =
+    (body: unknown, status = 200) =>
+    async () =>
+      Response.json(body, { status })
+  it.each<[string, () => Promise<Response>]>([
+    ['null', json({ data: { identityRoleSource: null } })],
+    ['a string', json({ data: { identityRoleSource: 'false' } })],
+    ['without the field', json({ data: {} })],
+    ['null data', json({ data: null })],
+    [
+      '"no" with errors',
+      json({ data: { identityRoleSource: false }, errors: [{ message: 'x' }] }),
+    ],
+    ['"no" with HTTP 503', json({ data: { identityRoleSource: false } }, 503)],
+    ['not JSON', async () => new Response('<html>')],
+    [
+      'a timeout',
+      async () => {
+        throw new DOMException('timeout', 'TimeoutError')
+      },
+    ],
+  ])('refuses when the answer is %s', async (_, answer) => {
+    stub(DEV)
+    h.directAnswer = answer
+    expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+    expect(await requestMemberSource()).toBe('unknown')
+  })
+
+  it('refuses without asking while the request org is unresolved', async () => {
+    stub(DEV)
+    h.org = null
+    expect((await rights())?.organizerOrgIds).toEqual([])
+    expect(await requestMemberSource()).toBe('unknown')
+    expect(h.directAsks).toHaveLength(0)
+  })
+
+  it('withholds every other org too, unless it is known not switched', async () => {
+    stub(DEV)
+    h.rights.set('sp-h', ['org-A', 'org-B', 'org-C', 'org-D'])
+    h.switched = { 'org-A': false, 'org-B': true, 'org-D': false }
+    expect((await rights())?.organizerOrgIds).toEqual(['org-A', 'org-D'])
+    h.switched['org-A'] = true
+    clearOrgAuthorityMemo()
+    expect((await rights())?.organizerOrgIds).toEqual(['org-D'])
+  })
+
+  it('remembers "not switched" for 60 s and no longer, also in an outage', async () => {
+    stub(DEV)
+    expect(await adminCode()).toBe('OK')
+    h.directAnswer = json({}, 503)
+    vi.advanceTimersByTime(59_000)
+    expect(await adminCode()).toBe('OK')
+    vi.advanceTimersByTime(2_000)
+    expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+  })
+
+  it.each([
+    ['production', { VERCEL_ENV: 'production', NODE_ENV: 'production' }],
+    // The platform's word wins over the build's.
+    [
+      'production, development build',
+      { VERCEL_ENV: 'production', NODE_ENV: 'development' },
+    ],
+    ['a local next start', { VERCEL_ENV: '', NODE_ENV: 'production' }],
+  ])('%s never takes this path, whatever the Host', async (_, env) => {
+    stub({ ...env, KONF_SITE_SIGNING_KEY: '' })
+    for (const host of ['localhost:3000', 'konf-git-x.vercel.app']) {
+      h.host = host
+      expect(await adminCode()).toBe('SERVICE_UNAVAILABLE')
+      expect(h.asked?.headers.get('origin')).toBe(`https://${host}`)
+    }
+    expect(h.directAsks).toHaveLength(0)
+  })
+
+  it('production with KONF_API_DISABLED=1 still leaves the org to Sanity', async () => {
+    stub({ VERCEL_ENV: 'production', KONF_API_DISABLED: '1' })
+    expect(await adminCode()).toBe('OK')
+    expect(h.gatewayReads + h.directAsks.length).toBe(0)
   })
 })

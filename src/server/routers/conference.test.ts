@@ -134,6 +134,13 @@ vi.mock('@/lib/domain-verification', () => ({
     'That hostname belongs to the platform and has not been allocated to this conference',
 }))
 
+// #2101: Sanity owns the roles unless a test says otherwise.
+const requestMemberSourceMock = vi.fn(async () => 'sanity')
+vi.mock('@/lib/authz/live-organizer', async (orig) => ({
+  ...(await orig<object>()),
+  requestMemberSource: () => requestMemberSourceMock(),
+}))
+
 // Billing (#2129): the plan gate itself is tested in src/lib/billing; here
 // only whether the router asks it, and that a refusal stops the write.
 const requireOrgPlanMock = vi.fn<(gate: string) => Promise<void>>()
@@ -1082,6 +1089,22 @@ describe('conference router — ticketing binding uniqueness (#731 F5)', () => {
 // === SE-2: organizers, topics, teams & announcement ========================
 
 describe('conference router — organizers (self-lockout guard)', () => {
+  it.each([
+    ['identity', 'PRECONDITION_FAILED'],
+    ['unknown', 'SERVICE_UNAVAILABLE'],
+  ] as const)(
+    'refuses to write organizers[] when the member source is %s (#2101)',
+    async (source, code) => {
+      requestMemberSourceMock.mockResolvedValueOnce(source)
+      await expect(
+        makeCaller({ isOrganizer: true }).updateOrganizers({
+          organizers: ['sp-1', 'sp-3'],
+        }),
+      ).rejects.toMatchObject({ code })
+      expect(commitMock).not.toHaveBeenCalled()
+    },
+  )
+
   it('rejects removing yourself (BAD_REQUEST with the exact message)', async () => {
     // Caller is sp-1; a payload that omits sp-1 would revoke their own access.
     await expect(

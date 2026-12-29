@@ -451,7 +451,7 @@ disagreement the phase did not intend. Intended changes are listed as explicit e
 | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | --------------------------------------------------------------------------------- |
 | 0     | This doc; fix `CONTROL_MODEL.md:3`; canonical source per role                                                                                                                                                                                                                                                                    | #1928                            | docs only                                                                         |
 | 1     | `parseOrgRoles` + `can()` for existing actions (C1–C5, D2–D3, I1, I4, I6); `site:server` limited to C4/C5 (+C3 until 2b); operator audit via bus; `audit_event.subject_user_id`; `revokeAll`; break-glass doc                                                                                                                    | #1928, Platform 7                | Cross-reader test: identical except parser fixes (case, `push.ts`), listed        |
-| 1b    | **Together:** organizer invites (S7) go through identity invitations, **and** all four orgs move to `MEMBER_SOURCE_ORGS` after one week of zero drift, so Y1 only alerts. Shipping only the flag would leave a site-invited organizer without API admin                                                                          | #1907, #1947                     | Drift = 0 means no one loses access; new invites land in identity directly        |
+| 1b    | **Together:** organizer invites (S7) go through identity invitations, **and** an operator switches each org with `setMemberSource` (5.1) after one week of zero drift, so Y1 only alerts. Shipping only the switch would leave a site-invited organizer without API admin                                                        | #1907, #1947                     | Drift = 0 means no one loses access; new invites land in identity directly        |
 | 2     | Site reads roles from identity: operator from `platformOperator` (retire `PLATFORM_ORG_ID`, S3); admin waist from the member row via the API (S1), which closes the mirror gap; UI `isOrganizer` → per-org check (S6)                                                                                                            | new issues, Platform 7           | Shadow mode: compute both, log `authz.shadow.mismatch`, switch after a clean week |
 | 2b    | Vendor binding: C3 requires the operator scope from the user's own envelope; drop the `site:server` arm. The site forwards the user's identity token. **Depends on identity login for the tenant** (`isIdentityTenant`): a NextAuth-only tenant has no identity token, so its binding changes go through kontroll until it moves | #2085 follow-up; ends with #2098 | Phase 2 put both lanes on one operator list                                       |
 | 3b    | Talk speaker from cfp D1; proposal reads/writes through `can()` with resource facts                                                                                                                                                                                                                                              | CFP b (#2078)                    | Same rules as S2 today; cross-reader test against `proposal.ts:921-960`           |
@@ -476,6 +476,20 @@ grant itself is conditional on there being no `member_source` row. Orgs still
 granting get the same check every hour, report-only, in job
 `identity.member_sync.preflight`. `ownersBelowTwo` does not block.
 
+While the row exists, on the site:
+
+- the organizer check for the org reads the caller's live identity role through
+  the gateway (`memberAuthority`, `src/lib/authz/identity-members.ts`): owner or
+  admin by `can(principalOfRole(role), 'org.manage_members')`. Sanity
+  `organizers[]` no longer counts for the org, so a removal in Kontroll takes
+  site admin away within the 60 s memo, and a Sanity-only organizer is not admin;
+- the organizer invite creates an identity `admin` invitation as the signed-in
+  user (`inviteMember`), never a Sanity invitation. The settings page no longer
+  offers it; the path stays for a tab opened before the switch;
+- the settings page lists the org's members from identity, read-only, with a link
+  to Kontroll. `conference.updateOrganizers` and accepting an older Sanity
+  invitation are refused, so nothing writes `organizers[]` for the org.
+
 **How the site asks.** `memberAuthority { orgId identitySource role }` is a field
 of the gateway itself, answered only for a verified site assertion
 (`x-konf-service`) and about the asserted host. Every other caller gets null
@@ -494,6 +508,24 @@ draft edition. The gateway looks those up with tenant-directory's internal
 answers as if the host did not exist. Identity hands a session only to a host
 that resolves publicly, so a switched org has no role on such a host.
 
+The site compares `orgId` with the org Sanity serves the host for. If they
+differ, the answer is about someone else's org and counts as unknown.
+
+**Unknown is refused.** The site then withholds the request org's organizer right
+(`SERVICE_UNAVAILABLE`, "cannot be checked right now"). The settings page shows
+the organizers as not available, never as an empty list, and offers no edits.
+A failure is remembered for 5 s, as a failure. If only identity's token call
+fails, an unswitched org is not affected; on a switched org the role is unknown.
+There is no fallback to Sanity, also not for unswitched orgs, because without an
+answer the site cannot tell them apart. An instance that read the host as
+unswitched keeps that answer for 10 minutes, unless the gateway has since told it
+that the org is switched. So a gateway outage longer than that closes `/admin` for
+every org, and a freshly started instance refuses at once.
+The owner accepted this on 2026-12-29.
+
+The question is skipped for a person with no Sanity organizer claim and no Konf
+session: they are not an organizer whatever the answer is.
+
 **Asking by org id.** `identityRoleSource(orgId)` is a public field of the
 production gateway that says only whether the org is switched: `true`, `false`,
 or null for unknown (no such org, an id over 200 characters, or a gateway that is
@@ -504,15 +536,45 @@ is never cached and gives no role.
 **Hosts missing from the directory.** A host can work on the site through Sanity
 and still have no directory row: it matches a wildcard in `domains[]`
 (`normalizeHost` rejects `*`), the import skipped it, or its best-effort mirror
-write failed. Its answer is unknown.
+write failed. Its answer is unknown, so organizers are refused there.
 
-**Deploy order.** These Workers must be live in production before the site that
-asks. The site deploys on merge; the Workers wait for approval.
+**Localhost and preview deployments.** No directory holds these hosts, and the
+preview gateway has its own `member_source` table, so neither gateway can answer
+`memberAuthority` for them. A development or preview build therefore asks the
+production API about the org instead: `identityRoleSource(orgId)`, a public field
+that says only whether the org has switched (`orgSwitched` in
+`src/lib/authz/identity-members.ts`).
 
-Steps, once the site reads `memberAuthority`. Do not switch an org before that:
-the sync would stop granting while the site still reads Sanity.
+| Answer                                                             | `/admin` in that build                    |
+| ------------------------------------------------------------------ | ----------------------------------------- |
+| `false`, without errors                                            | Sanity decides                            |
+| `true`                                                             | Refused for everyone, identity owners too |
+| `null`, an error, a timeout, a missing field, or an unresolved org | Refused (unknown)                         |
 
-1. Turn on `identityLogin` for the org's conferences.
+- Which builds ask is decided by `VERCEL_ENV` and, when that is unset,
+  `NODE_ENV=development`. Nothing in a request can choose it. Production, and a
+  local `next start` without `VERCEL_ENV`, always use `memberAuthority`.
+- The question goes to `https://api.konf.app/graphql` whatever `KONF_API_URL` or
+  `KONF_API_DISABLED` say, and carries the org id only: no session, site key or
+  host.
+- A "no" is remembered for 60 s. The 10 minutes above do not apply.
+- The session's Sanity claims for other orgs are asked about in the same way, and
+  withheld unless the answer is "no".
+- So `/admin` in local development needs network access to the production API.
+
+**Deploy order.** The gateway with `identityRoleSource` (#2314) must be live in
+production before the site that asks it, or development and preview builds refuse
+`/admin`. These Workers must be live in production before the site that
+asks. The site deploys on merge; the Workers wait for approval. A gateway without
+the field reads as unknown, so the site would refuse organizers of every org. For
+the same reason, roll the site back before the Workers.
+
+Steps, once the site that reads `memberAuthority` is live. Do not switch an org
+before that: the sync would stop granting while the site still reads Sanity.
+
+1. Turn on `identityLogin` for the org's conferences. On a switched org a
+   NextAuth-only session has no identity role, so it is refused with "sign in
+   with Konf"; so are CLI bearer tokens.
 2. Watch the preflight for a week (owner decision 2): no access drift for the
    org on any day. Fix drift in Kontroll or Sanity, not by switching.
 3. Switch, as an operator on the operator lane:
@@ -521,6 +583,18 @@ the sync would stop granting while the site still reads Sanity.
 4. Check: an organizer's `/admin` still works; Kontroll shows the same members.
 5. Roll back with `identity: false` (always allowed, audited). The sync grants
    again from the next run.
+
+Known gaps, for phase 2 or later:
+
+- With `KONF_API_DISABLED=1`, production and a local `next start` do not ask, so
+  Sanity decides, for a switched org too. Do not disable the API on production
+  while an org is switched.
+- The site reads the table, not `MEMBER_SOURCE_ORGS`: an org listed only there is
+  still decided by Sanity on the site.
+- Checks for an org other than the request's still read Sanity: messaging, photo
+  wall, travel support, speaker dashboard and the platform operator check.
+- Organizer mail and notifications go to Sanity `organizers[]`. Someone who is
+  only an identity admin gets none.
 
 ## 6. Future-proofing
 
