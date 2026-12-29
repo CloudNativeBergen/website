@@ -141,7 +141,8 @@ it was read.
 
 There is no supported way to move it back (#2308): `draft` is refused for the
 edition that holds the short address, and an edition that starts earlier never
-takes it. See docs/EDITION_LIFECYCLE.md §2.
+takes it. See docs/EDITION_LIFECYCLE.md §2 and
+docs/EDITION_GO_LIVE_RUNBOOK.md §2.
 
 `planEditionPlatformHosts` (`src/lib/conference/platformEditionHosts.ts`) plans
 the creation and `takeAliasHost` in the same file makes the move, called by

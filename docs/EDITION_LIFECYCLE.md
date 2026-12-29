@@ -41,9 +41,9 @@ reopen  │             │            ▼
   - `archived`: Ended edition. Permanent historical record at `<org>-<year>.konf.run` and `<year>.<customDomain>`. Admin is read-only; programme and content frozen. Stores `archived_by` and `archived_at`.
   - `cancelled`: Explicit abort before or during event. Public homepage shows cancellation notice.
 - **Transitions and Drivers:**
-  - `draft -> live`: `setConferenceLifecycle` with the edition's id, see "Taking a draft live" below (#2308). Neither Kontroll nor `/admin` has a button for it yet. The design: a manual action in Kontroll or `/admin`. Guardrails: valid dates, contact email, verified domain, and quota check against the org's live-edition allowance. If ready, bare platform alias points here.
+  - `draft -> live`: `setConferenceLifecycle` with the edition's id, see "Taking a draft live" below (#2308). Kontroll has a **Publish** button for it; `/admin` has none. Step by step: [EDITION_GO_LIVE_RUNBOOK.md](EDITION_GO_LIVE_RUNBOOK.md). The design adds guardrails: valid dates, contact email, verified domain, and quota check against the org's live-edition allowance. If ready, bare platform alias points here.
   - `live -> archived`: Deliberate guided workflow initiated by an organizer or operator in Kontroll or `/admin`. Never automatic. Requires completing a checklist and explicit confirmation. Records `archived_by` and `archived_at`.
-  - `live -> cancelled` / `draft -> cancelled`: Manual action with type-to-confirm dialog (`src/server/routers/conference.ts:471`).
+  - `live -> cancelled` / `draft -> cancelled`: `setConferenceLifecycle` in the API, or `conference.updateLifecycleStatus` on the site. The design is a manual action with a type-to-confirm dialog, but no page shows that form today: `EditConferenceCard` with the `lifecycle` fieldset is only in Storybook.
   - `archived -> live`: Restricted to platform operators. Re-evaluates subscription live-edition quota before reopening.
 - **Gap Period & Bare Host Routing:**
   - When an event ends, the bare `<org>.konf.run` host (and root custom domain) continues serving the ended edition with a "Conference ended — see you next year" banner until the next edition goes `live`.
@@ -54,6 +54,8 @@ reopen  │             │            ▼
   - Archiving edition N locks its content but keeps serving the ended-edition banner on the bare host until edition N+1 transitions from `draft` to `live`.
 
 ### Taking a draft live (#2308)
+
+To do it, follow [EDITION_GO_LIVE_RUNBOOK.md](EDITION_GO_LIVE_RUNBOOK.md). This section explains how it works.
 
 An owner or admin of the organization, or a platform operator, calls `setConferenceLifecycle(status: live, conferenceId: "...")` from a host of the organization that resolves, such as the previous edition's. The draft's own host does not resolve until the edition is live. `conferenceId` works only with `status: live`, for a draft or an edition that is already live. An id outside the organization answers `NOT_FOUND`, like an id that does not exist.
 
@@ -69,11 +71,11 @@ A stop before step 3 leaves the edition a draft, but the site may already have m
 
 The answer's `bindingMismatch` names the ticketing settings that differ between Sanity and D1. They are never copied and never stop the go-live. Show them to whoever published. Null means they could not be compared.
 
-Reopening a cancelled or archived edition skips step 1. The plan is checked before the first write, on the ticketing settings in both D1 and Sanity. Step 4 checks it again, so `PLAN_REQUIRED` on an edition that is already live means that it is live but not published. Upgrade the plan and go live again.
+Reopening a cancelled or archived edition skips step 1. The plan is checked before the first write, on the ticketing settings in both D1 and Sanity. Step 4 checks it again. `PLAN_REQUIRED` on an edition that is already live can mean that it is live but not published; if it was published before, it still is. Upgrade the plan and go live again.
 
-**Setting `draft` again** takes the conference row down first and changes the lifecycle second. The edition then disappears from the public API. If either step fails the answer is `DRAFT_INCOMPLETE`: the change is not finished, and the edition may or may not be public. Set `draft` again to finish, or go live to publish it. `draft` on an edition that is already a draft takes the row down again. Do not set `draft` and `live` on the same edition at the same time. If that happens, repeat the one you want.
+**Setting `draft` again** takes the conference row down first and changes the lifecycle second. The edition then disappears from the public API. If either step fails the answer is `DRAFT_INCOMPLETE`: the change is not finished, and the edition may or may not be public. Set `draft` again to finish, or go live to publish it. If setting `draft` again is refused, set `live`. `draft` on an edition that is already a draft takes the row down again. Do not set `draft` and `live` on the same edition at the same time. If that happens, repeat the one you want.
 
-**There is no supported undo.** `repointAlias` changes D1 only, so moving the short address back also needs a manual edit in Sanity.
+**There is no supported undo.** `repointAlias` changes D1 only, so moving the short address back also needs a manual edit in Sanity. What an operator can do is in [the runbook](EDITION_GO_LIVE_RUNBOOK.md#2-take-an-edition-down).
 
 To roll back the Workers, follow the order in [api/README.md](../api/README.md#rolling-back).
 
@@ -85,7 +87,7 @@ Refusals are `BAD_USER_INPUT` with a `reason`:
 | `LAST_ADDRESS`              | The short address is the only address of the edition that has it.                                                                 |
 | `EDITION_CHANGED`           | The edition, its flags or the short address changed during the call. Try again.                                                   |
 | `GO_LIVE_INCOMPLETE`        | The edition is live, but publishing the row or refreshing the site failed. Go live again.                                         |
-| `DRAFT_INCOMPLETE`          | The change to `draft` did not finish. Set `draft` again, or go live.                                                              |
+| `DRAFT_INCOMPLETE`          | The change to `draft` did not finish. Set `draft` again, or go live. If `draft` is refused, set `live`.                           |
 | `D1_WRITE_ON`               | `draft` on an edition with `d1_write` on.                                                                                         |
 | `HOLDS_SHORT_ADDRESS`       | `draft` on the edition that holds the short address.                                                                              |
 | `ONLY_LIVE_EDITION`         | `draft` on the organization's only live edition.                                                                                  |
