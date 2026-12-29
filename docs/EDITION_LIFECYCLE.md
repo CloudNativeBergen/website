@@ -50,8 +50,20 @@ reopen  │             │            ▼
   - The move happens in one place (#2119): `setConferenceLifecycle` putting an edition `live`. Tenant-directory asks the site to move the entry in `conference.domains[]`, then updates its own alias row together with the lifecycle. If the site cannot be reached, the edition stays unpublished. Publishing again finishes a move that stopped halfway. An edition that starts later keeps the address.
   - The move never takes an edition's last address. If the edition holding the short address has no other host of its own that the site serves (a wildcard entry does not count), the site refuses with `last_address`, nothing changes, and the new edition stays unpublished. Give the older edition a custom domain first. Its permanent `<org>-<year>` host works too, but only if the platform has already allocated it to that edition: the site admin refuses to add one that is not allocated.
   - After a move the site drops its caches for every host of both editions, not only the short address. When the address stays with a later edition, it drops them for the edition being published. For an edition of an organization without a short address, `POST /api/provisioning/service/alias` takes `{ orgId, conferenceId }` alone: it drops the caches for that edition's hosts and writes nothing. Tenant-directory sends that form last on every go-live, also when no address moved. A lifecycle change made in the site's own admin does the same for the edition it is made on.
-  - An edition without a `conferences` row in D1 (made by the wizard and not backfilled) cannot be published this way, so the address stays where it is. The backfill registers such an edition as a draft (#2312).
+  - An edition without a `conferences` row in D1 (made by the wizard and not backfilled) cannot be published this way, so the address stays where it is. See "An edition D1 does not know" below.
   - Archiving edition N locks its content but keeps serving the ended-edition banner on the bare host until edition N+1 transitions from `draft` to `live`.
+
+### An edition D1 does not know (#2312)
+
+An edition can be in Sanity without a row in D1, for example when the wizard made it. The tenant-directory backfill registers it as a `draft`, unless Sanity says it is cancelled or archived: Sanity cannot tell a live edition from a new one. Its hosts do not resolve in the API until it is live.
+
+To take it live:
+
+1. Give it a row in the conference D1 too, with `pnpm backfill:conference` (see [DATA_OWNERSHIP.md](DATA_OWNERSHIP.md)). `setConferenceLifecycle` fails without one.
+2. Call `setConferenceLifecycle(status: live, conferenceId: "...")` from another host of the organization that resolves, as described below.
+3. If the organization has no short address in D1, run the tenant-directory backfill again. It adds the address now that the edition is live.
+
+If the organization has no other host that resolves, because this is its only edition, step 2 is not possible and there is no supported way to take it live. Do not apply the backfill to such an organization if its edition is live today.
 
 ### Taking a draft live (#2308)
 

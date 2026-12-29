@@ -41,7 +41,7 @@ async function main() {
   )
   for (const a of b.anomalies) console.log(`  ${a}`)
   console.log(
-    'note: an edition D1 does not know is registered as a draft; if it is live, take it live with setConferenceLifecycle and rerun this for its short address',
+    'note: an edition D1 does not know is registered as a draft, also if it is live today; read docs/EDITION_LIFECYCLE.md, "An edition D1 does not know", before you apply this',
   )
   if (args.includes('--dry-run')) return
 

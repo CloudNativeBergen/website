@@ -252,8 +252,9 @@ const q = (s: string) => `'${s.replace(/'/g, "''")}'`
  *
  * An edition D1 does not know is registered as a draft unless Sanity says it is
  * cancelled or archived: Sanity cannot tell a live edition from a new one
- * (#2312). Take it live with `setConferenceLifecycle`. Until then nobody gets
- * a short address that would have pointed at it; a rerun adds it afterwards.
+ * (#2312). Until it is live nobody gets a short address that would have pointed
+ * at it; a rerun adds it afterwards. What going live needs is in
+ * docs/EDITION_LIFECYCLE.md, "An edition D1 does not know".
  */
 export function toSql(b: Backfill) {
   const directory = [
