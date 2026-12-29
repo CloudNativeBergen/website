@@ -9,6 +9,7 @@ import {
 } from 'jose'
 import {
   CALLER_IP_HEADER,
+  createSigner,
   ENVELOPE_HEADER,
   generateEnvelopeKeyPair,
   verifyEnvelope,
@@ -195,6 +196,7 @@ describe('gateway', () => {
       'seedTicketOrders',
       'setComplimentaryPlan',
       'setConferenceLifecycle',
+      'setMemberSource',
       'signUpOrganization',
       'startCheckout',
       'submitProposal',
@@ -1533,6 +1535,221 @@ describe('gateway', () => {
       )
       expect(res.status).toBe(200)
       expect(await minted(envelopes)).toMatchObject({ userId: 'user_1' })
+    })
+
+    describe('memberAuthority (#2101)', () => {
+      const QUERY = {
+        query: '{ memberAuthority { orgId identitySource role } }',
+      }
+      // tenantByHost hides both draft hosts; hostOrg names their orgs.
+      const ORGS: Record<string, string> = {
+        'conf.example': 'org_a',
+        'draft.example': 'org_a',
+        'switched-draft.example': 'org_s',
+      }
+      const setup = () => {
+        const made = makeEnv()
+        const asked: string[] = []
+        const fetch = made.env.DIRECTORY.fetch as unknown as (
+          url: string,
+          init: RequestInit,
+        ) => Promise<Response>
+        const directory = vi.fn(async (url: string, init: RequestInit) => {
+          const { query, variables } = JSON.parse(String(init.body))
+          if (!query.includes('hostOrg')) return fetch(url, init)
+          asked.push(variables.host)
+          return Response.json({
+            data: { hostOrg: ORGS[variables.host] ?? null },
+          })
+        })
+        Object.assign(made.env.DIRECTORY, { fetch: directory })
+        const isIdentitySource = vi.fn(async (org: string) => org === 'org_s')
+        Object.assign(made.env.MEMBERSHIP, { isIdentitySource })
+        return { ...made, asked, directory, isIdentitySource }
+      }
+      const ask = async (
+        made: ReturnType<typeof setup>,
+        headers: Record<string, string>,
+        body: unknown = QUERY,
+      ) => {
+        const res = await gateway.fetch(post(body, headers), made.env)
+        return (await res.json()) as {
+          data?: { memberAuthority?: unknown; conference?: unknown } | null
+          errors?: unknown[]
+        }
+      }
+      const site = async (host: string) => ({
+        [SITE_ASSERTION_HEADER]: await assertion({ host }),
+      })
+      const session = async (host: string) => ({
+        authorization: `Bearer ${await jwt({
+          claims: { [SESSION_ORIGIN_CLAIM]: `https://${host}` },
+        })}`,
+      })
+
+      it('answers a definite "not switched" for an unswitched org on a draft host', async () => {
+        expect(await ask(setup(), await site('draft.example'))).toEqual({
+          data: {
+            memberAuthority: {
+              orgId: 'org_a',
+              identitySource: false,
+              role: null,
+            },
+          },
+        })
+      })
+
+      it('answers a definite "switched" on a draft host, with a role only for a live member', async () => {
+        const host = 'switched-draft.example'
+        const answer = (role: string | null) => ({
+          data: {
+            memberAuthority: { orgId: 'org_s', identitySource: true, role },
+          },
+        })
+        expect(await ask(setup(), await site(host))).toEqual(answer(null))
+        const signedIn = { ...(await site(host)), ...(await session(host)) }
+        const made = setup()
+        expect(await ask(made, signedIn)).toEqual(answer('admin'))
+        expect(made.env.MEMBERSHIP.principal).toHaveBeenCalledWith(
+          'user_1',
+          'org_s',
+        )
+        const gone = setup()
+        gone.env.MEMBERSHIP.principal = vi.fn(async () => null)
+        expect(
+          await ask(gone, { ...(await site(host)), ...(await session(host)) }),
+        ).toEqual(answer(null))
+      })
+
+      it('answers null for a host the directory does not hold', async () => {
+        const made = setup()
+        expect(await ask(made, await site('nope.example'))).toEqual({
+          data: { memberAuthority: null },
+        })
+        expect(made.isIdentitySource).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['no assertion', async () => ({})],
+        [
+          'a forged assertion',
+          async () => ({
+            [SITE_ASSERTION_HEADER]: await assertion({
+              host: 'draft.example',
+              key: strangerKey,
+            }),
+          }),
+        ],
+        [
+          'a bare host as the assertion',
+          async () => ({ [SITE_ASSERTION_HEADER]: 'draft.example' }),
+        ],
+        [
+          'a client envelope',
+          async () => ({
+            [ENVELOPE_HEADER]: await (
+              await createSigner(envelopeKeys.privatePem)
+            ).sign(
+              {
+                typ: 'tenant',
+                ...TENANT,
+                userId: null,
+                orgRole: 'owner',
+                scopes: ['site:server'],
+                plan: 'free',
+                orgKind: 'customer',
+              },
+              60,
+            ),
+          }),
+        ],
+        ['a session on that host', () => session('draft.example')],
+      ])(
+        'tells a caller with %s nothing about a draft host, and looks nothing up',
+        async (_, headers) => {
+          const made = setup()
+          expect(
+            await ask(made, {
+              origin: 'https://draft.example',
+              ...(await headers()),
+            }),
+          ).toEqual({ data: { memberAuthority: null } })
+          expect(made.asked).toEqual([])
+          expect(made.isIdentitySource).not.toHaveBeenCalled()
+        },
+      )
+
+      it('answers for the asserted host, not Origin, and takes no argument', async () => {
+        const made = setup()
+        await ask(made, {
+          origin: 'https://switched-draft.example',
+          ...(await site('draft.example')),
+        })
+        expect(made.asked).toEqual(['draft.example'])
+        const res = await ask(setup(), await site('draft.example'), {
+          query: '{ memberAuthority(host: "conf.example") { orgId } }',
+        })
+        expect(res.errors?.length).toBeGreaterThan(0)
+        expect(res.data ?? null).toBeNull()
+      })
+
+      it('mints no envelope for a draft host, so no other field answers there', async () => {
+        const made = setup()
+        await ask(made, await site('draft.example'), {
+          query: '{ memberAuthority { orgId } conference { id } }',
+        })
+        expect(made.envelopes).toEqual([null])
+      })
+
+      const hostOrgReply =
+        (reply: () => Response) => (m: ReturnType<typeof setup>) => {
+          const fetch = m.directory
+          Object.assign(m.env.DIRECTORY, {
+            fetch: async (url: string, init: RequestInit) =>
+              String(init.body).includes('hostOrg')
+                ? reply()
+                : fetch(url, init),
+          })
+        }
+      it.each([
+        [
+          'the directory answers 500',
+          hostOrgReply(() =>
+            Response.json({ data: { hostOrg: 'org_a' } }, { status: 500 }),
+          ),
+        ],
+        [
+          'the directory reports an error',
+          hostOrgReply(() =>
+            Response.json({
+              data: { hostOrg: null },
+              errors: [{ message: 'x' }],
+            }),
+          ),
+        ],
+        [
+          'the directory leaves the field out',
+          hostOrgReply(() => Response.json({ data: {} })),
+        ],
+        [
+          'identity fails',
+          (m: ReturnType<typeof setup>) => {
+            m.isIdentitySource.mockRejectedValue(new Error('down'))
+          },
+        ],
+        [
+          'an older identity Worker has no isIdentitySource',
+          (m: ReturnType<typeof setup>) => {
+            Object.assign(m.env.MEMBERSHIP, { isIdentitySource: undefined })
+          },
+        ],
+      ])('is an error, never "not switched", when %s', async (_, arrange) => {
+        const made = setup()
+        arrange(made)
+        const res = await ask(made, await site('draft.example'))
+        expect(res.errors?.length).toBe(1)
+        expect(res.data?.memberAuthority ?? null).toBeNull()
+      })
     })
 
     describe('rolloutFlags (#1925)', () => {

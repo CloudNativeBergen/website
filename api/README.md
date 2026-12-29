@@ -36,8 +36,8 @@ are reached over service bindings, never HTTP.
   `supergraph.graphql` (not committed; `dev` and `build` run it)
 
 - `public-schema.graphql`: the schema clients see (public contract plus the
-  gateway's own `health` and `rolloutFlags`), checked in so schema changes show
-  in PR diffs. `pnpm run schema:update` (repo root) rewrites it and the site's
+  gateway's own `health`, `rolloutFlags` and `memberAuthority`), checked in so
+  schema changes show in PR diffs. `pnpm run schema:update` (repo root) rewrites it and the site's
   types; CI (`pnpm run schema:check`) fails when either is stale. It still
   includes `@tag(operator)` fields, which only a platform operator may call.
 
@@ -157,6 +157,10 @@ read per request covers every edition (batched by org).
 
 `rolloutFlags` returns the selected tenant's flags to an operator or member who
 got its envelope, else null. Unset turns the lane off.
+
+`memberAuthority` (#2101) tells the site's signed server lane who owns the roles
+of the asserted host's org, also for hosts `tenantByHost` hides; null for every
+other caller, see docs/AUTHORIZATION.md §5.1.
 
 To rotate, add the new kid to `SITE_PUBLIC_KEYS`, switch
 `KONF_SITE_SIGNING_KEY`, then drop the old kid. A key pair:

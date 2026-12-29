@@ -17,7 +17,11 @@ import {
   vi,
 } from 'vitest'
 import type { DataEnv } from './data'
-import { recordJobStatus } from './data/job-status'
+import {
+  isIdentitySource,
+  PREFLIGHT_JOB,
+  recordJobStatus,
+} from './data/job-status'
 import graph from './worker'
 
 // Exercise signed envelopes with the real verifier rather than the suite stub.
@@ -186,5 +190,166 @@ describe('memberSyncStatus', () => {
     const result = await query(envelope)
     expect(result.errors?.[0].extensions.code).toBe('FORBIDDEN')
     expect(reads).toBe(0)
+  })
+})
+
+describe('member source switch (#2101)', () => {
+  async function gql(
+    envelope: Envelope | null,
+    q: string,
+  ): Promise<{
+    data: Record<string, unknown> | null
+    errors?: { message: string; extensions: { code: string } }[]
+  }> {
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+    }
+    if (envelope) headers[ENVELOPE_HEADER] = await signer.sign(envelope)
+    const res = await graph.fetch(
+      new Request('http://identity/graphql', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ query: q }),
+      }),
+      { DB: d1, GATEWAY_PUBLIC_KEY: keys.publicPem } as DataEnv & {
+        GATEWAY_PUBLIC_KEY: string
+      },
+    )
+    return res.json() as never
+  }
+  const SWITCH =
+    'mutation { setMemberSource(orgId: "org-s", identity: true) }' as const
+  const switched = async () =>
+    !!(await d1
+      .prepare("SELECT 1 FROM member_source WHERE organizationId = 'org-s'")
+      .first())
+  const cleanRun = async (
+    driftFor?: string,
+    over: Partial<Parameters<typeof recordJobStatus>[1]> = {},
+  ) => {
+    for (const job of ['identity.member_sync', PREFLIGHT_JOB])
+      await recordJobStatus(d1, {
+        job,
+        ran_at: Date.now(),
+        status: driftFor ? 'drift' : 'ok',
+        checked: 1,
+        affected: driftFor ? 1 : 0,
+        granted: 0,
+        detail: JSON.stringify(
+          driftFor && job === PREFLIGHT_JOB
+            ? [
+                {
+                  orgId: driftFor,
+                  counts: {
+                    missingInIdentity: 0,
+                    missingInSanity: 1,
+                    roleMismatch: 0,
+                  },
+                },
+              ]
+            : [],
+        ),
+        ...over,
+      })
+  }
+  beforeEach(async () => {
+    await d1.prepare('DELETE FROM member_source').run()
+    await d1
+      .prepare(
+        "INSERT OR REPLACE INTO organization (id, name, slug, createdAt) VALUES ('org-s', 's', 's', 1)",
+      )
+      .run()
+  })
+
+  it.each([
+    ['an org owner', { ...tenant, orgId: 'org-s' }],
+    ['a user context', { typ: 'user', userId: 'op' } satisfies Envelope],
+    ['anonymous', null],
+  ] as const)('refuses %s, before any write', async (_, envelope) => {
+    await cleanRun()
+    const res = await gql(envelope, SWITCH)
+    expect(res.errors?.[0].extensions.code).toBe('FORBIDDEN')
+    expect(await switched()).toBe(false)
+  })
+
+  it('an operator switches after a clean sync, audited; false rolls back', async () => {
+    await cleanRun()
+    expect(await gql(platform, SWITCH)).toEqual({
+      data: { setMemberSource: true },
+    })
+    expect(await switched()).toBe(true)
+    const audit = await d1
+      .prepare(
+        "SELECT action, userId FROM audit_event WHERE action LIKE 'member_source.%' ORDER BY id DESC",
+      )
+      .first()
+    expect(audit).toEqual({ action: 'member_source.identity', userId: 'op' })
+    await gql(
+      platform,
+      'mutation { setMemberSource(orgId: "org-s", identity: false) }',
+    )
+    expect(await switched()).toBe(false)
+  })
+
+  it.each([
+    ['drift for the org', () => cleanRun('org-s'), /drift/],
+    [
+      'no recent sync',
+      () => d1.prepare('DELETE FROM job_status').run(),
+      /two hours/,
+    ],
+    [
+      'a sync over two hours old',
+      () => cleanRun(undefined, { ran_at: Date.now() - 2 * 3600_000 - 1000 }),
+      /two hours/,
+    ],
+    ...(['failed', 'unknown'] as const).map(
+      (status) =>
+        [
+          `a ${status} sync`,
+          () => cleanRun(undefined, { status }),
+          /sync failed/,
+        ] as const,
+    ),
+    [
+      'an org created after the sync, so never compared',
+      async () => {
+        await cleanRun()
+        await d1
+          .prepare("UPDATE organization SET createdAt = ?1 WHERE id = 'org-s'")
+          .bind(Date.now() + 1000)
+          .run()
+      },
+      /since this organization was created/,
+    ],
+    [
+      'an entry whose counts an older version wrote',
+      () =>
+        cleanRun(undefined, {
+          detail: JSON.stringify([
+            { orgId: 'org-s', counts: { missingInIdentity: 0 } },
+          ]),
+        }),
+      /drift/,
+    ],
+    [
+      'an unreadable report',
+      () => cleanRun(undefined, { detail: null }),
+      /cannot be read/,
+    ],
+  ] as const)('refuses an operator on %s', async (_, arrange, message) => {
+    await arrange()
+    const res = await gql(platform, SWITCH)
+    expect(res.errors?.[0].extensions.code).toBe('FAILED_PRECONDITION')
+    expect(res.errors?.[0].message).toMatch(message)
+    expect(await switched()).toBe(false)
+  })
+
+  it('isIdentitySource is true only for the switched org', async () => {
+    await cleanRun()
+    expect(await isIdentitySource(d1, 'org-s')).toBe(false)
+    await gql(platform, SWITCH)
+    expect(await isIdentitySource(d1, 'org-s')).toBe(true)
+    expect(await isIdentitySource(d1, 'org-other')).toBe(false)
   })
 })

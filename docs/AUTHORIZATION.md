@@ -459,6 +459,60 @@ disagreement the phase did not intend. Intended changes are listed as explicit e
 | 4     | Volunteers as identity users with `conference_role`; sponsor contacts as identity users in sponsors D1; bearer links stay for existing invitations                                                                                                                                                                               | volunteers / sponsors phases     | Token links keep working until expiry                                             |
 | 5     | Retire `organizers[]` as authz source, member-sync cron, `withLiveOrganizerRights`, `PLATFORM_ORG_ID`, global `isOrganizer`, `adminProcedure` as one waist                                                                                                                                                                       | settings phase 5, Platform 6     | Each removed after its replacement ran one clean week                             |
 
+### 5.1 Phase 1b runbook: switching an org to identity (#2101)
+
+The switch is per org, a row in identity D1 `member_source`, flipped only by
+the operator mutation `setMemberSource(orgId, identity: true)`. While the row
+exists, the hourly member sync never grants for the org (drift check and alert
+only). `MEMBER_SOURCE_ORGS` keeps working as before; the table adds to it.
+
+The mutation refuses unless the latest member sync is under two hours old, did
+not fail, ran after the org was created, and reported no access drift for the org
+(missing in identity, missing in Sanity, role mismatch). A report it cannot read
+refuses too. A sync that is running during the switch cannot grant either: the
+grant itself is conditional on there being no `member_source` row. Orgs still
+granting get the same check every hour, report-only, in job
+`identity.member_sync.preflight`. `ownersBelowTwo` does not block.
+
+**How the site asks.** `memberAuthority { orgId identitySource role }` is a field
+of the gateway itself, answered only for a verified site assertion
+(`x-konf-service`) and about the asserted host. Every other caller gets null
+without a lookup. The answers:
+
+| Asserted host                                     | Answer                                                                  |
+| ------------------------------------------------- | ----------------------------------------------------------------------- |
+| Held by an unswitched org                         | `identitySource: false`                                                 |
+| Held by a switched org                            | `identitySource: true`, and the live role of the signed-in user, if any |
+| Not in the directory                              | null: unknown                                                           |
+| Any, when the directory or identity cannot answer | a GraphQL error: unknown                                                |
+
+"Held" includes a host that is unverified, on an inactive organization or on a
+draft edition. The gateway looks those up with tenant-directory's internal
+`hostOrg` and mints no envelope from the result, so every other field still
+answers as if the host did not exist. Identity hands a session only to a host
+that resolves publicly, so a switched org has no role on such a host.
+
+**Hosts missing from the directory.** A host can work on the site through Sanity
+and still have no directory row: it matches a wildcard in `domains[]`
+(`normalizeHost` rejects `*`), the import skipped it, or its best-effort mirror
+write failed. Its answer is unknown.
+
+**Deploy order.** These Workers must be live in production before the site that
+asks. The site deploys on merge; the Workers wait for approval.
+
+Steps, once the site reads `memberAuthority`. Do not switch an org before that:
+the sync would stop granting while the site still reads Sanity.
+
+1. Turn on `identityLogin` for the org's conferences.
+2. Watch the preflight for a week (owner decision 2): no access drift for the
+   org on any day. Fix drift in Kontroll or Sanity, not by switching.
+3. Switch, as an operator on the operator lane:
+   `mutation { setMemberSource(orgId: "<id>", identity: true) }`. Audited as
+   `member_source.identity`.
+4. Check: an organizer's `/admin` still works; Kontroll shows the same members.
+5. Roll back with `identity: false` (always allowed, audited). The sync grants
+   again from the next run.
+
 ## 6. Future-proofing
 
 - **The envelope fixes the shape:** roles for one org plus one conference, never a list
