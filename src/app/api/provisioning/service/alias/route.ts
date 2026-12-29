@@ -5,7 +5,10 @@ import {
   SERVICE_ASSERTION_HEADER,
   verifyServiceAssertion,
 } from '@/lib/provisioning'
-import { takeAliasHost } from '@/lib/conference/platformEditionHosts'
+import {
+  refreshEditionHosts,
+  takeAliasHost,
+} from '@/lib/conference/platformEditionHosts'
 
 /**
  * `POST /api/provisioning/service/alias`: tenant-directory's go-live step
@@ -15,15 +18,22 @@ import { takeAliasHost } from '@/lib/conference/platformEditionHosts'
  *
  *   body: { orgId, conferenceId, host, incumbentId }
  *   200 { moved }   false: an edition that starts later keeps the address
+ *
+ * Without an address to move, the edition's caches are refreshed on all its
+ * own hosts and nothing is written:
+ *
+ *   body: { orgId, conferenceId }
+ *   200 { moved: false }
+ *
  *   400 { error: "invalid_request", code }
  *   401 { error: "unauthorized" }
  *   409 { error: "conflict", code }  not_an_edition | domain_claimed |
- *                                    platform_host_unavailable
+ *                                    platform_host_unavailable | last_address
  *   500 { error: "internal_error" }  nothing moved, or safe to repeat
  */
 
 const id = z.string().regex(/^[A-Za-z0-9._-]{1,128}$/)
-const Body = z.object({
+const Move = z.object({
   orgId: id,
   conferenceId: id,
   // Interpolated into an unset path, so only hostname characters.
@@ -33,6 +43,9 @@ const Body = z.object({
     .regex(/^[a-z0-9.-]+$/),
   incumbentId: id,
 })
+// Strict: half a move is a mistake, never a refresh.
+const Refresh = z.strictObject({ orgId: id, conferenceId: id })
+const Body = z.union([Move, Refresh])
 
 const reply = (status: number, error: string, code?: string) =>
   NextResponse.json({ error, ...(code ? { code } : {}) }, { status })
@@ -58,6 +71,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (!body.success)
       return reply(400, 'invalid_request', 'schema_validation_failed')
     const { orgId, ...rest } = body.data
+
+    if (!('host' in rest)) {
+      const found = await refreshEditionHosts({
+        organizationId: orgId,
+        conferenceId: rest.conferenceId,
+      })
+      if (!found) return reply(409, 'conflict', 'not_an_edition')
+      return NextResponse.json({ moved: false })
+    }
 
     const out = await takeAliasHost({ organizationId: orgId, ...rest })
     if (!out.ok) return reply(409, 'conflict', out.code)

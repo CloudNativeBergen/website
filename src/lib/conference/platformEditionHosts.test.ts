@@ -108,7 +108,18 @@ vi.mock('@/lib/domain-verification', async (orig) => ({
   syncDomainVerifications: async (...a: unknown[]) => sync(...a),
 }))
 
-import { planEditionPlatformHosts, takeAliasHost } from './platformEditionHosts'
+const readRecord = vi.fn()
+vi.mock('@/lib/domain-verification/source', async (orig) => ({
+  ...(await orig<object>()),
+  readDomainVerification: (host: string) => readRecord(host),
+}))
+
+import {
+  expireEditionHosts,
+  planEditionPlatformHosts,
+  refreshEditionHosts,
+  takeAliasHost,
+} from './platformEditionHosts'
 
 const ORG = 'org-cnb'
 
@@ -148,6 +159,12 @@ const edition = (year: number, domains: string[], over = {}): Holder => ({
   ...over,
 })
 const domainsOf = (id: string) => holders.find((h) => h._id === id)!.domains
+/** What was dropped at once, never served stale. */
+const expired = () =>
+  revalidateTag.mock.calls
+    .filter(([, profile]) => profile?.expire === 0)
+    .map(([tag]) => tag)
+    .sort()
 
 describe('creating an edition (#2119)', () => {
   it('claims its own dated host only, while an older edition holds the short one', async () => {
@@ -234,14 +251,51 @@ describe('going live: takeAliasHost (#2119)', () => {
     })
   })
 
-  it('drops every cached answer for the host and both editions', async () => {
+  const bothEditions = [
+    domainTag('cnb.konf.run'),
+    domainTag('cnb-2025.konf.run'),
+    domainTag('old.cnb.no'),
+    domainTag('cnb-2026.konf.run'),
+    domainTag('new.cnb.no'),
+    conferenceTag('conference-2025'),
+    conferenceTag('conference-2026'),
+  ].sort()
+
+  it('expires every host of both editions, and only marks the shared tag stale', async () => {
     await take()
-    expect(revalidateTag.mock.calls.map(([tag]) => tag)).toEqual([
-      'content:conferences',
-      domainTag('cnb.konf.run'),
-      conferenceTag('conference-2025'),
-      conferenceTag('conference-2026'),
-    ])
+    expect(expired()).toEqual(bothEditions)
+    expect(
+      revalidateTag.mock.calls.filter(([, profile]) => profile?.expire !== 0),
+    ).toEqual([['content:conferences', 'default']])
+  })
+
+  it('expires after the last read, so nothing old is cached again', async () => {
+    sync.mockImplementationOnce(async () => {
+      expect(revalidateTag).not.toHaveBeenCalled()
+    })
+    await take()
+    expect(sync).toHaveBeenCalledTimes(1)
+  })
+
+  it('expires the hosts also when the sync after the move fails', async () => {
+    sync.mockRejectedValueOnce(new Error('sync down'))
+    await expect(take()).rejects.toThrow('sync down')
+    expect(expired()).toEqual(bothEditions)
+  })
+
+  it("leaves another organization's hosts alone", async () => {
+    holders[0] = edition(2025, ['other.example.org'], {
+      organizationId: 'org-someone-else',
+    })
+    expect(await take()).toEqual({ ok: true, moved: true })
+    expect(expired()).toEqual(
+      [
+        domainTag('cnb.konf.run'),
+        domainTag('cnb-2026.konf.run'),
+        domainTag('new.cnb.no'),
+        conferenceTag('conference-2026'),
+      ].sort(),
+    )
   })
 
   it('a repeat answers moved without writing, and still syncs and revalidates', async () => {
@@ -252,7 +306,7 @@ describe('going live: takeAliasHost (#2119)', () => {
     expect(await take()).toEqual({ ok: true, moved: true })
     expect(commits).not.toHaveBeenCalled()
     expect(sync).toHaveBeenCalledTimes(1)
-    expect(revalidateTag).toHaveBeenCalledTimes(4)
+    expect(expired()).toEqual(bothEditions)
   })
 
   it('heals an edition that got the address at creation, before #2119', async () => {
@@ -269,6 +323,57 @@ describe('going live: takeAliasHost (#2119)', () => {
     expect(await take()).toEqual({ ok: true, moved: false })
     expect(domainsOf('conference-2025')).toContain('cnb.konf.run')
     expect(commits).not.toHaveBeenCalled()
+  })
+
+  it('refreshes the new edition also when the address stays', async () => {
+    holders[0].startDate = '2027-06-01'
+    await take()
+    expect(revalidateTag.mock.calls.map(([tag]) => tag).sort()).toEqual(
+      [
+        domainTag('cnb-2026.konf.run'),
+        domainTag('new.cnb.no'),
+        conferenceTag('conference-2026'),
+      ].sort(),
+    )
+  })
+
+  describe("the holder's last address", () => {
+    const refused = async () => {
+      const before = structuredClone(holders)
+      expect(await take()).toEqual({ ok: false, code: 'last_address' })
+      expect(holders).toEqual(before)
+      expect(commits).not.toHaveBeenCalled()
+      expect(sync).not.toHaveBeenCalled()
+      expect(revalidateTag).not.toHaveBeenCalled()
+    }
+
+    it.each([
+      ['nothing else', []],
+      ['the same address in capitals', ['CNB.konf.run']],
+      ['only a wildcard', ['*.cnb.no']],
+      ['only a development host', ['localhost:3000']],
+    ])('is not taken when it has %s', async (_, rest) => {
+      holders[0].domains = ['cnb.konf.run', ...rest]
+      await refused()
+    })
+
+    it('is not taken from any of several holders', async () => {
+      holders.push(edition(2024, ['cnb.konf.run']))
+      await refused()
+    })
+
+    it('does not count an address routing refuses to serve', async () => {
+      vi.stubEnv('DOMAIN_VERIFICATION_ENFORCE_ROUTING', 'true')
+      readRecord.mockResolvedValue(null)
+      await refused()
+    })
+
+    it('moves nothing when the check cannot be made', async () => {
+      vi.stubEnv('DOMAIN_VERIFICATION_ENFORCE_ROUTING', 'true')
+      readRecord.mockRejectedValue(new Error('read failed'))
+      await expect(take()).rejects.toThrow('read failed')
+      expect(commits).not.toHaveBeenCalled()
+    })
   })
 
   it('nor from a later edition only Sanity names', async () => {
@@ -368,5 +473,59 @@ describe('going live: takeAliasHost (#2119)', () => {
     flagTenants('apiRead', 'conference-2025')
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('down')))
     expect(await take()).toEqual({ ok: true, moved: true })
+  })
+})
+
+describe('refreshEditionHosts (#2308)', () => {
+  const refresh = (over = {}) =>
+    refreshEditionHosts({
+      organizationId: ORG,
+      conferenceId: 'conference-2026',
+      ...over,
+    })
+  beforeEach(() => {
+    holders = [
+      edition(2025, ['cnb.konf.run']),
+      edition(2026, ['cnb-2026.konf.run', 'new.cnb.no']),
+    ]
+  })
+
+  it("expires all of the edition's own hosts and nothing else", async () => {
+    expect(await refresh()).toBe(true)
+    expect(revalidateTag.mock.calls).toEqual([
+      [domainTag('cnb-2026.konf.run'), { expire: 0 }],
+      [domainTag('new.cnb.no'), { expire: 0 }],
+      [conferenceTag('conference-2026'), { expire: 0 }],
+    ])
+    expect(commits).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['an edition of another organization', { organizationId: 'org-other' }],
+    ['an unknown edition', { conferenceId: 'conference-1999' }],
+  ])('refreshes nothing for %s', async (_, over) => {
+    expect(await refresh(over)).toBe(false)
+    expect(revalidateTag).not.toHaveBeenCalled()
+  })
+
+  it('refreshes nothing for a draft document', async () => {
+    holders[1]._id = 'drafts.conference-2026'
+    expect(await refresh({ conferenceId: 'drafts.conference-2026' })).toBe(
+      false,
+    )
+    expect(revalidateTag).not.toHaveBeenCalled()
+  })
+
+  it('names a host as the caches do, once, and survives a missing list', () => {
+    expireEditionHosts([
+      { _id: 'a', domains: [' New.CNB.no ', 'new.cnb.no', 'localhost:3000'] },
+      { _id: 'b', domains: null },
+    ])
+    expect(revalidateTag.mock.calls.map(([tag]) => tag)).toEqual([
+      domainTag('new.cnb.no'),
+      domainTag('localhost:3000'),
+      conferenceTag('a'),
+      conferenceTag('b'),
+    ])
   })
 })

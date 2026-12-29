@@ -1785,6 +1785,36 @@ describe('conference router — D1 write path (#1881)', () => {
     },
   )
 
+  it("expires every own host's cache after a lifecycle change (#2308)", async () => {
+    uncachedFetchMock.mockResolvedValue(['cnb.konf.run', 'cnb-2026.konf.run'])
+    await makeCaller({ isOrganizer: true }).updateLifecycleStatus({
+      lifecycleStatus: null,
+    })
+    expect(
+      revalidateTagMock.mock.calls
+        .filter(([, profile]) => profile?.expire === 0)
+        .map(([tag]) => tag),
+    ).toEqual([
+      'domain:cnb.konf.run',
+      'domain:cnb-2026.konf.run',
+      `sanity:conference-${CONFERENCE_ID}`,
+    ])
+  })
+
+  it('a failed refresh is logged, not reported as a failed save (#2308)', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    uncachedFetchMock.mockRejectedValue(new Error('read failed'))
+    await expect(
+      makeCaller({ isOrganizer: true }).updateLifecycleStatus({
+        lifecycleStatus: 'cancelled',
+      }),
+    ).resolves.toMatchObject({ success: true })
+    expect(log).toHaveBeenCalledWith(
+      expect.stringContaining('were not refreshed'),
+      expect.any(Error),
+    )
+  })
+
   it('never calls Sanity or the conference write when the lifecycle write fails', async () => {
     fetchMock.mockImplementation(async (url: URL | string, init) =>
       String(url).includes('/api/auth/token')

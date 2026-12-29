@@ -55,7 +55,10 @@ import {
 import { isPlatformZoneHost } from '@/lib/domain-verification/platform'
 import { requireOrgPlan, sellsTickets } from '@/lib/billing'
 import { lockDomains } from '@/lib/onboarding/provision'
-import { planEditionPlatformHosts } from '@/lib/conference/platformEditionHosts'
+import {
+  expireEditionHosts,
+  planEditionPlatformHosts,
+} from '@/lib/conference/platformEditionHosts'
 import {
   PROVISIONING_RECEIPT_RETENTION_DAYS,
   PROVISIONING_REQUEST_TYPE,
@@ -749,7 +752,23 @@ export const conferenceRouter = router({
     .input(UpdateLifecycleStatusSchema)
     .mutation(async ({ input }) => {
       const conferenceId = await resolveConferenceId()
-      return applyConferencePatch(conferenceId, input)
+      const result = await applyConferencePatch(conferenceId, input)
+      // The edition's other hosts cache their own answers. The save is done,
+      // so a failure here is logged, not reported as a failed save.
+      try {
+        const domains = await clientReadUncached.fetch<string[] | null>(
+          // groq-global-scoped: point read by the SERVER-resolved conference id.
+          `*[_type == "conference" && _id == $id][0].domains`,
+          { id: conferenceId },
+        )
+        expireEditionHosts([{ _id: conferenceId, domains }])
+      } catch (error) {
+        console.error(
+          `[conference] lifecycle saved, but the hosts of ${conferenceId} were not refreshed`,
+          error,
+        )
+      }
+      return result
     }),
 
   updateVenue: adminProcedure

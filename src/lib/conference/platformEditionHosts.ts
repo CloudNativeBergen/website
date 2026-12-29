@@ -23,6 +23,8 @@
  *    address. Publishing a back-filled 2024 edition must not drag it backwards.
  *  - SAME ORG ONLY. A holder from another org is an anomaly, reported as a
  *    conflict and never transferred.
+ *  - NEVER THE LAST ADDRESS. A holder that would be left without an address of
+ *    its own keeps the short one, and the move is refused.
  */
 
 import { lockDomains } from '@/lib/onboarding/provision'
@@ -33,7 +35,12 @@ import {
   shouldTakeLatestHost,
   syncDomainVerifications,
 } from '@/lib/domain-verification'
+import {
+  isDevOnlyHost,
+  isWildcardEntry,
+} from '@/lib/domain-verification/challenge'
 import { isPlatformZoneHost } from '@/lib/domain-verification/platform'
+import { verifiedDomains } from '@/lib/domain-verification/routing'
 import { clientReadUncached, clientWrite } from '@/lib/sanity/client'
 import { domainEntriesOverlap, normalizeDomain } from './domains'
 import { mergeConferences } from './merge'
@@ -135,19 +142,75 @@ export async function planEditionPlatformHosts(input: {
   return { claim: [dated], conflict: null }
 }
 
+/**
+ * Drop every cached answer for these editions, on each of their own hosts.
+ * The rollout flags and a "not found" are cached per host, not per conference,
+ * so the conference tag alone leaves them. Expired, not served stale: a save
+ * made on a stale "flags off" would go to Sanity only.
+ *
+ * shortcut: a host served only by a wildcard entry has no tag to name here;
+ * its flags last at most an hour. List such hosts if the API ever serves them.
+ */
+export function expireEditionHosts(
+  editions: readonly { _id: string; domains: readonly string[] | null }[],
+): void {
+  const tags = editions.flatMap((e) => [
+    ...(e.domains ?? []).map((d) => domainTag(normalizeDomain(d))),
+    conferenceTag(e._id),
+  ])
+  for (const tag of new Set(tags)) revalidateTag(tag, { expire: 0 })
+}
+
+/**
+ * {@link expireEditionHosts} for one edition of `organizationId`, read fresh.
+ * For a lifecycle change that moves no address. False, and nothing dropped,
+ * when the organization has no such edition.
+ */
+export async function refreshEditionHosts(input: {
+  organizationId: string
+  conferenceId: string
+}): Promise<boolean> {
+  const edition = await clientReadUncached.fetch<{
+    _id: string
+    domains: string[] | null
+  } | null>(
+    `*[_type == "conference" && !(_id in path("drafts.**")) && _id == $conferenceId && organization._ref == $organizationId][0]{ _id, domains }`,
+    input,
+  )
+  if (!edition) return false
+  expireEditionHosts([edition])
+  return true
+}
+
+/**
+ * Whether an edition left with `domains` can still be reached: one concrete
+ * public host that routing serves. A wildcard names no address to go to.
+ */
+async function hasOwnAddress(domains: readonly string[]): Promise<boolean> {
+  return (await verifiedDomains(domains)).some(
+    (d) => !isWildcardEntry(d) && !isDevOnlyHost(d),
+  )
+}
+
 export type TakeAliasResult =
   | { ok: true; moved: boolean }
   | {
       ok: false
-      code: 'not_an_edition' | 'domain_claimed' | 'platform_host_unavailable'
+      code:
+        | 'not_an_edition'
+        | 'domain_claimed'
+        | 'platform_host_unavailable'
+        | 'last_address'
     }
 
 /**
  * Move the org's short address `host` to `conferenceId`, which is going live.
  * `incumbentId` is the edition D1 routes it to; Sanity may name another when
  * an earlier move stopped halfway, so the target must start later than both.
- * `moved: false` leaves everything as it is. Safe to repeat: a target that
- * already holds the host answers `moved: true`, which is how a retry heals D1.
+ * `moved: false` writes nothing. Safe to repeat: a target that already holds
+ * the host answers `moved: true`, which is how a retry heals D1. Both answers
+ * drop the caches, so a repeat after the D1 write clears what was cached
+ * before it.
  */
 export async function takeAliasHost(input: {
   organizationId: string
@@ -194,7 +257,17 @@ export async function takeAliasHost(input: {
   if (
     !others.every((e) => shouldTakeLatestHost(e.startDate, target.startDate))
   ) {
+    expireEditionHosts([target])
     return { ok: true, moved: false }
+  }
+  for (const holder of holders) {
+    if (
+      !(await hasOwnAddress(
+        holder.domains.filter((d) => normalizeDomain(d) !== host),
+      ))
+    ) {
+      return { ok: false, code: 'last_address' }
+    }
   }
 
   const claims = target.domains.includes(host)
@@ -222,15 +295,18 @@ export async function takeAliasHost(input: {
 
   // Also on a repeat: a first call may have stopped after the commit, and
   // tenant-directory repeats it once D1 has moved to clear the cache.
-  await syncDomainVerifications(conferenceId, [host], [], {
-    allocatePlatformHosts: true,
-  })
-  for (const tag of [
-    'content:conferences',
-    domainTag(host),
-    ...editions.map((e) => conferenceTag(e._id)),
-  ]) {
-    revalidateTag(tag, 'default')
+  try {
+    await syncDomainVerifications(conferenceId, [host], [], {
+      allocatePlatformHosts: true,
+    })
+  } finally {
+    // The address has moved whether or not the sync succeeded. Every tenant
+    // shares the first tag, so that one is only marked stale.
+    revalidateTag('content:conferences', 'default')
+    expireEditionHosts([
+      { ...target, domains: [host, ...target.domains] },
+      ...others.filter((e) => e.organizationId === organizationId),
+    ])
   }
   return { ok: true, moved: true }
 }
