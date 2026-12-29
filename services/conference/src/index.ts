@@ -2,6 +2,7 @@
 // services/program binds to (programDate is D1-owned, #2023).
 import { WorkerEntrypoint } from 'cloudflare:workers'
 import { createData, isTicketed } from './data'
+import { prepareEdition, setPublished } from './data/go-live'
 import worker, { type WorkerEnv } from './worker'
 
 export class ProgramDate extends WorkerEntrypoint<WorkerEnv> {
@@ -120,6 +121,27 @@ export class Editions extends WorkerEntrypoint<WorkerEnv> {
     )
       .bind(conferenceId, orgId)
       .run()
+  }
+
+  /**
+   * Going live (#2308), step one: the draft's settings from Sanity to its
+   * row, still unpublished. `lifecycle` is the directory's, read just before.
+   */
+  prepareEdition(
+    orgId: string,
+    conferenceId: string,
+    lifecycle: string,
+    plan: unknown,
+  ) {
+    return prepareEdition(this.env, orgId, conferenceId, lifecycle, plan)
+  }
+
+  /**
+   * Going live, last step: once the directory says `live`. Publishes only;
+   * nothing here takes an edition down again.
+   */
+  setPublished(orgId: string, conferenceId: string, plan: unknown) {
+    return setPublished(this.env, orgId, conferenceId, plan)
   }
 }
 

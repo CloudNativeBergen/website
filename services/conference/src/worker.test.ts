@@ -39,6 +39,12 @@ vi.mock('cloudflare:workers', () => ({
   },
 }))
 
+// Sanity as the go-live copy reads it (#2308).
+const sanityFetch = vi.hoisted(() => vi.fn())
+vi.mock('@sanity/client', () => ({
+  createClient: () => ({ fetch: sanityFetch }),
+}))
+
 const { default: worker } = await import('./worker')
 const { schema } = await import('./subgraph')
 
@@ -1489,9 +1495,9 @@ describe('Editions entrypoint (provisioned editions)', () => {
 
   it('is bound by tenant-directory only; ProgramDate has no write methods', async () => {
     const { ProgramDate } = await import('./index')
-    expect(Object.getOwnPropertyNames(ProgramDate.prototype)).not.toContain(
-      'createEdition',
-    )
+    const methods = Object.getOwnPropertyNames(ProgramDate.prototype)
+    for (const m of ['createEdition', 'prepareEdition', 'setPublished'])
+      expect(methods).not.toContain(m)
     const services = new URL('../../', import.meta.url)
     const binders = readdirSync(services).filter((d) => {
       try {
@@ -1641,5 +1647,390 @@ describe('updateConference plan gate on going public (#2200)', () => {
       (await gql(admin(), MUTATION, { input })).body.errors,
     ).toBeUndefined()
     expect(state()).toEqual({ visibility: 'live', published: 1 })
+  })
+})
+
+describe('Editions going live (#2308)', () => {
+  const INVITE = 'https://join.slack.com/t/x/shared_invite/S3CRET'
+  const ID = 'conf-a-draft'
+  const doc = {
+    _id: ID,
+    orgId: 'org-a',
+    title: 'A 2027 final',
+    startDate: '2027-06-01',
+    endDate: '2027-06-02',
+    cfpStartDate: '2027-01-20',
+    cfpEndDate: '2027-03-01',
+    visibility: 'unlisted',
+    theme: { primaryColor: '#aabbcc' },
+    socialLinks: ['https://a.example/2027'],
+    registrationEnabled: false,
+    publicFreeTicketIds: [7],
+    speakerSlackInviteUrl: INVITE,
+  }
+  const row = (id = ID) =>
+    ({
+      ...sqlite
+        .prepare('SELECT * FROM conferences WHERE conference_id = ?')
+        .get(id),
+    }) as Record<string, unknown>
+  const set = (sql: string) =>
+    sqlite.exec(`UPDATE conferences SET ${sql} WHERE conference_id = '${ID}'`)
+  const rpc = async () => {
+    const { Editions } = await import('./index')
+    return new Editions({} as never, env as never)
+  }
+  const prepare = async (plan = 'free', lifecycle = 'draft', org = 'org-a') =>
+    (await rpc()).prepareEdition(org, ID, lifecycle, plan)
+  const publish = async (plan = 'free', org = 'org-a') =>
+    (await rpc()).setPublished(org, ID, plan)
+  /** Runs `hook` once, before the first UPDATE reaches the database. */
+  const beforeUpdate = (hook: () => void) => {
+    const real = env.DB
+    let done = false
+    env.DB = {
+      prepare: (q: string) => {
+        if (!done && /^update/i.test(q)) {
+          done = true
+          hook()
+        }
+        return real.prepare(q)
+      },
+    } as D1Database
+  }
+  const planRequired = {
+    extensions: { reason: 'PLAN_REQUIRED', requiredPlan: 'basic' },
+  }
+
+  beforeEach(() => {
+    sanityFetch.mockReset()
+    sanityFetch.mockResolvedValue([doc])
+  })
+
+  it('copies the draft from Sanity, clears what Sanity cleared, and stays unpublished', async () => {
+    set("tagline = 'old', city = 'Oslo', cfp_end_date = '2020-01-01'")
+    expect(await prepare()).toEqual({ bindingMismatch: [] })
+    expect(row()).toMatchObject({
+      org_id: 'org-a',
+      published: 0,
+      title: 'A 2027 final',
+      tagline: null,
+      city: null,
+      start_date: '2027-06-01',
+      cfp_start_date: '2027-01-20',
+      cfp_end_date: '2027-03-01',
+      visibility: 'unlisted',
+      primary_color: '#aabbcc',
+      social_links: '["https://a.example/2027"]',
+      registration_enabled: 0,
+      // Never set in Sanity: unknown, not 0.
+      travel_support_budget: null,
+      show_vanity_metrics: null,
+      public_free_ticket_ids: '[7]',
+      speaker_slack_invite_url: INVITE,
+    })
+    expect(sanityFetch.mock.calls[0][1]).toEqual({ ids: [ID] })
+    // Only this row, and no anonymous caller sees it yet.
+    expect(row('conf-a').title).toBe('A 2026')
+    expect((await gql(tenant('org-a', ID))).body.data.conference).toBeNull()
+  })
+
+  it('writes every column the backfill writes, except the ids, published and the binding', async () => {
+    const { mapBackfill } = await import('../scripts/backfill')
+    const full = {
+      ...doc,
+      tagline: 't',
+      city: 'c',
+      country: 'c',
+      venueName: 'v',
+      venueAddress: 'v',
+      backgroundPattern: 'p',
+      theme: { primaryColor: '#aabbcc', accentColor: '#112233' },
+      registrationLink: 'https://r.example',
+      cfpNotifyDate: '2027-03-02',
+      programDate: '2027-03-03',
+      travelSupportPaymentDate: '2027-03-04',
+      earlyBirdEndDate: '2027-03-05',
+      registrationCloseDate: '2027-03-06',
+      speakersAnnouncedDate: '2027-03-07',
+      sponsorDeadlineDate: '2027-03-08',
+      recordingsLiveDate: '2027-07-01',
+      travelSupportBudget: 5,
+      registrationEnabled: true,
+      organizer: 'o',
+      organizerAddress: 'o',
+      organizerOrgNumber: '9',
+      socialHashtag: '#a',
+      ticketCustomization: { showVanityMetrics: false },
+      analyticsPirschCode: 'abc',
+      sponsorRegistrationLink: 'https://s.example',
+      speakerRegistrationLink: 'https://p.example',
+      volunteerRegistrationLink: 'https://v.example',
+      contactEmail: 'a@a.example',
+      cfpEmail: 'b@a.example',
+      sponsorEmail: 'c@a.example',
+      salesNotificationChannel: '#sales',
+      cfpNotificationChannel: '#cfp',
+      speakerSlackChannel: '#speakers',
+      volunteerSlackInviteUrl: INVITE,
+      ticketingProvider: 'checkin',
+      checkinCustomerId: 3,
+      ticketCapacity: 300,
+      ticketTargets: {
+        enabled: true,
+        salesStartDate: '2027-02-01',
+        targetCurve: 'linear',
+        milestones: [{ date: '2027-03-01', targetPercentage: 50 }],
+      },
+      ticketTypeRoles: [{ typeName: 'A', admits: true }],
+      workshopRegistrationSponsorStart: '2027-04-01T08:00:00Z',
+      workshopRegistrationStart: '2027-04-02T08:00:00Z',
+      workshopRegistrationEnd: '2027-04-03T08:00:00Z',
+      workshopEarlyAccessTicketTypes: ['A'],
+      workshopReminderLastSentAt: '2027-04-01T08:00:00Z',
+      workshopReminderLastSentCount: 2,
+      workshopReminderReservedAt: '2027-04-01T08:00:00Z',
+    }
+    const want = { ...mapBackfill([full], new Set([ID])).rows[0] }
+    // The mapping itself would publish; the RPC must not.
+    expect(want.published).toBe(1)
+    const unset = Object.entries(want).filter(([, v]) => v === null)
+    expect(unset.map(([k]) => k).sort()).toEqual([
+      'checkin_event_id',
+      'tito_account_slug',
+      'tito_event_slug',
+    ])
+    sanityFetch.mockResolvedValue([full])
+    await prepare()
+    expect(row()).toEqual({
+      ...want,
+      published: 0,
+      updated_at: expect.stringMatching(/^\d{4}-/),
+    })
+  })
+
+  it('takes down a draft that a stopped go-live had published', async () => {
+    set('published = 1')
+    await prepare()
+    expect(row()).toMatchObject({ published: 0, title: 'A 2027 final' })
+  })
+
+  it.each(['live', 'cancelled', 'archived', ''])(
+    'refuses a repeat on a %j edition, keeping its edits and its published state',
+    async (lifecycle) => {
+      set("published = 1, title = 'edited after go-live'")
+      const before = row()
+      await expect(prepare('basic', lifecycle)).rejects.toThrow('not a draft')
+      expect(row()).toEqual(before)
+      expect(sanityFetch).not.toHaveBeenCalled()
+    },
+  )
+
+  it("refuses another org's edition before reading Sanity, the same as an unknown one", async () => {
+    const before = row()
+    await expect(prepare('basic', 'draft', 'org-b')).rejects.toThrow(
+      `conference ${ID} not found in this org`,
+    )
+    await expect(publish('basic', 'org-b')).rejects.toThrow(
+      `conference ${ID} not found in this org`,
+    )
+    await expect(publish('free', 'org-b')).rejects.toThrow('not found')
+    expect(sanityFetch).not.toHaveBeenCalled()
+    expect(row()).toEqual(before)
+  })
+
+  it.each([
+    ["another org's document", [{ ...doc, orgId: 'org-b' }]],
+    ['a document without an org', [{ ...doc, orgId: null }]],
+    ['no document', []],
+  ])('refuses %s, writing nothing', async (_, docs) => {
+    sanityFetch.mockResolvedValue(docs)
+    const before = row()
+    await expect(prepare()).rejects.toThrow('no Sanity conference')
+    await expect(publish()).rejects.toThrow('no Sanity conference')
+    expect(row()).toEqual(before)
+  })
+
+  it('refuses a missing Sanity token instead of reading an empty dataset', async () => {
+    env.SANITY_API_TOKEN_READ = ''
+    await expect(prepare()).rejects.toThrow('SANITY_API_TOKEN_READ unset')
+    expect(sanityFetch).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['registrationLink', { registrationLink: 'javascript:alert(1)' }],
+    ['cfpEndDate', { cfpEndDate: '01.03.2027' }],
+    ['endDate', { endDate: '2027-05-31' }], // before startDate
+  ])('refuses an invalid %s by name, writing nothing', async (field, over) => {
+    sanityFetch.mockResolvedValue([{ ...doc, ...over }])
+    const before = row()
+    await expect(prepare()).rejects.toMatchObject({
+      extensions: { code: 'BAD_USER_INPUT', field },
+    })
+    expect(row()).toEqual(before)
+  })
+
+  it('reports a vendor binding that only Sanity has, and never writes it', async () => {
+    sanityFetch.mockResolvedValue([
+      {
+        ...doc,
+        ticketingProvider: 'tito',
+        titoAccountSlug: 'other',
+        titoEventSlug: 'theirs',
+      },
+    ])
+    set('checkin_event_id = 34')
+    expect(await prepare('basic')).toEqual({
+      bindingMismatch: ['checkinEventId', 'titoAccountSlug', 'titoEventSlug'],
+    })
+    expect(row()).toMatchObject({
+      title: 'A 2027 final',
+      checkin_event_id: 34,
+      tito_account_slug: null,
+      tito_event_slug: null,
+    })
+  })
+
+  describe('plan gate', () => {
+    const inSanity = () =>
+      sanityFetch.mockResolvedValue([{ ...doc, checkinEventId: 34 }])
+    const inD1 = () => set('checkin_event_id = 34')
+
+    it.each([
+      ['Sanity', inSanity],
+      ['D1', inD1],
+    ])(
+      'both steps refuse an edition with an event bound only in %s on free or an unknown plan',
+      async (_, bind) => {
+        bind()
+        const before = row()
+        for (const plan of ['free', 'gold', undefined as never]) {
+          await expect(prepare(plan)).rejects.toMatchObject(planRequired)
+          await expect(publish(plan)).rejects.toMatchObject(planRequired)
+        }
+        expect(row()).toEqual(before)
+        await prepare('basic')
+        await publish('basic')
+        expect(row().published).toBe(1)
+      },
+    )
+
+    it.each([
+      ['Sanity', inSanity],
+      ['D1', inD1],
+    ])(
+      'a repeat is gated again when the plan lapsed (bound in %s), published or not',
+      async (_, bind) => {
+        bind()
+        await prepare('basic')
+        await expect(publish('free')).rejects.toMatchObject(planRequired)
+        expect(row().published).toBe(0)
+        await expect(prepare('free')).rejects.toMatchObject(planRequired)
+        await publish('basic')
+        await expect(publish('free')).rejects.toMatchObject(planRequired)
+        // Refused, not taken down.
+        expect(row().published).toBe(1)
+      },
+    )
+  })
+
+  it('setPublished publishes that row only, and a repeat keeps later edits', async () => {
+    await prepare()
+    await publish()
+    expect((await gql(tenant('org-a', ID))).body.data.conference).toMatchObject(
+      { id: ID, title: 'A 2027 final' },
+    )
+    expect(row('conf-b').published).toBe(1)
+    set("title = 'edited', updated_at = 'then'")
+    const before = row()
+    await publish()
+    expect(row()).toEqual(before)
+  })
+
+  it('prepareEdition loses to a go-live that finished after it read the row', async () => {
+    await prepare()
+    beforeUpdate(() => set("published = 1, title = 'live now'"))
+    await expect(prepare()).rejects.toThrow('changed meanwhile')
+    expect(row()).toMatchObject({ published: 1, title: 'live now' })
+  })
+
+  it('prepareEdition loses to an edit saved after it read the row', async () => {
+    beforeUpdate(() => set("title = 'edit', updated_at = 'now'"))
+    await expect(prepare()).rejects.toThrow('changed meanwhile')
+    expect(row().title).toBe('edit')
+  })
+
+  // The caller's order: prepare, then the directory says live, then publish.
+  describe('stopped, then repeated', () => {
+    let lifecycle: string
+    const goLive = async (stopAfter?: string) => {
+      if (lifecycle === 'draft') await prepare('free', lifecycle)
+      if (stopAfter === 'prepare') throw new Error('stopped')
+      lifecycle = 'live'
+      if (stopAfter === 'directory') throw new Error('stopped')
+      await publish()
+      if (stopAfter === 'publish') throw new Error('stopped')
+    }
+    const failUpdate = () =>
+      beforeUpdate(() => {
+        throw new Error('D1 down')
+      })
+    beforeEach(() => {
+      lifecycle = 'draft'
+    })
+
+    it.each([
+      ['in the Sanity read', () => sanityFetch.mockRejectedValueOnce('x'), 0],
+      ['in the copy to D1', failUpdate, 0],
+      ['after the copy', 'prepare', 0],
+      ['after the directory', 'directory', 0],
+      ['after publishing, answer lost', 'publish', 1],
+    ] as const)('%s', async (_, stop, published) => {
+      if (typeof stop === 'function') stop()
+      await expect(
+        goLive(typeof stop === 'string' ? stop : undefined),
+      ).rejects.toThrow()
+      expect(row().published).toBe(published)
+      await goLive()
+      expect(row()).toMatchObject({ published: 1, title: 'A 2027 final' })
+    })
+
+    it('in the publish write', async () => {
+      await prepare()
+      lifecycle = 'live'
+      failUpdate()
+      await expect(goLive()).rejects.toThrow()
+      expect(row().published).toBe(0)
+      await goLive()
+      expect(row()).toMatchObject({ published: 1, title: 'A 2027 final' })
+    })
+  })
+
+  it('keeps the copied values out of errors and logs', async () => {
+    const { inspect } = await import('node:util')
+    const logs = (['log', 'error', 'warn'] as const).map((m) =>
+      vi.spyOn(console, m).mockImplementation(() => {}),
+    )
+    const seen: unknown[] = []
+    const attempt = () => prepare().catch((e: unknown) => seen.push(e))
+    sanityFetch.mockRejectedValueOnce(
+      Object.assign(new Error(`bad ${INVITE}`), { response: { INVITE } }),
+    )
+    await attempt()
+    sanityFetch.mockResolvedValueOnce([
+      { ...doc, speakerSlackInviteUrl: INVITE.replace('https', 'http') },
+    ])
+    await attempt()
+    // A failing statement: Drizzle puts the bound values in its message.
+    sqlite.exec(
+      "CREATE TRIGGER stop BEFORE UPDATE ON conferences BEGIN SELECT RAISE(ABORT, 'no'); END",
+    )
+    await attempt()
+    expect(seen).toHaveLength(3)
+    seen.push(...logs.flatMap((l) => l.mock.calls))
+    logs.forEach((l) => l.mockRestore())
+    expect(inspect(seen, { depth: 9, showHidden: true })).not.toContain(
+      'S3CRET',
+    )
   })
 })

@@ -29,12 +29,16 @@ export type ConferencePatch = Partial<
 export { SITE_SCOPE }
 /** The workshop reminder's rate limit (src/lib/workshop/reminder.ts). */
 export const REMINDER_WINDOW_MS = 60 * 60 * 1000
-const BINDING = ['checkinEventId', 'titoAccountSlug', 'titoEventSlug'] as const
+export const BINDING = [
+  'checkinEventId',
+  'titoAccountSlug',
+  'titoEventSlug',
+] as const
 
 const fail = (message: string, code: string) =>
   createGraphQLError(message, { extensions: { code } })
 
-const dateOrder = () =>
+export const dateOrder = () =>
   createGraphQLError('endDate is before startDate', {
     extensions: { code: 'BAD_USER_INPUT', field: 'endDate' },
   })
