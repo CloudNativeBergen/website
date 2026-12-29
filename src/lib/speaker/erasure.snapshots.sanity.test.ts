@@ -323,8 +323,8 @@ describe('merge, then erase', () => {
     seed(speaker(DUP), copy)
     expect((await merge()).err).toBeNull()
     store().afterNextCommit(() => {
-      const { mergedWith: _dropped, ...rest } = store().doc(ADA)!
-      store().put({ ...rest, _rev: 'rev-parallel' } as typeof copy)
+      const doc = store().doc(ADA)!
+      store().put({ ...doc, _rev: 'rev-parallel', mergedWith: undefined })
       store().put(copy)
     })
 
