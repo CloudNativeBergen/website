@@ -316,6 +316,23 @@ describe.each([
   })
 })
 
+it('a failed read of the removed speakers removes nobody and is logged', async () => {
+  store().failReadsThat(({ query }) =>
+    query.includes('_id in $ids]{ _id, name, email }'),
+  )
+  await createAdminCaller().proposal.admin.update({
+    id: 'talk-1',
+    data: { speakers: ['bo'] },
+  })
+  await settle()
+  expect(store().doc('talk-1')!.speakers).toHaveLength(1)
+  expect(removed()).toEqual([])
+  expect(console.error).toHaveBeenCalledWith(
+    expect.stringContaining('the email audience was not updated'),
+    { talkId: 'talk-1', error: expect.any(Error) },
+  )
+})
+
 describe('the tickets to cancel follow the same rule', () => {
   const ticketsAfterRemoving = async (speakerId: string) => {
     await createAdminCaller().proposal.admin.removeSpeaker({

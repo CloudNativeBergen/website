@@ -43,6 +43,7 @@ import {
   syncSponsorAudience,
   syncConferenceAudience,
   addSpeakerToAudience,
+  removeSpeakerFromAudience,
   ContactListTruncatedError,
   type Contact,
 } from '@/lib/email/audience'
@@ -736,6 +737,58 @@ describe('the speaker audience keeps its opt-outs (#1715)', () => {
     expect(
       (listed.data!.data[0] as { unsubscribed?: boolean }).unsubscribed,
     ).toBe(true)
+  })
+})
+
+describe('taking a speaker out of the audience', () => {
+  const who = 'Speaker@a.test'
+  const take = async (audienceId: string) =>
+    removeSpeakerFromAudience(account.client, audienceId, 'speaker@a.test')
+
+  it('leaves them unsubscribed when a later sync adds them again', async () => {
+    const audienceId = await liveAudience()
+    account.fillWith(audienceId, [who], [who])
+
+    expect(await take(audienceId)).toEqual({
+      success: true,
+      skipped: 'unsubscribed',
+    })
+    await syncConferenceAudience(conference, [
+      { email: who, name: 'A Speaker', proposals: [] },
+    ] as never)
+
+    const listed = await account.contactsList({ audienceId })
+    expect(listed.data!.data).toEqual([
+      expect.objectContaining({ email: who, unsubscribed: true }),
+    ])
+    expect(account.contactsCreate).not.toHaveBeenCalled()
+  })
+
+  it('removes a subscribed contact', async () => {
+    const audienceId = await liveAudience()
+    account.fillWith(audienceId, [who, 'optout@a.test'], ['optout@a.test'])
+
+    expect(await take(audienceId)).toEqual({ success: true })
+    expect(account.contactsIn(audienceId)).toEqual(['optout@a.test'])
+  })
+
+  it('says so when no contact has the address', async () => {
+    const audienceId = await liveAudience()
+    account.fillWith(audienceId, ['other@a.test'])
+
+    expect(await take(audienceId)).toEqual({
+      success: true,
+      skipped: 'not-found',
+    })
+  })
+
+  it('erasure still deletes an unsubscribed contact', async () => {
+    const audienceId = await liveAudience()
+    account.fillWith(audienceId, [who], [who])
+
+    await removeContactFromAudience(account.client, audienceId, who)
+
+    expect(account.contactsIn(audienceId)).toEqual([])
   })
 })
 

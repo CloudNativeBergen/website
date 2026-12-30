@@ -521,6 +521,7 @@ async function createProposalWithNewPrimarySpeaker({
 
 /** Name and email of speakers on, or just taken off, an org-proved talk. */
 async function speakerContacts(
+  talkId: string,
   ids: string[],
 ): Promise<{ _id: string; name?: string; email?: string }[]> {
   try {
@@ -531,7 +532,10 @@ async function speakerContacts(
       { ids },
     )
   } catch (error) {
-    console.error('Failed to read removed speakers:', error)
+    console.error(
+      'Failed to read removed speakers, so the email audience was not updated:',
+      { talkId, error },
+    )
     return []
   }
 }
@@ -2677,7 +2681,7 @@ export const proposalRouter = router({
             if (removedSpeakerIds.length > 0) {
               const talkConferenceId = proposalConferenceId(proposal.conference)
               // One read for both groups, so a failed one removes nobody.
-              const contacts = (await speakerContacts([
+              const contacts = (await speakerContacts(input.id, [
                 ...removedSpeakerIds,
                 ...speakers,
               ])) as Speaker[]

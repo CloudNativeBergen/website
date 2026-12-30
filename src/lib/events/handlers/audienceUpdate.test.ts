@@ -245,6 +245,23 @@ describe('handleAudienceUpdate', () => {
     expect(text).not.toMatch(/Ada|Bo\b|example/)
   })
 
+  it.each([
+    [{ success: true }, `Removed speaker ${ada._id} from audience`],
+    [
+      { success: true, skipped: 'unsubscribed' },
+      `Kept unsubscribed speaker ${ada._id} in audience`,
+    ],
+    [
+      { success: true, skipped: 'not-found' },
+      `Speaker ${ada._id} was not in audience`,
+    ],
+  ])('logs what a removal did: %j', async (result, line) => {
+    h.remove.mockResolvedValue(result)
+    await withdraw()
+    expect(infoLog).toHaveBeenCalledWith(line)
+    expect(inspect(infoLog.mock.calls).split(ada._id)).toHaveLength(2)
+  })
+
   it('names nobody when a speaker has no address', async () => {
     await run(Action.withdraw, Status.confirmed, Status.withdrawn, [
       { ...ada, email: '' },

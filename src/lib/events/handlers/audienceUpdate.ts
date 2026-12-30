@@ -244,7 +244,11 @@ async function changeAudience(
           audienceId,
           speaker.email,
         )
-        if (result.success) {
+        if (result.skipped === 'unsubscribed') {
+          console.log(`Kept unsubscribed speaker ${speaker._id} in audience`)
+        } else if (result.skipped === 'not-found') {
+          console.log(`Speaker ${speaker._id} was not in audience`)
+        } else if (result.success) {
           console.log(`Removed speaker ${speaker._id} from audience`)
         } else if (
           !logRefusal(

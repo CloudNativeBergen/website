@@ -1052,11 +1052,19 @@ async function removeContactById(
   }
 }
 
+/** `skipped` says why a successful call deleted nothing. */
+type RemovalResult = {
+  success: boolean
+  error?: Error
+  skipped?: 'unsubscribed' | 'not-found'
+}
+
 export async function removeContactFromAudience(
   client: Resend,
   audienceId: string,
   email: string,
-): Promise<{ success: boolean; error?: Error }> {
+  options: { keepUnsubscribed?: boolean } = {},
+): Promise<RemovalResult> {
   let contact: ResendContact | undefined
 
   try {
@@ -1089,7 +1097,10 @@ export async function removeContactFromAudience(
         )
         throw new ContactListTruncatedError(listing, { audienceId, email })
       }
-      return { success: true }
+      return { success: true, skipped: 'not-found' }
+    }
+    if (options.keepUnsubscribed && contact.unsubscribed) {
+      return { success: true, skipped: 'unsubscribed' }
     }
   } catch (error) {
     logRemovalFailure(audienceId, error)
@@ -1119,8 +1130,12 @@ export async function removeSpeakerFromAudience(
   client: Resend,
   audienceId: string,
   speakerEmail: string,
-): Promise<{ success: boolean; error?: Error }> {
-  return removeContactFromAudience(client, audienceId, speakerEmail)
+): Promise<RemovalResult> {
+  // An opt-out stays, as in the sync: deleting it would let a later re-add
+  // subscribe the person again. Erasure calls `removeContactFromAudience`.
+  return removeContactFromAudience(client, audienceId, speakerEmail, {
+    keepUnsubscribed: true,
+  })
 }
 
 export interface SyncAudienceOptions {
