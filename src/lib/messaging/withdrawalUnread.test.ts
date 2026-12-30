@@ -55,6 +55,7 @@ const item = (
     organizerProposalItems({
       action,
       organizerIds: ['org-1'],
+      actorId: 'speaker-1',
       conferenceId: 'conf-1',
       proposalId: 'talk-1',
       title: 'A talk',
@@ -96,6 +97,19 @@ beforeEach(() => {
   h.patched = []
   h.docs = [
     { _id: 'conf-1', _type: 'conference', organization: ref('o-1') },
+    // Another edition of the same organization, and another organization.
+    {
+      _id: 'conf-0',
+      _type: 'conference',
+      organization: ref('o-1'),
+      organizers: [ref('org-1'), ref('org-2')],
+    },
+    {
+      _id: 'conf-x',
+      _type: 'conference',
+      organization: ref('o-x'),
+      organizers: [ref('speaker-1')],
+    },
     { _id: 'talk-1', _type: 'talk', title: 'A talk', status: 'withdrawn' },
     {
       _id: THREAD,
@@ -134,6 +148,20 @@ describe('the unread mark after a withdrawal through the API', () => {
       }),
     )
     expect(await unread()).toEqual([3, 3])
+  })
+
+  it('counts once when an organizer withdrew their own talk on the site', async () => {
+    // The site then writes both items.
+    h.docs.push(
+      item('n-1', 'withdraw', { actor: ref('org-2') }),
+      item('n-2', 'withdraw', {
+        actor: ref('org-2'),
+        notificationType: 'message_received',
+        link: '/admin/proposals/talk-1#messages',
+        count: 1,
+      }),
+    )
+    expect(await unread()).toEqual([1, 1])
   })
 
   it.each<[string, Record<string, unknown>]>([

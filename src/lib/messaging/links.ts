@@ -34,9 +34,13 @@ export function withdrawnMessageId(proposalId: string): string {
  * reason is in the talk's thread. They get no `message_received` item for that
  * message, so this one is the thread's unread mark. Only a withdrawal item has a
  * `message`. Its thread link is `link + "#messages"`.
+ *
+ * Not when an organizer withdrew: the site writes that same status item, often
+ * next to a `message_received` item, and the two would count twice.
  */
-// groq-global-scoped: probes one message id built from the item's own talk.
-export const WITHDRAWAL_ITEM = `notificationType == "proposal_status_changed" && defined(message) && link == "/admin/proposals/" + relatedProposal._ref && count(*[_type == "message" && _id == "message.withdrawn." + ^.relatedProposal._ref]) > 0`
+// groq-global-scoped: probes one message id built from the item's own talk, and
+// the organizers of the item's own organization.
+export const WITHDRAWAL_ITEM = `notificationType == "proposal_status_changed" && defined(message) && link == "/admin/proposals/" + relatedProposal._ref && count(*[_type == "message" && _id == "message.withdrawn." + ^.relatedProposal._ref]) > 0 && !(actor._ref in *[_type == "conference" && organization._ref == ^.conference->organization._ref].organizers[]._ref)`
 
 /** `addMessage` was given a fixed id, and that message was posted just before. */
 export class MessageExistsError extends Error {

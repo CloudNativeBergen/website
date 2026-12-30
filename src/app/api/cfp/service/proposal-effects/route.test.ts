@@ -474,9 +474,9 @@ describe('POST /api/cfp/service/proposal-effects: failures', () => {
     ])(
       'with %s still gets every effect, and a retry tells nobody again',
       async (_, over) => {
-        seedConference(over)
-        // Another tenant's, also without a domain.
+        // Another tenant's, also without a domain. First, so `[0]` would take it.
         h.docs.set('conf-2', { _id: 'conf-2', _type: 'conference' })
+        seedConference(over)
         expect((await call(WITHDRAWN)).status).toBe(200)
         expect((await call(WITHDRAWN)).status).toBe(200)
         await runTasks()

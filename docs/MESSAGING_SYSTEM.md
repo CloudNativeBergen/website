@@ -490,9 +490,10 @@ reaches through `POST /api/cfp/service/proposal-effects` (#2302).
   `organizersAlreadyNotified`: no Slack post, and no hub item or push for the
   routed organizers. Their notice is the status item from `konf-notifications`. The
   inbox counts that item as one unread message once the thread has the withdrawal
-  message (`WITHDRAWAL_ITEM` in `src/lib/messaging/links.ts`). A co-speaker who is
-  an organizer outside the CFP team still gets a hub item. Emails follow the table
-  above, the org-contact copy included.
+  message (`WITHDRAWAL_ITEM` in `src/lib/messaging/links.ts`). There is no mark when
+  the speaker who withdrew is also an organizer, and the mark goes when the item is
+  deleted after 90 days. A co-speaker who is an organizer outside the CFP team still
+  gets a hub item. Emails follow the table above, the org-contact copy included.
 
 If the site stops after the message is stored, that fan-out is lost, not repeated.
 The same happens when Sanity stores the message but its answer is lost: the call
