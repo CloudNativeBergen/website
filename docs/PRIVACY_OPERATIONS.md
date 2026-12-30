@@ -181,8 +181,10 @@ belongs to that organization alone; a shared profile is left for the other
 organization or for the platform operator's CLI. The runbook's section "The
 admin Privacy page" has the rules.
 
-The Konf login at `id.konf.app` is not covered either, and nothing deletes it on
-request today (#2359). See the runbook's section on it before you reply.
+The Konf login at `id.konf.app` is not covered either. A platform operator
+deletes it on request: see
+[LOGIN_DELETION_RUNBOOK.md](./LOGIN_DELETION_RUNBOOK.md). Requests for it go to
+hei@konf.app.
 
 Attendee and volunteer records are keyed on different identities and are
 **not** covered by that runbook; handle them as separate requests under this

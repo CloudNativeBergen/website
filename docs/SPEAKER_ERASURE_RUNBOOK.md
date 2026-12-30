@@ -979,7 +979,9 @@ database. It holds the person's name, email address and picture, their linked
 sign-in providers, their sessions (with IP address and browser), their
 organization memberships, their browser push subscriptions and, if they made one,
 a speaker profile. **A speaker erasure does not touch any of it**, and neither the admin Privacy
-page nor the CLI can delete it. Tell the requester that the login remains.
+page nor the CLI can delete it. Tell the requester that the login remains. A
+platform operator deletes it on request, with its own
+[runbook](./LOGIN_DELETION_RUNBOOK.md) (#2359).
 
 The service also keeps an audit log (`audit_event`): sign-ins, linked accounts,
 changes to members and invitations, and what platform operators did. A row holds
