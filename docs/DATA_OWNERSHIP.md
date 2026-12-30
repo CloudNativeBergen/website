@@ -326,8 +326,7 @@ dual write.
 
 Roll back with Vercel's instant rollback to `konf-e62gb6z2n`, the last build
 from before the switch, then unset the variable. Unsetting alone changes nothing
-until the next build, and redeploying a commit that is already live does not
-build: `scripts/vercel-ignore.sh` finds no changed files and Vercel cancels it.
+until the next build, so redeploy the latest production deployment.
 Vercel keeps the production domains on the rolled-back build, so promote the
 next build by hand once it is ready.
 
