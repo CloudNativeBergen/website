@@ -634,7 +634,13 @@ describe('a failed read must NOT shorten the disclosure', () => {
 
     const html = await renderPrivacy()
 
-    expect(html).not.toContain('Konf')
+    // The login deletion block (#2359) names Konf as the sign-in, not as
+    // controller. Everything outside it still must not.
+    const outsideLoginBlock = html.replace(
+      /Deleting your Konf login[\s\S]*?when they expire\./,
+      '',
+    )
+    expect(outsideLoginBlock).not.toContain('Konf')
     expect(html).toContain('Could not be confirmed right now')
   })
 

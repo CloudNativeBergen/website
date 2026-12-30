@@ -409,8 +409,8 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
                               • Deleting your account deletes the global
                               profile. What a conference has already published
                               (for example a past program) is kept as an archive
-                              record, but your name and photo are removed from
-                              it
+                              record. Ask that conference to remove your name
+                              and photo from it.
                             </li>
                           </ul>
                         </div>
@@ -2055,8 +2055,8 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
                                 conference keeps a snapshot of your profile as
                                 it was then. What a conference has already
                                 published (for example a past program) is kept
-                                as an archive record, but your name and photo
-                                are removed from it
+                                as an archive record. Ask that conference to
+                                remove your name and photo from it.
                               </div>
                             </td>
                             <td className="px-6 py-4 text-sm text-gray-700 dark:text-gray-300">
@@ -2552,6 +2552,39 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
                       days and may request identity verification for security
                       purposes.
                     </p>
+                  </div>
+
+                  <div className="my-6 rounded-lg border border-green-200 bg-green-50 p-4 dark:border-green-800 dark:bg-green-900/20">
+                    <h4 className="mb-2 font-semibold text-green-800 dark:text-green-200">
+                      Deleting your Konf login
+                    </h4>
+                    <div className="space-y-2 text-sm text-green-700 dark:text-green-300">
+                      <p>
+                        Your Konf login (id.konf.app) is shared by all
+                        conferences that use Konf. To delete it, email{' '}
+                        <a href="mailto:hei@konf.app" className="underline">
+                          hei@konf.app
+                        </a>{' '}
+                        from the address you sign in with, or tell us if you no
+                        longer have it. We may ask you to confirm that the login
+                        is yours, and we answer within 30 days.
+                      </p>
+                      <p>
+                        We delete your login, linked sign-in accounts, sessions,
+                        organization memberships, notification subscriptions and
+                        global speaker profile. If you are the only owner of an
+                        organization, another owner must take over first.
+                      </p>
+                      <p>
+                        Talks, speaker records and organizer lists held by a
+                        conference are not part of the login. Ask that
+                        conference to change or delete them. Our security log
+                        keeps internal ids, not your name or email address, for
+                        up to two years after each event, including the
+                        deletion. Copies in technical logs and database backups
+                        disappear later, when they expire.
+                      </p>
+                    </div>
                   </div>
                 </section>
 

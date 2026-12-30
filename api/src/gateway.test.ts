@@ -13,6 +13,7 @@ import {
   ENVELOPE_HEADER,
   generateEnvelopeKeyPair,
   verifyEnvelope,
+  type TenantEnvelope,
 } from '@runkonf/tenancy'
 import { buildSchema, GraphQLError } from 'graphql'
 import {
@@ -315,6 +316,62 @@ describe('gateway', () => {
     expect(
       await verifyEnvelope(envelopes[0]!, envelopeKeys.publicPem),
     ).toMatchObject({ typ: 'tenant', plan: want })
+  })
+
+  it('sends one subgraph request per caller when identical queries overlap', async () => {
+    const { env } = makeEnv()
+    const tenants: Record<string, typeof TENANT> = {
+      'conf.example': TENANT,
+      'other.example': { orgId: 'org_b', conferenceId: 'conf_b' },
+    }
+    env.DIRECTORY.fetch = (async (_url: string, init: RequestInit) => {
+      const { host } = JSON.parse(String(init.body)).variables
+      return Response.json({ data: { tenantByHost: tenants[host] ?? null } })
+    }) as never
+    // Each answer names the caller in its envelope, and none is sent before
+    // all four calls have arrived (or, when calls are shared, after 500 ms).
+    let calls = 0
+    let open = () => {}
+    const gate = new Promise<void>((resolve) => (open = resolve))
+    env.CONTENT.fetch = (async (_url: string, init: RequestInit) => {
+      const e = (await verifyEnvelope(
+        new Headers(init.headers).get(ENVELOPE_HEADER)!,
+        envelopeKeys.publicPem,
+      )) as TenantEnvelope
+      if (++calls === 4) open()
+      setTimeout(open, 500)
+      await gate
+      return Response.json({
+        data: { conference: { id: `${e.orgId}:${e.userId}` } },
+      })
+    }) as never
+    const token = await jwt()
+    const ask = async (host: string, signedIn: boolean) => {
+      const res = await gateway.fetch(
+        post(SUBGRAPH_QUERY, {
+          origin: `https://${host}`,
+          ...(signedIn && { authorization: `Bearer ${token}` }),
+        }),
+        env,
+      )
+      const body = (await res.json()) as {
+        data: { conference: { id: string } | null }
+      }
+      return body.data.conference?.id
+    }
+    const answers = await Promise.all([
+      ask('conf.example', true),
+      ask('conf.example', false),
+      ask('other.example', false),
+      ask('conf.example', false),
+    ])
+    expect(answers).toEqual([
+      'org_a:user_1',
+      'org_a:null',
+      'org_b:null',
+      'org_a:null',
+    ])
+    expect(calls).toBe(4)
   })
 
   it('asks the directory for the plan with the tenant lookup', async () => {
