@@ -50,6 +50,10 @@ import {
   type ErasurePlan,
   type ErasureVerification,
 } from '@/lib/speaker/erasure'
+import {
+  fetchSpeakerFeedbackInputs,
+  planSpeakerFeedbackErasure,
+} from '@/lib/speaker/erasure-feedback'
 import { eraseSponsorContactSendRecords } from '@/lib/sponsor-crm/contact-erasure'
 import { writePrivacyErasureLog } from './erasure-log'
 import { removeFromSpeakerAudiences } from '@/lib/speaker/audience-erasure'
@@ -562,18 +566,27 @@ export async function planOrgErasure(
       })),
     ),
   )
-  // `speaker/erasure-feedback.ts`
+  // `speaker/erasure-feedback.ts`. Each plan counts the other profiles as
+  // speakers who stay; the run erases them in turn, so ask again as it will be.
+  const feedbackHeld = full[0]?.plan!.feedbackHeld.slice() ?? []
+  for (let i = 1; i < full.length; i++) {
+    const { id } = full[i]
+    const inputs = await fetchSpeakerFeedbackInputs(
+      id,
+      talks.map((t) => ({ ...t, _type: 'talk' })),
+      full.slice(0, i).map((s) => s.id),
+    )
+    feedbackHeld.push(...planSpeakerFeedbackErasure(id, inputs).held)
+  }
   heldGroup(
     'heldFeedback',
     'Session Feedback that cannot be cleared now',
     'On a talk with no other live speaker the erasure removes the Feedback Code and folds the responses into totals. It cannot finish these talks, and the verification will not say CLEAN.',
-    full.flatMap((s) =>
-      s.plan!.feedbackHeld.map(({ talkId, versionIds, reason }) => ({
-        talkId,
-        id: versionIds.join(', ') || talkId,
-        reason,
-      })),
-    ),
+    feedbackHeld.map(({ talkId, versionIds, reason }) => ({
+      talkId,
+      id: versionIds.join(', ') || talkId,
+      reason,
+    })),
   )
 
   const invitationIds = new Set(records.invitations.map((i) => i.id))

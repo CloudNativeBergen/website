@@ -838,10 +838,17 @@ describe('foldExpiredFeedback (the daily cron)', () => {
       errors.mock.calls.some(
         ([line]) =>
           typeof line === 'string' &&
-          line.includes('RETENTION OVERDUE') &&
-          line.includes('talk-1'),
+          line.includes('talk-1') &&
+          /unschedule or publish the release.*Do not archive it/.test(line),
       ),
     ).toBe(true)
+
+    // Unscheduled, the release is active again, and that is enough.
+    h.releases = [{ name: 'rel-s', state: 'active' }]
+    expect(await foldExpiredFeedback({ now: NOW })).toMatchObject({
+      held: 0,
+      folded: 1,
+    })
   })
 
   it.each([

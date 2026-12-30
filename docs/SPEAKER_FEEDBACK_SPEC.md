@@ -1105,8 +1105,11 @@ Per `AGENTS.md` ("Agent discipline"):
 - **A held talk keeps its responses past 24 months** (_Refinement (F9)_): a
   talk with a version in a release that is not `active`, or whose releases
   cannot be listed, is not folded, for as long as that lasts. The cron logs
-  it as overdue every day it holds, so an operator can publish or archive the
-  release.
+  it as overdue every day it holds, so an operator can unschedule or publish the
+  release. Unscheduling is enough: the fold patches a version in an `active`
+  release. Do not archive it: the fold would run, but unarchiving and
+  publishing the old copy later would replace the talk, bringing the Feedback
+  Code back and losing the folded totals.
 - **A withdrawal racing a tap** (_Refinement (F1c)_): Submit re-reads the talk
   and then commits the response, so a withdrawal, rotation or erasure that
   lands between the two still records that one answer. Guarding the commit on

@@ -279,6 +279,52 @@ describe('the preview of a copy in a scheduled release', () => {
       },
     )
   })
+
+  it('lists it for two profiles of the person on one talk, as the run holds it', async () => {
+    h.releaseState = 'scheduled'
+    const both = {
+      speakers: [ref('ada'), ref('ada2')],
+      feedbackCode: 'CODE',
+    }
+    seed(
+      ada2,
+      talk('talk-both', 'conf-a', both),
+      talk('versions.rel.talk-both', 'conf-a', both),
+      // Bob stays on this one, so its feedback is theirs too and not held.
+      talk('talk-bob', 'conf-a', {
+        speakers: [ref('ada'), ref('ada2'), ref('bob')],
+        feedbackCode: 'BOB',
+      }),
+      talk('versions.rel.talk-bob', 'conf-a', {
+        speakers: [ref('ada'), ref('ada2'), ref('bob')],
+        feedbackCode: 'BOB',
+      }),
+    )
+
+    const { preview } = await planOrgErasure(EMAIL, 'org-a')
+
+    const held = preview.groups.find((g) => g.kind === 'heldFeedback')
+    expect(held?.items.map((i) => i.id)).toEqual(['versions.rel.talk-both'])
+
+    // Without this, the run waits a minute for taps already in flight.
+    const real = await vi.importActual<typeof import('@/lib/speaker/erasure')>(
+      '@/lib/speaker/erasure',
+    )
+    const erase = vi.mocked(eraseSpeakerInPlace)
+    const wrapped = erase.getMockImplementation()!
+    erase.mockImplementation((options) =>
+      real.eraseSpeakerInPlace({
+        ...options,
+        waitForInFlightSubmits: async () => {},
+      }),
+    )
+    const { clean } = await run()
+    erase.mockImplementation(wrapped)
+    expect(clean).toBe(false)
+    expect(store().doc('versions.rel.talk-both')).toHaveProperty('feedbackCode')
+    expect(store().doc('talk-both')).not.toHaveProperty('feedbackCode')
+    expect(store().doc('talk-bob')).toHaveProperty('feedbackCode', 'BOB')
+  })
 })
 
 describe('the verification line', () => {
