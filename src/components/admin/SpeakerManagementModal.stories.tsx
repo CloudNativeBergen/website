@@ -223,3 +223,38 @@ export const SharedSpeaker: Story = {
     ).toBeEnabled()
   },
 }
+
+/** The lock check failed: saving is off until a retry succeeds. */
+export const LockCheckFailed: Story = {
+  render: SharedSpeaker.render,
+  parameters: {
+    layout: 'fullscreen',
+    msw: {
+      handlers: [
+        http.get('/api/trpc/speaker.admin.profileLock', () =>
+          HttpResponse.json(
+            {
+              error: {
+                message: 'Could not verify',
+                code: -32600,
+                data: { code: 'BAD_REQUEST', httpStatus: 400 },
+              },
+            },
+            { status: 400 },
+          ),
+        ),
+      ],
+    },
+  },
+  play: async () => {
+    const body = within(document.body)
+    await waitFor(
+      () =>
+        expect(body.getByRole('button', { name: 'Try again' })).toBeVisible(),
+      { timeout: 15000 },
+    )
+    await expect(
+      body.getByRole('button', { name: 'Update Speaker' }),
+    ).toBeDisabled()
+  },
+}

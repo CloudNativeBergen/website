@@ -296,6 +296,11 @@ export async function requireDocumentsInCurrentConference(
   return conferenceId
 }
 
+/** A failed read, as opposed to a proven tie to another organization. */
+export const SPEAKER_EXCLUSIVITY_UNVERIFIED =
+  'Could not verify that this speaker belongs only to this organization. ' +
+  'Try again.'
+
 /**
  * SPEAKER ownership, which is membership rather than exclusivity: the same human
  * can belong to several tenants, so a speaker is on this org's admin surface
@@ -361,9 +366,7 @@ export async function requireSpeakerInCurrentOrg(
       // we must not let a destructive operation proceed.
       throw new TRPCError({
         code: 'BAD_REQUEST',
-        message:
-          'Could not verify that this speaker belongs only to this ' +
-          'organization. Try again.',
+        message: SPEAKER_EXCLUSIVITY_UNVERIFIED,
       })
     }
     const foreign = new Set(
@@ -375,7 +378,7 @@ export async function requireSpeakerInCurrentOrg(
       throw new TRPCError({
         code: 'BAD_REQUEST',
         message:
-          'This speaker also belongs to another organization. Only an ' +
+          'This speaker is also connected to another organization. Only an ' +
           'organization that holds them alone may change or remove them.',
       })
     }
@@ -389,7 +392,14 @@ export async function requireSpeakerInCurrentOrg(
     // `organization._ref` blinds membership, participation AND this probe at
     // once, so treating unattributable documents as "not another tenant's" would
     // fail open in exactly the dataset that has no other control left.
-    if ((await foreignReferencingDocCount(id, orgId)) !== 0) {
+    const foreignDocs = await foreignReferencingDocCount(id, orgId)
+    if (foreignDocs < 0) {
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message: SPEAKER_EXCLUSIVITY_UNVERIFIED,
+      })
+    }
+    if (foreignDocs > 0) {
       throw new TRPCError({
         code: 'BAD_REQUEST',
         message:

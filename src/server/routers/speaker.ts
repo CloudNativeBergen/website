@@ -88,6 +88,7 @@ import {
   requireCurrentOrgId,
   requireSpeakerInCurrentOrg,
   speakerExclusivityBlocks,
+  SPEAKER_EXCLUSIVITY_UNVERIFIED,
 } from '@/server/tenancy'
 import {
   isAbsoluteHttpsUrl,
@@ -967,7 +968,12 @@ export const speakerRouter = router({
           await requireSpeakerInCurrentOrg(input.id, { requireExclusive: true })
           return { locked: false }
         } catch (error) {
-          if (error instanceof TRPCError && error.code === 'BAD_REQUEST') {
+          // A failed check is an error for the form, not a lock.
+          if (
+            error instanceof TRPCError &&
+            error.code === 'BAD_REQUEST' &&
+            error.message !== SPEAKER_EXCLUSIVITY_UNVERIFIED
+          ) {
             return { locked: true }
           }
           throw error

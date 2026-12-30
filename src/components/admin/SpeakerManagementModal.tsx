@@ -59,6 +59,9 @@ export function SpeakerManagementModal({
     { enabled: isOpen && !!editingSpeaker },
   )
   const profileLocked = !!editingSpeaker && lockQuery.data?.locked === true
+  // Unknown is not unlocked. A cached "locked" still allows the opt-outs.
+  const lockCheckFailed =
+    !!editingSpeaker && lockQuery.isError && !profileLocked
 
   // tRPC mutations
   const createMutation = api.speaker.admin.create.useMutation({
@@ -77,6 +80,8 @@ export function SpeakerManagementModal({
   const updateMutation = api.speaker.admin.update.useMutation({
     onError: (error) => {
       setError(error.message || 'Failed to update speaker')
+      // The cached lock may be out of date.
+      void lockQuery.refetch()
     },
   })
 
@@ -163,6 +168,7 @@ export function SpeakerManagementModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (isCheckingLock || lockCheckFailed) return
 
     // Locked fields are not sent, so they are not validated.
     const errors = profileLocked ? {} : validateForm()
@@ -303,6 +309,27 @@ export function SpeakerManagementModal({
           </div>
         )}
 
+        {lockCheckFailed && (
+          <div
+            role="alert"
+            className="mt-4 flex flex-col items-start gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-red-800 sm:flex-row sm:items-center sm:justify-between dark:border-red-800 dark:bg-red-900/20 dark:text-red-200"
+          >
+            <span>
+              Could not check whether this profile can be edited, so saving is
+              off.
+            </span>
+            <AdminButton
+              type="button"
+              variant="secondary"
+              size="md"
+              onClick={() => void lockQuery.refetch()}
+              className="min-h-11 shrink-0"
+            >
+              Try again
+            </AdminButton>
+          </div>
+        )}
+
         <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
           <AdminButton
             type="button"
@@ -318,7 +345,7 @@ export function SpeakerManagementModal({
             type="submit"
             color="brand"
             size="md"
-            disabled={isPending || isCheckingLock}
+            disabled={isPending || isCheckingLock || lockCheckFailed}
             className="min-h-11"
           >
             {isPending

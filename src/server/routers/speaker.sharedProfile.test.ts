@@ -54,6 +54,7 @@ beforeEach(() => {
     speaker('admin-1', 'org-A'),
     speaker('sp-own', 'org-A'),
     speaker('sp-shared', 'org-A', 'org-B'),
+    speaker('sp-foreign', 'org-B'),
   ])
 })
 
@@ -94,7 +95,9 @@ describe('speaker.admin.update on a shared speaker', () => {
       admin().update({ id: 'sp-shared', data }),
     ).rejects.toMatchObject({
       code: 'BAD_REQUEST',
-      message: expect.stringContaining('also belongs to another organization'),
+      message: expect.stringContaining(
+        'also connected to another organization',
+      ),
     })
     expect(doc('sp-shared')).toEqual(before)
   })
@@ -110,6 +113,17 @@ describe('speaker.admin.update on a shared speaker', () => {
       talkPhotosOptOut: true,
     })
   })
+
+  it.each([{ socialTagOptOut: true }, { talkPhotosOptOut: true }, {}])(
+    'refuses %j for a speaker of another organization only',
+    async (data) => {
+      const before = { ...doc('sp-foreign') }
+      await expect(
+        admin().update({ id: 'sp-foreign', data }),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+      expect(doc('sp-foreign')).toEqual(before)
+    },
+  )
 
   it('leaves a speaker held alone editable', async () => {
     await admin().update({ id: 'sp-own', data: { name: 'New' } })
@@ -138,6 +152,23 @@ describe('speaker.admin.update on a shared speaker', () => {
     })
     expect(doc('sp-own').name).toBe('sp-own')
   })
+
+  it.each(['references($speakerId)', 'count(*[(references($id)'])(
+    'profileLock errors, not locks, when the %s read fails',
+    async (broken) => {
+      const client = h.store!.clients.clientReadUncached as {
+        fetch: (query: string, params?: unknown) => Promise<unknown>
+      }
+      const fetch = client.fetch.bind(client)
+      vi.spyOn(client, 'fetch').mockImplementation(async (query, params) => {
+        if (query.includes(broken)) throw new Error('down')
+        return fetch(query, params)
+      })
+      await expect(admin().profileLock({ id: 'sp-own' })).rejects.toMatchObject(
+        { message: expect.stringContaining('Could not verify') },
+      )
+    },
+  )
 
   it('profileLock reports which speakers are locked', async () => {
     expect(await admin().profileLock({ id: 'sp-shared' })).toEqual({
