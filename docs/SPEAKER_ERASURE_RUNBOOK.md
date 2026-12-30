@@ -940,6 +940,22 @@ one of these, handle it as a separate DSR under
 organization's `workshopSignup` records and, when it may, the shared workshop
 login (see [the admin Privacy page](#the-admin-privacy-page-organizers)).
 
+### The Konf login — not covered (#2359)
+
+The login at `id.konf.app` is an account of its own, in the identity service's
+database. It holds the person's name, email address and picture, their linked
+sign-in providers, their sessions (with IP address and browser), their
+organization memberships, their browser push subscriptions and, if they made one,
+a speaker profile. **A speaker erasure does not touch any of it**, and neither the admin Privacy
+page nor the CLI can delete it. Tell the requester that the login remains.
+
+The service also keeps an audit log (`audit_event`): sign-ins, linked accounts,
+changes to members and invitations, and what platform operators did. A row holds
+ids, the time, the action and details such as a role, never a name or an email
+address (#1310). A row for a switch of role source can also list the speaker ids
+of organizers who had no Konf login. Rows are never deleted, not even when the
+login is. No retention period is decided yet (#2330).
+
 ### Outside the dataset entirely
 
 - **Sanity revision history.** Overwriting a field does not purge prior
