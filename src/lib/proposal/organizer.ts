@@ -70,6 +70,7 @@ export interface OrganizerProposal {
   level: Level
   audiences: Audience[]
   outline: string
+  prerequisites?: string
   status: Status
   topics?: OrganizerProposalTopic[]
   speakers?: OrganizerProposalSpeaker[]
@@ -171,6 +172,7 @@ export function toOrganizerProposal(raw: any): OrganizerProposal {
     level: raw.level,
     audiences: raw.audiences,
     outline: raw.outline,
+    prerequisites: raw.prerequisites,
     status: raw.status,
     topics: raw.topics?.map((t: any) => t && topic(t)),
     speakers: raw.speakers?.map((s: any) => s && speaker(s)),

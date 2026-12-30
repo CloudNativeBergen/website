@@ -78,11 +78,12 @@ vi.mock('@/components/SpeakerAvatars', () => ({
 import { ProposalManagementModal } from './ProposalManagementModal'
 import { ProposalAdminUpdateSchema } from '@/server/schemas/proposal'
 import { Audience, Format, Language, Level } from '@/lib/proposal/types'
-import type { ProposalExisting } from '@/lib/proposal/types'
+import { toOrganizerProposal } from '@/lib/proposal/organizer'
 import type { Conference } from '@/lib/conference/types'
 
 const topic = { _id: 'topic-1', _type: 'topic', title: 'Kubernetes' }
-const workshop = {
+// The view of the stored row that the admin pages hand the modal.
+const workshop = toOrganizerProposal({
   _id: 'talk-1',
   title: 'Kubernetes hands-on',
   description: [
@@ -98,7 +99,7 @@ const workshop = {
   capacity: 25,
   speakers: [{ _id: 'spk-1', name: 'Speaker' }],
   coSpeakerInvitations: [],
-} as unknown as ProposalExisting
+})
 
 const conference = {
   _id: 'conf-1',
@@ -131,6 +132,7 @@ describe('ProposalManagementModal and a workshop', () => {
     expect(data).not.toHaveProperty('capacity')
     expect(ProposalAdminUpdateSchema.safeParse(data).error).toBeUndefined()
   })
+
   // Opened with the page and opened later: the form is seeded in two places.
   it.each([true, false])(
     'an edit shows and keeps the stored prerequisites (open at first: %s)',
