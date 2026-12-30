@@ -4,7 +4,7 @@
 
 A coherent multi-tenant SaaS. `api.konf.app` is the only door (site, Kontroll, CLI); D1 owns structured data; Sanity holds only editorial content; one identity login across all Konf services with any linked account (GitHub, LinkedIn); Kontroll is the self-service control plane for organizations, with an operator view.
 
-## Where we are (as of 2026-12-29)
+## Where we are (as of 2026-12-30)
 
 **Live:**
 
@@ -18,7 +18,8 @@ A coherent multi-tenant SaaS. `api.konf.app` is the only door (site, Kontroll, C
 - The API can take a draft edition live (#2316, #2318, #2321). Organization owners and admins do it in Kontroll (kontroll#131).
 - The next edition is created as a draft on its own `konf.run` address, and the live edition keeps its addresses (#2303).
 - Weekly Slack updates and the tenant directory backfill treat a draft edition as a draft (#2334).
-- The API accepts proposal drafts, late-submission links and `utm` (#2336). Nothing uses them yet, and it refuses late links until `LATE_SUBMISSION_KEY` is set (SECRETS.md).
+- A draft edition sends no workshop reminders and cannot take the short address (#2343). Cancelling or archiving an edition refreshes the site (#2339), and removing a `konf.run` address switches it off in D1 (#2341).
+- The API accepts proposal drafts, late-submission links and `utm` (#2336). Nothing uses them yet, and it refuses late links until `LATE_SUBMISSION_KEY` is set (SECRETS.md). It refuses session formats the conference does not offer (#2342, #2345).
 - Conference settings phases 1 to 3 are in D1. Phases 4 and 5 remain (see [DATA_OWNERSHIP.md](./DATA_OWNERSHIP.md)).
 
 **Not moved yet:**
@@ -80,7 +81,7 @@ Fallback: the site can open a CFP on the draft's own address. It is rehearsed on
 
 - Cloud Native Days switches role source only after its 2027 edition is live. After a switch, nobody has an organizer role on the address of a draft (AUTHORIZATION.md §5.1), so organizers could not prepare the draft or see its proposals. The same goes for any organization that is preparing a draft.
 - The speaker editor does not need stream A. Organizer review can start on organization roles, but reviewers from outside the organization need #2110.
-- The API still lacks some of what happens when a confirmed talk is edited or withdrawn (#2302).
+- The API does not yet do everything that follows when a confirmed talk is edited or withdrawn: Slack, the message thread, co-speakers, the email audience and feedback codes. The site keeps that code, and `konf-cfp` will call it through a signed route (#2302). The order is the shared code on the site, then the route, then the caller. All three must be live before the speaker editor moves.
 - The 2027 CFP opens on the current speaker editor, expected in late January. The editor moves to the API after that CFP closes.
 - Web push for new and withdrawn proposals (#2220) ships before the editor moves.
 - `api/public-schema.graphql`, `src/lib/konf-api/graphql-env.d.ts` and `pnpm-lock.yaml` conflict often. Merge one API contract PR at a time, and regenerate these files instead of merging them by hand.
