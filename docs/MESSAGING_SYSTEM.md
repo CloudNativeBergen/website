@@ -461,6 +461,10 @@ yet (#2302).
   does not fit, `401` without a valid assertion, `404` when the talk does not
   exist or the actor is not one of its speakers, `500` when something failed. A
   `500` can be retried.
+- **A repeated call** within 10 minutes of the message tells nobody again. The
+  exception is a talk that was reopened and withdrawn again after that time: its
+  second message has a random id, so a repeat of that call posts and notifies
+  once more.
 - **Every accepted call** expires the conference's public reads and its Feedback
   Code index.
 - **Only when `event` is `withdrawn` and the stored talk is withdrawn**, the
@@ -469,7 +473,9 @@ yet (#2302).
   reason, no message, as on the site.
 - **Fan-out.** Only the call that stored the message runs `notifyNewMessage`, with
   `organizersAlreadyNotified`: no Slack post, and no hub item or push for the
-  routed organizers. A co-speaker who is an organizer outside the CFP team still
+  routed organizers. The inbox counts unread `message_received` items, so for them
+  the thread does not turn unread; their notice is the status item from
+  `konf-notifications`. A co-speaker who is an organizer outside the CFP team still
   gets a hub item. Emails follow the table above, the org-contact copy included.
 
 If the site stops after the message is stored, that fan-out is lost, not repeated.

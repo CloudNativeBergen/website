@@ -114,7 +114,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
     const { conferenceId } = talk
 
-    revalidateTag(conferenceTag(conferenceId), 'default')
+    // At once: `/program` caches its render around a cached read with the same
+    // tag, so a background refresh could store the old talk for another hour.
+    revalidateTag(conferenceTag(conferenceId), { expire: 0 })
     expireFeedbackCodeIndex(conferenceId)
 
     if (event !== 'withdrawn' || talk.status !== Status.withdrawn)

@@ -326,10 +326,9 @@ describe('POST /api/cfp/service/proposal-effects: a withdrawal', () => {
     const res = await call(WITHDRAWN)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ ok: true })
-    expect(h.revalidateTag).toHaveBeenCalledWith(
-      'sanity:conference-conf-1',
-      'default',
-    )
+    expect(h.revalidateTag).toHaveBeenCalledWith('sanity:conference-conf-1', {
+      expire: 0,
+    })
     expect(h.expireFeedbackCodeIndex).toHaveBeenCalledWith('conf-1')
     expect(h.docs.get(MESSAGE_ID)).toMatchObject({
       body: 'Withdrawn: Cannot travel',
