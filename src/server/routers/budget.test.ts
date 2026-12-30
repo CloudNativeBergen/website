@@ -165,6 +165,7 @@ describe('budget router — authorization (org-scoped waist)', () => {
     expect(conferenceFetchMock).toHaveBeenCalledWith(
       expect.stringContaining('$domain in domains'),
       expect.objectContaining({ domain: 'cloudnativebergen.no' }),
+      { cacheMode: 'noStale' },
     )
   })
 })

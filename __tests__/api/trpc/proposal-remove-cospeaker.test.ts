@@ -191,10 +191,9 @@ describe('proposal.removeCoSpeaker', () => {
       speakerId: coSpeaker._id,
     })
 
-    expect(revalidateTag).toHaveBeenCalledWith(
-      'sanity:conference-conf-1',
-      'default',
-    )
+    expect(revalidateTag).toHaveBeenCalledWith('sanity:conference-conf-1', {
+      expire: 0,
+    })
   })
 
   it('removes the speaker without invitation patches when no accepted invitation exists', async () => {

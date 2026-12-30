@@ -208,6 +208,11 @@ describe('conference read cache-key fragmentation', () => {
   })
 })
 
+it('never refills the cache from a stale CDN answer', async () => {
+  await queryFor({ schedule: true })
+  expect(cdnFetch.mock.calls[0][2]).toEqual({ cacheMode: 'noStale' })
+})
+
 describe('tenant safety of the cached conference read', () => {
   it('takes the host as an argument, so two domains never share an entry', async () => {
     const { getConferenceForDomain } = await import('@/lib/conference/sanity')

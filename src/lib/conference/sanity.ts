@@ -93,10 +93,13 @@ async function fetchConferenceData(
   // read-your-writes — the homepage composer preview — does not come through
   // here: it takes the `uncached: true` branch below, which stays on the live
   // API deliberately.
-  const result = await clientReadCached.fetch<RawConferenceRead | null>(query, {
-    domain,
-    wildcardSubdomain,
-  })
+  const result = await clientReadCached.fetch<RawConferenceRead | null>(
+    query,
+    { domain, wildcardSubdomain },
+    // noStale: a refill after a talk was withdrawn must not cache a stale
+    // APICDN answer that still shows it.
+    { cacheMode: 'noStale' },
+  )
   // Tag this cached read with the resolved conference id so a conference-scoped
   // mutation (which revalidates `sanity:conference-<id>`) busts THIS tenant's
   // conference read — and only this tenant's — without the broad

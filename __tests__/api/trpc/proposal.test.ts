@@ -2119,11 +2119,73 @@ describe('proposal router', () => {
       expect(vi.mocked(revalidateTag).mock.calls).toEqual(
         both
           ? [
-              [conferenceTag('conf-of-the-talk'), 'default'],
+              [conferenceTag('conf-of-the-talk'), { expire: 0 }],
               [feedbackCodeIndexTag('conf-of-the-talk'), { expire: 0 }],
             ]
           : [],
       )
+    })
+
+    it.each([
+      ['its speaker', regularSpeaker._id, Action.withdraw, Status.confirmed],
+      ['its speaker', regularSpeaker._id, Action.withdraw, Status.accepted],
+      ['an organizer', null, Action.withdraw, Status.confirmed],
+      ['an organizer', null, Action.cancel, Status.confirmed],
+    ])(
+      'expires the talk’s own conference at once when %s (%s) does %s on a %s talk',
+      async (_, speakerId, action, from) => {
+        vi.mocked(getProposalSanity).mockResolvedValue({
+          proposal: { ...mockProposal, status: from } as any,
+          proposalError: null,
+        })
+        vi.mocked(updateProposalStatus).mockResolvedValue({
+          proposal: {
+            ...mockProposal,
+            status: Status.withdrawn,
+            conference: { _type: 'reference', _ref: 'conf-of-the-talk' },
+          } as any,
+          err: null,
+        })
+
+        const caller = speakerId
+          ? createAuthenticatedCaller(speakerId)
+          : createAdminCaller()
+        await caller.proposal.action({
+          id: 'proposal-1',
+          action,
+          reason: 'I can no longer attend the conference.',
+        })
+
+        expect(
+          vi
+            .mocked(revalidateTag)
+            .mock.calls.filter(([tag]) => tag.startsWith('sanity:conference-')),
+        ).toEqual([[conferenceTag('conf-of-the-talk'), { expire: 0 }]])
+      },
+    )
+
+    it('a decision on a submitted talk still refreshes in the background', async () => {
+      vi.mocked(getProposalSanity).mockResolvedValue({
+        proposal: mockProposal as any,
+        proposalError: null,
+      })
+      vi.mocked(updateProposalStatus).mockResolvedValue({
+        proposal: {
+          ...mockProposal,
+          status: Status.rejected,
+          conference: { _type: 'reference', _ref: 'conf-of-the-talk' },
+        } as any,
+        err: null,
+      })
+
+      await createAdminCaller().proposal.action({
+        id: 'proposal-1',
+        action: Action.reject,
+      })
+
+      expect(vi.mocked(revalidateTag).mock.calls).toEqual([
+        [conferenceTag('conf-of-the-talk'), 'default'],
+      ])
     })
 
     it('a failed status change expires nothing', async () => {

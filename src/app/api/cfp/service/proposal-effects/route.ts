@@ -7,7 +7,9 @@ import {
   verifyServiceAssertion,
 } from '@/lib/provisioning/service'
 import { conferenceTag } from '@/lib/cache/tags'
+import { mergeConference } from '@/lib/conference/merge'
 import { getConferenceById } from '@/lib/conference/sanity'
+import type { Conference } from '@/lib/conference/types'
 import { removeSpeakersFromAudience } from '@/lib/events/handlers/audienceUpdate'
 import { expireFeedbackCodeIndex } from '@/lib/feedback/cache'
 import { PUBLISHED_ONLY } from '@/lib/feedback/sanity'
@@ -64,6 +66,25 @@ const reply = (status: number, error: string, code?: string) =>
 /** The message only: a whole error object can carry documents and addresses. */
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : 'unknown error'
+
+/**
+ * A published conference with no domain, which {@link getConferenceById} cannot
+ * load. Null for any other, so a failed load still answers 500. Emails to its
+ * speakers link to the platform host (`conferenceBaseUrl`).
+ */
+async function conferenceWithoutDomain(conferenceId: string) {
+  const row = await clientReadUncached.fetch<Conference | null>(
+    // groq-global-scoped: the conference of the talk read below.
+    `*[_type == "conference" && _id == $conferenceId && ${PUBLISHED_ONLY} && coalesce(domains[0], "") == ""][0]{
+      _id, title, organization, organizer, contactEmail, cfpEmail, city, country,
+      startDate, theme, socialLinks
+    }`,
+    { conferenceId },
+    { cache: 'no-store' },
+  )
+  // Konf API finds a conference by its host, so this one keeps Sanity's values.
+  return row && mergeConference(row)
+}
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   noStore()
@@ -122,9 +143,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (event !== 'withdrawn' || talk.status !== Status.withdrawn)
       return NextResponse.json({ ok: true })
 
-    const loaded = await getConferenceById(conferenceId)
-    if (!loaded) throw new Error(`could not load conference ${conferenceId}`)
-    const { conference } = loaded
+    const conference =
+      (await getConferenceById(conferenceId))?.conference ??
+      (await conferenceWithoutDomain(conferenceId))
+    if (!conference)
+      throw new Error(`could not load conference ${conferenceId}`)
 
     // Before the message, so a failure there does not leave them subscribed.
     runAfterResponse(() =>

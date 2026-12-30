@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { revalidateTag } from 'next/cache'
 import { appRouter } from '@/server/_app'
 import { getProposal, getProposals } from '@/lib/proposal/data/sanity'
 import { clientWrite } from '@/lib/sanity/client'
@@ -148,6 +149,20 @@ describe('proposal.admin.removeSpeaker', () => {
     ])
     expect(builder.ifRevisionId).toHaveBeenCalledWith('rev-1')
     expect(mockTransaction.commit).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [Status.confirmed, { expire: 0 }],
+    [Status.submitted, 'default'],
+  ])('expires the programme of a %s talk with %o', async (status, profile) => {
+    vi.mocked(getProposal).mockResolvedValue({
+      proposal: proposal({ status }) as any,
+      proposalError: null,
+    })
+    await remove(organizerSpeaker)
+    expect(vi.mocked(revalidateTag).mock.calls).toEqual([
+      ['sanity:conference-conf-1', profile],
+    ])
   })
 
   it('answers CONFLICT when the talk changed since it was read', async () => {

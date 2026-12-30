@@ -48,6 +48,7 @@ import {
   sponsorConversationId,
   conversationLinkPath,
   truncateToGraphemeBoundary,
+  WITHDRAWAL_ITEM,
   MessageExistsError,
   ORGANIZERS_LABEL,
 } from './links'
@@ -873,7 +874,7 @@ const PAGE_PREFS_SUBQUERY = `*[_type == "conversationPreference" && _id in $pref
  *   or are the subject speaker of (an organizer-initiated general thread).
  *
  * Each row carries the caller's `unreadCount`: their unread `message_received`
- * notifications for that conversation. Rather than N per-row subqueries we run
+ * notifications for that conversation, plus its {@link WITHDRAWAL_ITEM}. Rather than N per-row subqueries we run
  * ONE extra fetch of the caller's unread message links and count them in JS
  * against each row's two audience link variants (the caller only ever received
  * one variant, so matching both is simplest and correct). That fetch is SCOPED
@@ -1060,8 +1061,10 @@ export async function listConversationsForSpeaker({
           }[]
         | null
     } | null>(
+      // groq-global-scoped: both reads carry `conference._ref == $conferenceId`
+      // or deterministic ids; the interpolated predicate only narrows them.
       `{
-        "unread": *[_type == "notification" && recipient._ref == $speakerId && conference._ref == $conferenceId && notificationType == "message_received" && !defined(readAt) && link in $pageLinks]{ link, "count": coalesce(count, 1) },
+        "unread": *[_type == "notification" && recipient._ref == $speakerId && conference._ref == $conferenceId && !defined(readAt) && (notificationType == "message_received" && link in $pageLinks || link + "#messages" in $pageLinks && ${WITHDRAWAL_ITEM})]{ "link": select(notificationType == "message_received" => link, link + "#messages"), "count": coalesce(count, 1) },
         "prefs": ${PAGE_PREFS_SUBQUERY}
       }`,
       { speakerId, conferenceId, pageLinks, prefIds },
@@ -2231,7 +2234,8 @@ export async function setConversationPreference({
  * for ONE caller (the speaker journey badge, V2b). Proposal threads deep-link to
  * a deterministic per-audience path (`/cfp/proposal/<id>#messages` for a speaker,
  * `/admin/proposals/<id>#messages` for an organizer) and unread state lives in
- * the caller's own `message_received` notifications (M5-collapsed: each carries
+ * the caller's own `message_received` notifications, plus the
+ * {@link WITHDRAWAL_ITEM} of a proposal (M5-collapsed: each carries
  * `count` unread messages, absent = 1). So we build BOTH audience link variants
  * for every requested proposal and run ONE bounded GROQ over the caller's unread
  * message notifications, summing `coalesce(count, 1)` per link back onto its
@@ -2277,7 +2281,9 @@ export async function getUnreadCountsByProposalIds({
   const rows = await clientReadUncached.fetch<
     { link: string | null; count: number }[]
   >(
-    `*[_type == "notification" && recipient._ref == $speakerId && conference._ref == $conferenceId && notificationType == "message_received" && !defined(readAt) && link in $links]{ link, "count": coalesce(count, 1) }`,
+    // groq-global-scoped: `conference._ref == $conferenceId`; the interpolated
+    // predicate only narrows it.
+    `*[_type == "notification" && recipient._ref == $speakerId && conference._ref == $conferenceId && !defined(readAt) && (notificationType == "message_received" && link in $links || link + "#messages" in $links && ${WITHDRAWAL_ITEM})]{ "link": select(notificationType == "message_received" => link, link + "#messages"), "count": coalesce(count, 1) }`,
     { speakerId, conferenceId, links },
     { cache: 'no-store' },
   )

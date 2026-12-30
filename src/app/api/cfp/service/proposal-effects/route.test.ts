@@ -454,6 +454,62 @@ describe('POST /api/cfp/service/proposal-effects: failures', () => {
     expect(messages()).toEqual([])
   })
 
+  describe('a conference without a domain', () => {
+    const seedConference = (over: Record<string, unknown> = {}) =>
+      h.docs.set('conf', {
+        _id: 'conf-1',
+        _type: 'conference',
+        title: 'Nova 2027',
+        organization: ref('org-1'),
+        contactEmail: 'hello@ex.test',
+        salesNotificationChannel: '#sales',
+        ...over,
+      })
+    beforeEach(() => h.getConferenceById.mockResolvedValue(null))
+
+    it.each([
+      ['no list', {}],
+      ['an empty list', { domains: [] }],
+      ['a blank entry', { domains: [''] }],
+    ])(
+      'with %s still gets every effect, and a retry tells nobody again',
+      async (_, over) => {
+        // Another tenant's, also without a domain. First, so `[0]` would take it.
+        h.docs.set('conf-2', { _id: 'conf-2', _type: 'conference' })
+        seedConference(over)
+        expect((await call(WITHDRAWN)).status).toBe(200)
+        expect((await call(WITHDRAWN)).status).toBe(200)
+        await runTasks()
+        const conference = {
+          _id: 'conf-1',
+          title: 'Nova 2027',
+          organization: ref('org-1'),
+          contactEmail: 'hello@ex.test',
+        }
+        const passed = h.removeSpeakersFromAudience.mock.calls[0][0]
+        expect(passed).toMatchObject(conference)
+        expect(passed).not.toHaveProperty('salesNotificationChannel')
+        expect(messages()).toHaveLength(1)
+        expect(h.notifyNewMessage).toHaveBeenCalledOnce()
+        expect(h.notifyNewMessage.mock.calls[0][0]).toMatchObject({
+          conference,
+          organizersAlreadyNotified: true,
+        })
+      },
+    )
+
+    it.each([
+      ['has a domain, so its load failed', { domains: ['nova.test'] }],
+      ['is only a draft', { _id: 'drafts.conf-1' }],
+    ])('answers 500 when the conference %s', async (_, over) => {
+      seedConference(over)
+      seedTalk({ conference: ref((over as Doc)._id ?? 'conf-1') })
+      expect((await call(WITHDRAWN)).status).toBe(500)
+      expect(h.tasks).toEqual([])
+      expect(messages()).toEqual([])
+    })
+  })
+
   it('contains an audience removal that throws, and logs no address', async () => {
     h.removeSpeakersFromAudience.mockRejectedValue(
       Object.assign(new Error('Resend is away'), { to: 'spk2@ex.test' }),
