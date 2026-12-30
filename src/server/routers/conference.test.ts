@@ -74,7 +74,6 @@ let ticketingByConference: Record<
   string,
   {
     ticketingProvider?: string | null
-    checkinCustomerId?: number | null
     checkinEventId?: number | null
     titoAccountSlug?: string | null
     titoEventSlug?: string | null
@@ -236,7 +235,7 @@ beforeEach(() => {
       // is checked against the EFFECTIVE binding, not just the fields sent.
       if (
         query.includes(
-          '{ ticketingProvider, checkinEventId, titoAccountSlug, titoEventSlug, checkinCustomerId }',
+          '{ ticketingProvider, checkinEventId, titoAccountSlug, titoEventSlug }',
         )
       ) {
         return ticketingByConference[CONFERENCE_ID] ?? null
@@ -1801,16 +1800,17 @@ describe('conference router — D1 write path (#1881)', () => {
 
   // #2332: D1 can hold another event than the one the form shows.
   describe('saving the shown ticketing settings again', () => {
+    // Customer 6 is D1's, shown next to Sanity's event 77.
     const SHOWN = {
       ticketingProvider: null,
-      checkinCustomerId: 5,
+      checkinCustomerId: 6,
       checkinEventId: 77,
       titoAccountSlug: null,
       titoEventSlug: null,
     }
     const save = (
       platformOperator: boolean,
-      over: { checkinCustomerId?: number } = {},
+      over: { checkinCustomerId?: number; resave?: true } = { resave: true },
     ) =>
       makeCaller({ isOrganizer: true, platformOperator }).updateTicketingIds({
         ...SHOWN,
@@ -1819,10 +1819,7 @@ describe('conference router — D1 write path (#1881)', () => {
     const sentToD1 = () => JSON.parse(apiCalls()[0][1].body).variables.input
     beforeEach(() => {
       vi.stubEnv('PLATFORM_ORG_ID', PLATFORM_ORG_ID)
-      ticketingByConference[CONFERENCE_ID] = {
-        checkinCustomerId: 5,
-        checkinEventId: 77,
-      }
+      ticketingByConference[CONFERENCE_ID] = { checkinEventId: 77 }
     })
 
     it('by an operator sends the event to D1 too', async () => {
@@ -1831,10 +1828,10 @@ describe('conference router — D1 write path (#1881)', () => {
     })
 
     it('by an operator who changed another field leaves the event in D1 alone', async () => {
-      await save(true, { checkinCustomerId: 6 })
+      await save(true, { checkinCustomerId: 5 })
       expect(sentToD1()).toEqual({
         ticketingProvider: null,
-        checkinCustomerId: 6,
+        checkinCustomerId: 5,
       })
     })
 
@@ -1842,8 +1839,15 @@ describe('conference router — D1 write path (#1881)', () => {
       await save(false)
       expect(sentToD1()).toEqual({
         ticketingProvider: null,
-        checkinCustomerId: 5,
+        checkinCustomerId: 6,
       })
+    })
+
+    it('is refused when the event has changed since the form was opened', async () => {
+      ticketingByConference[CONFERENCE_ID] = { checkinEventId: 88 }
+      await expect(save(true)).rejects.toMatchObject({ code: 'CONFLICT' })
+      expect(apiCalls()).toEqual([])
+      expect(commitMock).not.toHaveBeenCalled()
     })
 
     it('fails, and leaves Sanity alone, for an edition without a D1 row', async () => {
@@ -1967,6 +1971,24 @@ describe('conference router — D1 write path (#1881)', () => {
     expect(error.message).toContain('may or may not have changed')
     expect(error.message).not.toContain('internal detail')
     expect(commitMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps the general error when another settings write times out', async () => {
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: URL | string, init) => {
+      if (String(init?.body).includes('updateConference'))
+        throw new DOMException('internal detail', 'TimeoutError')
+      return base(url, init)
+    })
+    await expect(
+      makeCaller({ isOrganizer: true }).updateVenue({
+        venueName: 'Grieghallen',
+        venueAddress: 'Lars Hilles gate 3A',
+      }),
+    ).rejects.toMatchObject({
+      code: 'INTERNAL_SERVER_ERROR',
+      message: 'Failed to update conference settings',
+    })
   })
 
   it('never calls Sanity or the conference write when the lifecycle write fails', async () => {

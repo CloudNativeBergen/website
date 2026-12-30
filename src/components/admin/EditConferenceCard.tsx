@@ -1195,7 +1195,7 @@ export function EditConferenceCard({
     const errs = validate()
     setErrors(errs)
     if (Object.keys(errs).length > 0) return
-    mutation.mutate(buildPayload())
+    mutation.mutate({ ...buildPayload(), ...(!isDirty && { resave: true }) })
   }
 
   return (

@@ -904,17 +904,16 @@ export const conferenceRouter = router({
   updateTicketingIds: adminProcedure
     .use(requireFeatureNotDenied('ticketing'))
     .input(UpdateTicketingIdsSchema)
-    .mutation(async ({ input, ctx }) => {
+    .mutation(async ({ input: { resave, ...input }, ctx }) => {
       const conferenceId = await resolveConferenceId()
       const current = await clientReadUncached.fetch<{
         ticketingProvider?: 'checkin' | 'tito' | null
-        checkinCustomerId?: number | null
         checkinEventId?: number | null
         titoAccountSlug?: string | null
         titoEventSlug?: string | null
       } | null>(
         // groq-global: keyed by the SERVER-resolved conference id, never client input.
-        `*[_type == "conference" && _id == $id][0]{ ticketingProvider, checkinEventId, titoAccountSlug, titoEventSlug, checkinCustomerId }`,
+        `*[_type == "conference" && _id == $id][0]{ ticketingProvider, checkinEventId, titoAccountSlug, titoEventSlug }`,
         { id: conferenceId },
         { cache: 'no-store' },
       )
@@ -951,6 +950,14 @@ export const conferenceRouter = router({
             'Only a platform operator can change the ticketing event binding',
         })
       }
+      // The form changed nothing, so someone else did after it was opened.
+      if (bindingChanged && resave) {
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message:
+            'The ticketing settings have changed since you opened this form. Reload the page and try again.',
+        })
+      }
       // Billing (#2141): binding a vendor event makes the edition sell
       // tickets, published or not, so this is gated as well as the publish.
       const provider =
@@ -976,18 +983,11 @@ export const conferenceRouter = router({
       ).filter(
         (k) => k in input && (effective[k] || null) === (current?.[k] || null),
       )
-      // A save that changes nothing here has one purpose: to repair a D1 that
-      // differs from what the form shows (#2332). It can rebind the event in
-      // D1, so it is the operator's, like any other change of the binding.
-      const repair =
-        operator &&
-        Object.entries(input).every(
-          ([k, v]) =>
-            v === undefined ||
-            (v || null) === (current?.[k as keyof typeof input] || null),
-        )
+      // Saving the form unchanged has one purpose: to repair a D1 that differs
+      // from what it shows (#2332). That can rebind the event in D1, so it is
+      // the operator's, like any other change of the binding.
       return applyConferencePatch(conferenceId, input, {
-        d1Omit: repair ? [] : unchanged,
+        d1Omit: resave && operator ? [] : unchanged,
       })
     }),
 

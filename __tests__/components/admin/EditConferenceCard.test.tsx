@@ -170,7 +170,22 @@ describe('EditConferenceCard', () => {
     renderCard(ticketing)
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(mutateMocks.updateTicketingIds).toHaveBeenCalledWith(
-      expect.objectContaining({ checkinEventId: 77 }),
+      expect.objectContaining({ checkinEventId: 77, resave: true }),
+    )
+    cleanup()
+
+    mutateMocks.updateTicketingIds.mockClear()
+    renderCard(ticketing)
+    fireEvent.change(screen.getByLabelText(/Checkin Customer ID/), {
+      target: { value: '6' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(mutateMocks.updateTicketingIds.mock.calls[0][0]).toMatchObject({
+      checkinCustomerId: 6,
+      checkinEventId: 77,
+    })
+    expect(mutateMocks.updateTicketingIds.mock.calls[0][0]).not.toHaveProperty(
+      'resave',
     )
     cleanup()
 
