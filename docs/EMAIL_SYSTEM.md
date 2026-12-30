@@ -203,8 +203,8 @@ await syncConferenceAudience(conference, eligibleSpeakers)
   so is a speaker taken off a confirmed talk, except those with another
   confirmed talk at the conference. If that lookup fails nobody is
   removed, and the sync before the next speaker broadcast corrects the list. A
-  contact who has unsubscribed is left in place, so the opt-out survives a later
-  re-add
+  contact who has unsubscribed is left in place. The sync keeps that opt-out for
+  as long as the speaker has a talk at the conference, in any status
 - Rate-limited operations for large audiences
 - Duplicate handling and cleanup
 
