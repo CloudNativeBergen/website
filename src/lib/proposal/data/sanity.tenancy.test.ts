@@ -413,7 +413,7 @@ describe('getProposal — organizer projections are gated on the ORG arm, not on
       { _id: 'talk-B-second', reviewCount: 1 },
     ])
     expect(p.speakers?.[0]?.previousAcceptedTalks).toMatchObject([
-      { _id: 'talk-A2', reviewCount: 1 },
+      { _id: 'talk-A2' },
     ])
   })
 
@@ -424,6 +424,103 @@ describe('getProposal — organizer projections are gated on the ORG arm, not on
     expect((proposal as unknown as WithOrganizerData)._organizationId).toBe(
       ORG_B,
     )
+  })
+})
+
+describe('getProposal — review statistics on previous accepted talks', () => {
+  type Previous = {
+    _id: string
+    title: string
+    reviewCount?: number
+    reviewScores?: { total: number; weight?: number }[]
+  }
+
+  /** talk-A2 (org A) with one live review and three folded ones. */
+  const previousTalks = async (
+    id: string,
+    organizerOrgId: string,
+    extra: object[] = [],
+  ) => {
+    const dataset = [
+      ...DATASET.map((d) =>
+        d._id === 'talk-A2'
+          ? {
+              ...d,
+              reviewSummary: {
+                count: 3,
+                total: 30,
+                foldedAt: '2026-01-01T00:00:00Z',
+              },
+            }
+          : d,
+      ),
+      ...extra,
+    ]
+    fetchMock.mockImplementation(
+      async (query: string, params: Record<string, unknown> = {}) =>
+        await (await evaluate(parse(query), { dataset, params })).get(),
+    )
+    const { proposal, proposalError } = await getProposal({
+      id,
+      speakerId: 'sp-admin',
+      isOrganizer: true,
+      organizerOrgId,
+      includePreviousAcceptedTalks: true,
+    })
+    expect(proposalError).toBeNull()
+    return (
+      proposal as unknown as {
+        speakers: { previousAcceptedTalks: Previous[] }[]
+      }
+    ).speakers[0].previousAcceptedTalks
+  }
+
+  it('keeps count and scores for the same organization', async () => {
+    expect(await previousTalks('talk-A', ORG_A)).toMatchObject([
+      {
+        _id: 'talk-A2',
+        reviewCount: 4,
+        reviewScores: [{ total: 24 }, { total: 30, weight: 3 }],
+      },
+    ])
+  })
+
+  it('lists another organization’s talk without live or folded statistics', async () => {
+    const [talk, ...rest] = await previousTalks('talk-B', ORG_B)
+
+    expect(rest).toEqual([])
+    expect(talk).toMatchObject({
+      _id: 'talk-A2',
+      title: 'Confirmed at A2',
+      status: 'confirmed',
+      conference: { title: 'Conf A second edition' },
+    })
+    expect(Object.keys(talk)).not.toContain('reviewCount')
+    expect(Object.keys(talk)).not.toContain('reviewScores')
+  })
+
+  it('treats a talk without an organization as another organization', async () => {
+    const talks = await previousTalks('talk-A', ORG_A, [
+      {
+        _id: 'talk-orphan-accepted',
+        _type: 'talk',
+        title: 'Accepted without organization',
+        status: 'accepted',
+        conference: ref('conf-orphan'),
+        speakers: [ref('sp-shared')],
+      },
+      {
+        _id: 'rev-orphan',
+        _type: 'review',
+        proposal: ref('talk-orphan-accepted'),
+        score: { content: 1, relevance: 1, speaker: 1 },
+      },
+    ])
+    const orphan = talks.find((t) => t._id === 'talk-orphan-accepted')
+
+    expect(orphan?.title).toBe('Accepted without organization')
+    expect(Object.keys(orphan!)).not.toContain('reviewCount')
+    expect(Object.keys(orphan!)).not.toContain('reviewScores')
   })
 })
 

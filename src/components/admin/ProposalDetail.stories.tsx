@@ -249,6 +249,47 @@ export const WithOtherSubmissions: Story = {
   },
 }
 
+/** The second talk has no review statistics, so it shows no rating line. */
+export const WithPreviousAcceptedTalks: Story = {
+  args: {
+    proposal: createMockProposal({
+      speakers: [
+        {
+          ...mockSpeaker(),
+          previousAcceptedTalks: [
+            {
+              ...createMockProposal({
+                _id: 'previous-1',
+                title: 'GitOps for Platform Teams',
+                status: Status.confirmed,
+              }),
+              conference: {
+                _id: 'conf-2025',
+                title: 'Cloud Native Days 2025',
+                startDate: '2025-10-28',
+              },
+              reviewCount: 2,
+              reviewScores: [{ total: 12 }, { total: 13 }],
+            },
+            {
+              ...createMockProposal({
+                _id: 'previous-2',
+                title: 'Introduction to Cilium',
+                status: Status.accepted,
+              }),
+              conference: {
+                _id: 'conf-other',
+                title: 'Another Conference 2025',
+                startDate: '2025-05-12',
+              },
+            },
+          ],
+        } as unknown as Speaker,
+      ],
+    }),
+  },
+}
+
 export const WithdrawnWithReason: Story = {
   args: {
     proposal: createMockProposal({

@@ -222,7 +222,8 @@ const PREVIOUS_ACCEPTED_TALKS_PROJECTION = `"previousAcceptedTalks": *[
         }`
 
 // groq-global: deliberately cross-conference — the same read as
-// PREVIOUS_ACCEPTED_TALKS_PROJECTION above, plus review aggregates. ORG-GATED
+// PREVIOUS_ACCEPTED_TALKS_PROJECTION above, plus review aggregates for talks of
+// the open proposal's own organization. ORG-GATED
 // (`^.^.conference->organization._ref in $orgIds`, absent from the plain
 // variant, whose enclosing queries are tenant-scoped and carry no `$orgIds`):
 // the aggregates are organizer data, so an OWNER-arm match of the enclosing
@@ -238,8 +239,11 @@ const PREVIOUS_ACCEPTED_TALKS_WITH_STATS_PROJECTION = `"previousAcceptedTalks": 
           _id, title, status, _createdAt,
           conference-> { _id, title, startDate },
           topics[]-> { _id, title, color },
-          ${REVIEW_COUNT_FIELD},
-          ${REVIEW_SCORES_FIELD}
+          // Review statistics: the open proposal's organization only.
+          conference->organization._ref == ^.^.conference->organization._ref => {
+            ${REVIEW_COUNT_FIELD},
+            ${REVIEW_SCORES_FIELD}
+          }
         }`
 
 export async function getProposal({
