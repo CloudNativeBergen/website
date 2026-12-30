@@ -1504,7 +1504,7 @@ describe('speaker erasure folds the feedback of talks no live speaker is left on
     })
     expect(byTalk['talk-solo']).toMatchObject({
       status: 'held',
-      error: expect.stringContaining('published or archived'),
+      error: expect.stringContaining('unschedule the release'),
     })
     expect(live('talk-solo')).toHaveLength(2)
     expect(result.verification?.clean).toBe(false)

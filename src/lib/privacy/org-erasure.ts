@@ -70,6 +70,7 @@ export type ErasureKind =
   | 'speaker'
   | 'talks'
   | 'heldSnapshots'
+  | 'heldFeedback'
   | 'invitations'
   | 'sponsorContacts'
   | 'agreements'
@@ -516,23 +517,26 @@ export async function planOrgErasure(
     })
   }
 
-  // What the erasure leaves on a talk (`speaker/erasure-snapshots.ts`). Reached
-  // through merged duplicates too, so a talk not known to be this
-  // organization's is counted, not named.
-  const held = full.flatMap((s) => s.plan!.snapshotsHeld)
-  if (held.length > 0) {
-    const items = held.flatMap(({ id, reason }) => {
-      const talk = talks.find(
-        (t) => getPublishedId(t._id) === getPublishedId(id),
-      )
+  // What the erasure leaves on a talk. Snapshots are reached through merged
+  // duplicates too, so a talk not known to be this organization's is counted,
+  // not named.
+  const heldGroup = (
+    kind: ErasureKind,
+    title: string,
+    note: string,
+    held: { talkId: string; id: string; reason: string }[],
+  ) => {
+    if (held.length === 0) return
+    const items = held.flatMap(({ talkId, id, reason }) => {
+      const talk = talks.find((t) => getPublishedId(t._id) === talkId)
       return talk ? [{ id, label: `${talk.title ?? talk._id}: ${reason}` }] : []
     })
     const unnamed = held.length - items.length
     groups.push({
-      kind: 'heldSnapshots',
-      title: 'Profile copies on talks that cannot be cleared now',
+      kind,
+      title,
       action: 'keep',
-      note: 'A talk keeps a copy of the speaker’s profile from when it was submitted. These copies stay, and the verification will not say CLEAN. Do what each line says and run the preview again before you erase: afterwards only the platform operator can finish, with the CLI.',
+      note: `${note} Do what each line says, keep an unscheduled release unscheduled until the erasure is done, and run the preview again before you erase: afterwards only the platform operator can finish, with the CLI.`,
       items: [
         ...items,
         ...(unnamed > 0
@@ -546,6 +550,31 @@ export async function planOrgErasure(
       ],
     })
   }
+  // `speaker/erasure-snapshots.ts`
+  heldGroup(
+    'heldSnapshots',
+    'Profile copies on talks that cannot be cleared now',
+    'A talk keeps a copy of the speaker’s profile from when it was submitted. These copies stay, and the verification will not say CLEAN.',
+    full.flatMap((s) =>
+      s.plan!.snapshotsHeld.map((h) => ({
+        ...h,
+        talkId: getPublishedId(h.id),
+      })),
+    ),
+  )
+  // `speaker/erasure-feedback.ts`
+  heldGroup(
+    'heldFeedback',
+    'Session Feedback that cannot be cleared now',
+    'On a talk with no other live speaker the erasure removes the Feedback Code and folds the responses into totals. It cannot finish these talks, and the verification will not say CLEAN.',
+    full.flatMap((s) =>
+      s.plan!.feedbackHeld.map(({ talkId, versionIds, reason }) => ({
+        talkId,
+        id: versionIds.join(', ') || talkId,
+        reason,
+      })),
+    ),
+  )
 
   const invitationIds = new Set(records.invitations.map((i) => i.id))
   const invitations = [

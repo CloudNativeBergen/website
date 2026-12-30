@@ -15,7 +15,10 @@ interface Writer {
   withConfig: (c: { apiVersion: string }) => Writer
 }
 
-const h = vi.hoisted(() => ({ store: null as null | VersionedSanityStore }))
+const h = vi.hoisted(() => ({
+  store: null as null | VersionedSanityStore,
+  releaseState: 'active',
+}))
 
 vi.mock('@/lib/sanity/client', async () => {
   const { createVersionedSanityStore } =
@@ -37,7 +40,7 @@ vi.mock('@/lib/sanity/client', async () => {
         const writer = clientWrite.withConfig(c)
         const fetch: Fetch = async (query, ...rest) =>
           query.includes('releases::all()')
-            ? [{ _id: '_.releases.rel', state: 'active' }]
+            ? [{ _id: '_.releases.rel', state: h.releaseState }]
             : writer.fetch(query, ...rest)
         return { ...writer, fetch }
       },
@@ -164,6 +167,7 @@ const logged = () =>
   ])
 
 beforeEach(() => {
+  h.releaseState = 'active'
   audit.mockClear()
   workos.users = []
   workos.listError = null
@@ -247,6 +251,33 @@ describe('the ownership probe and a copy in an active release', () => {
     const plan = await planOrgErasure(EMAIL, 'org-a')
 
     expect(plan.fullSpeakerIds).toEqual([])
+  })
+})
+
+describe('the preview of a copy in a scheduled release', () => {
+  it('lists the Feedback Code it cannot unset, and how to finish', async () => {
+    h.releaseState = 'scheduled'
+    const solo = { speakers: [ref('ada')], feedbackCode: 'CODE' }
+    seed(
+      talk('talk-solo', 'conf-a', solo),
+      talk('versions.rel.talk-solo', 'conf-a', solo),
+    )
+
+    const { preview } = await planOrgErasure(EMAIL, 'org-a')
+
+    expect(preview.groups.find((g) => g.kind === 'heldFeedback')).toMatchObject(
+      {
+        action: 'keep',
+        items: [
+          {
+            id: 'versions.rel.talk-solo',
+            label: expect.stringMatching(
+              /^A talk: .*unschedule the release, run the erasure, and only then schedule or archive.*Do not archive it first/,
+            ),
+          },
+        ],
+      },
+    )
   })
 })
 
