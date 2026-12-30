@@ -68,6 +68,13 @@ vi.mock('@/lib/sanity/client', () => ({
         conferenceId: (doc.conference as { _ref: string })._ref,
       })
     },
+    /** Never called: only so a lost guard fails on what it overwrote. */
+    createOrReplace: async (doc: Doc) => {
+      docs.set(doc._id as string, {
+        ...doc,
+        conferenceId: (doc.conference as { _ref: string })._ref,
+      })
+    },
     patch: (id: string) => {
       let fields: Doc = {}
       const tx = {
@@ -529,17 +536,12 @@ describe('removing a host', () => {
     )
   })
 
-  it('sees a host that is added while the D1 rows are read', async () => {
-    lists.set(OURS, [MAIN])
-    rows.delete(HOST)
+  it('sees a host that is listed again while the D1 rows are read', async () => {
     readFails.mockImplementation(() => {
-      row(HOST)
       lists.set(OURS, [MAIN, HOST])
       return false
     })
-    expect(
-      await syncDomainVerifications(OURS, [MAIN], [MAIN, 'older.konf.run']),
-    ).toEqual(DONE)
+    expect(await save([MAIN], [MAIN, HOST])).toEqual(DONE)
     expect(status(HOST)).toBe('verified')
   })
 
