@@ -3,6 +3,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
+  act,
   render,
   screen,
   fireEvent,
@@ -236,6 +237,8 @@ describe('EditConferenceCard', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Only partly saved')
     expect(screen.queryByText('Settings updated')).not.toBeInTheDocument()
     expect(answer.refresh).not.toHaveBeenCalled()
+    // A closed dialog leaves the page a moment later.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)))
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     const retry = mutateMocks.updateTicketingIds.mock.calls[1][0]
