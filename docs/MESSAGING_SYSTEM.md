@@ -462,7 +462,6 @@ reaches through `POST /api/cfp/service/proposal-effects` (#2302).
   a network error, a timeout or a `5xx`. Then it logs `site_effects.failed`
   ([SECRETS.md](./SECRETS.md#cfp-effects-key)) and gives up; the speaker's change
   stands.
-
 - **Request.** Header `x-konf-service`: a signed assertion over the exact body,
   verified with `CFP_PUBLIC_KEYS` ([SECRETS.md](./SECRETS.md#cfp-effects-key)).
   Its `sub` is the acting speaker. Body: `{ proposalId, event }` and nothing

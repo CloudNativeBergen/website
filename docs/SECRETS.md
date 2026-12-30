@@ -72,7 +72,7 @@ If you see an error, run it again and use the public key from the last run: each
 First setup, in this order:
 
 1. Set `CFP_PUBLIC_KEYS` in Vercel (Production) to the printed JSON and redeploy the site.
-2. Put the private key on the Worker: `mise run secrets:sync -- cfp production`. This puts every secret `konf-cfp` declares, not only this one.
+2. Put the private key on the Worker: `mise run secrets:sync -- cfp production`. This puts every secret `konf-cfp` declares, not only this one. Check that the output has the line `ok SITE_EFFECTS_SIGNING_KEY`: the key is optional, so the sync skips it with a warning when fnox does not hold it.
 3. Deploy the `konf-cfp` version that makes the call. Its `SITE_URL` is in `services/cfp/service.cue`, for production only, so preview never calls the site.
 
 `konf-cfp` logs every call that did not succeed as `site_effects.failed`, with the event, the proposal id, a `reason` and the site's HTTP status if it answered. `not_configured` means that `SITE_URL` or the key is missing or invalid. Status 401 means that the site does not accept the key.
