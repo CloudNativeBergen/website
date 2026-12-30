@@ -367,8 +367,9 @@ dates only: formats, required fields, terms and the limit of three active propos
 still apply. It names one conference, an expiry and optionally one email address, which
 must be the speaker's own or a verified address of the login. `submitMyProposalDraft`
 and `createMyProposalDraft` name a refusal a client can act on in `extensions.reason`
-(`INPUT_REASONS` in `api/src/gateway.ts`). `submitProposal` names only
-`FORMATS_NOT_ANNOUNCED`.
+(`INPUT_REASONS` in `api/src/gateway.ts`). `submitProposal` and `updateMyProposal` name
+only `FORMATS_NOT_ANNOUNCED`. `updateMyProposal` takes a new session format only if the
+conference offers it; the stored one may stay after the conference drops it.
 
 Domains (`domain.manage`, #2207): the tenant-directory `domains` query and the
 `claimDomain`, `recheckDomain` and `removeDomain` mutations, on the tenant lane for the
