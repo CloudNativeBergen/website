@@ -1891,7 +1891,7 @@ describe('Editions going live (#2308)', () => {
       () => e.requirePublishPlan('org-a', 'conf-none', 'basic'),
     ])
       await expect(attempt()).rejects.toMatchObject({
-        message: expect.stringContaining('ask a platform operator'),
+        message: expect.stringContaining('so this change cannot be made'),
         extensions: {
           code: 'BAD_USER_INPUT',
           reason: 'EDITION_NOT_REGISTERED',

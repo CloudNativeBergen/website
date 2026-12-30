@@ -112,7 +112,7 @@ Refusals are `BAD_USER_INPUT` with a `reason`:
 | `HOLDS_SHORT_ADDRESS`       | `draft` on the edition that holds the short address.                                                                                                                     |
 | `ONLY_LIVE_EDITION`         | `draft` on the organization's only live edition.                                                                                                                         |
 | `EDITION_IS_DRAFT`          | An operator calls `updateConference` on a draft: going live would replace the edit with Sanity's value. Also the workshop reminder's lock and `repointAlias` on a draft. |
-| `EDITION_NOT_REGISTERED`    | The edition has no row in the conference D1, so it cannot be published. Nothing was changed. Add the row first, see "An edition D1 does not know".                       |
+| `EDITION_NOT_REGISTERED`    | The edition has no row in the conference D1, so it cannot be published, and a draft cannot be cancelled or archived. Nothing was changed. Add the row first, see "An edition D1 does not know".                       |
 | `EDITION_NOT_PUBLISHED`     | `null` on a live edition whose settings are not published. Set `live` or `draft`.                                                                                        |
 
 A draft that is set to `cancelled` or `archived` has its settings copied first too, because D1 holds them from then on.
