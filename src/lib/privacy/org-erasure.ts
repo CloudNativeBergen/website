@@ -56,6 +56,13 @@ import { removeFromSpeakerAudiences } from '@/lib/speaker/audience-erasure'
 import { workshopWorkOS } from '@/lib/workshop/central-sign-in/workos'
 import { requireSpeakerInCurrentOrg } from '@/server/tenancy'
 
+/**
+ * The refusals an organizer may read in words, when they are about this
+ * organization's own conference. Every other one, and every kind added to the
+ * core later, is only counted.
+ */
+const SHOWN_REFUSALS: ReadonlySet<string> = new Set(['soleOrganizer'])
+
 /** More matches than this for one address is not one person; use the CLI. */
 const MAX_SPEAKERS = 5
 
@@ -223,6 +230,45 @@ async function ownership(
   }
 }
 
+/**
+ * The refusals of a plan that the page may put in words, one line each, and how
+ * many of its refusals are left to count.
+ */
+async function explainRefusals(
+  { refusals, refusalTags }: ErasurePlan,
+  speakerId: string,
+  orgId: string,
+): Promise<{ lines: string[]; unnamed: number }> {
+  const shown = refusalTags.filter((t) => SHOWN_REFUSALS.has(t.kind))
+  const own =
+    shown.length === 0
+      ? []
+      : ((await versionsClient().fetch<
+          (ConferenceCandidate & { title?: string | null })[]
+        >(
+          // groq-global: ids from the plan, narrowed to this organization's own.
+          groq`*[_id in $ids && organization._ref == $orgId]{ _id, title, domains, organization }`,
+          { ids: shown.map((t) => t.conferenceId), orgId },
+          { cache: 'no-store', perspective: 'raw' },
+        )) ?? [])
+  const titles = new Map(
+    (await mergeConferences(own)).map((c) => [c._id, c.title || c._id]),
+  )
+  const named = shown.filter((t) => titles.has(t.conferenceId))
+  return {
+    // A draft of a conference repeats its title: one line is enough.
+    lines: [
+      ...new Set(
+        named.map(
+          (t) =>
+            `Speaker ${speakerId}: they are the only organizer of ${titles.get(t.conferenceId)}. Add another organizer to that conference, then run the preview again.`,
+        ),
+      ),
+    ],
+    unnamed: refusals.length - named.length,
+  }
+}
+
 async function workosUserIds(email: string): Promise<string[]> {
   const page = await workshopWorkOS().userManagement.listUsers({ email })
   return page.data.map((user) => user.id)
@@ -338,18 +384,22 @@ export async function planOrgErasure(
       dryRun: true,
     })
     // A reason can name any organization's document (a post, a slug's holder,
-    // a merge trail), so the page gets the count and the log gets the reasons.
-    const refuse = (reasons: string[]) => {
-      logDetail('refused', email, reasons.join('; '), {
+    // a merge trail), so the log gets every reason and the page gets a count,
+    // apart from the allowlisted ones about this organization.
+    const refuse = async (refused: ErasurePlan) => {
+      logDetail('refused', email, refused.refusals.join('; '), {
         orgId,
         speakerId: s._id,
       })
+      const { lines, unnamed } = await explainRefusals(refused, s._id, orgId)
+      refusals.push(...lines)
+      if (unnamed === 0) return
       refusals.push(
-        `Speaker ${s._id}: the erasure is blocked for ${reasons.length} reason(s) that can concern records outside this organization. Send this line to the platform operator, who sees each reason with \`pnpm erase-speaker ${s._id}\`.`,
+        `Speaker ${s._id}: the erasure is blocked for ${unnamed} ${lines.length > 0 ? 'other ' : ''}reason(s) that can concern records outside this organization. Send this line to the platform operator, who sees each reason with \`pnpm erase-speaker ${s._id}\`.`,
       )
     }
     if (dry.err || !dry.plan) {
-      if (dry.plan?.refusals.length) refuse(dry.plan.refusals)
+      if (dry.plan?.refusals.length) await refuse(dry.plan)
       else {
         logDetail('planning failed', email, dry.err, {
           orgId,
@@ -363,7 +413,7 @@ export async function planOrgErasure(
     }
     const { reason: shared, ownIds } = await ownership(s._id, dry.plan, scope)
     if (!shared) {
-      if (dry.plan.refusals.length > 0) refuse(dry.plan.refusals)
+      if (dry.plan.refusals.length > 0) await refuse(dry.plan)
       if (dry.plan.sharedByLinkOnly.length > 0) {
         refusals.push(
           `Speaker ${s._id}: a social handle of theirs is also listed by another speaker. The platform operator must decide this with the CLI (--accept-shared-handles).`,
@@ -785,7 +835,14 @@ export async function runOrgErasure(
   actor: string,
   revalidate?: EraseSpeakerOptions['revalidate'],
 ): Promise<OrgErasureResult> {
-  const plan = await planOrgErasure(rawEmail, orgId)
+  let plan: OrgErasurePlan
+  try {
+    plan = await planOrgErasure(rawEmail, orgId)
+  } catch (error) {
+    // The record is best effort, so it never replaces this error.
+    await writePrivacyErasureLog(orgId, actor, 'failed', {})
+    throw error
+  }
   const { refusals, email } = plan.preview
   const planned = {
     speakers: plan.fullSpeakerIds.length,

@@ -9,6 +9,7 @@ import {
   isRateLimitError,
   EMAIL_CONFIG,
 } from './config'
+import { maskAddresses, maskedError } from '@/lib/speaker/email'
 
 /**
  * AUDIENCES ARE ACCOUNT-SCOPED, WHICH MAKES THEM DIFFERENT FROM A MESSAGE (#843).
@@ -954,8 +955,8 @@ export async function addContactToAudience(
         return { success: true }
       }
       console.error('[Audience] Failed to add contact:', {
-        error: contactResponse.error.message,
-        email: trimmedEmail,
+        error: maskAddresses(contactResponse.error.message),
+        email: maskAddresses(trimmedEmail),
         audienceId,
       })
       throw new Error(`Failed to add contact: ${contactResponse.error.message}`)
@@ -965,7 +966,7 @@ export async function addContactToAudience(
   } catch (error) {
     if (isRateLimitError(error)) {
       console.warn(
-        `[Audience] Contact ${trimmedEmail || contact.email} could not be added to audience due to persistent rate limiting`,
+        `[Audience] Contact ${maskAddresses(trimmedEmail || contact.email)} could not be added to audience due to persistent rate limiting`,
         {
           audienceId,
           organization: contact.organization,
@@ -973,8 +974,8 @@ export async function addContactToAudience(
       )
     } else {
       console.error('[Audience] Failed to add contact to audience:', {
-        error: error instanceof Error ? error.message : String(error),
-        email: trimmedEmail || contact.email,
+        error: maskedError(error),
+        email: maskAddresses(trimmedEmail || contact.email),
         audienceId,
       })
     }
@@ -1001,15 +1002,14 @@ function logRemovalFailure(
 
   if (isRateLimitError(error)) {
     console.warn(
-      `[Audience] Contact ${email} could not be removed from audience due to persistent rate limiting`,
+      `[Audience] Contact ${maskAddresses(email)} could not be removed from audience due to persistent rate limiting`,
       { audienceId },
     )
   } else {
     console.error('[Audience] Failed to remove contact from audience:', {
       audienceId,
-      email,
-      error: error instanceof Error ? error.message : String(error),
-      stack: error instanceof Error ? error.stack : undefined,
+      email: maskAddresses(email),
+      error: maskedError(error),
     })
   }
 }
@@ -1076,10 +1076,10 @@ export async function removeContactFromAudience(
         // consequence, not just the decision: "refused" alone leaves a reader
         // to work out that somebody is still on a list they asked to leave.
         console.error(
-          `[Audience] REFUSED: ${email} was NOT removed and is STILL SUBSCRIBED — Resend returned an incomplete contact list, so the removal could not be confirmed:`,
+          `[Audience] REFUSED: ${maskAddresses(email)} was NOT removed and is STILL SUBSCRIBED — Resend returned an incomplete contact list, so the removal could not be confirmed:`,
           {
             audienceId,
-            email,
+            email: maskAddresses(email),
             stoppedBecause: listing.stoppedBecause,
             pages: listing.pages,
             seen: listing.items.length,
@@ -1283,8 +1283,8 @@ export async function syncAudienceWithContacts(
   } catch (error) {
     const totalDuration = Date.now() - syncStart
     console.error(`[Audience] Failed to sync ${audienceType} audience:`, {
-      error: error instanceof Error ? error.message : String(error),
-      stack: error instanceof Error ? error.stack : undefined,
+      // A failed reconcile names each contact in its message.
+      error: maskedError(error),
       conferenceName: conference.title,
       contactCount: contacts.length,
       durationMs: totalDuration,

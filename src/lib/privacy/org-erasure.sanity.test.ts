@@ -71,11 +71,16 @@ vi.mock('@/lib/speaker/audience-erasure', () => ({
   removeFromSpeakerAudiences: vi.fn(async () => []),
 }))
 vi.mock('./erasure-log', () => ({ writePrivacyErasureLog: vi.fn() }))
+vi.mock('@/lib/speaker/erasure', async (importActual) => {
+  const real = await importActual<typeof import('@/lib/speaker/erasure')>()
+  return { ...real, eraseSpeakerInPlace: vi.fn(real.eraseSpeakerInPlace) }
+})
 // Exclusive by the published documents: the probe after it is under test.
 vi.mock('@/server/tenancy', () => ({ requireSpeakerInCurrentOrg: vi.fn() }))
 
 import { TRPCError } from '@trpc/server'
 import { removeFromSpeakerAudiences } from '@/lib/speaker/audience-erasure'
+import { eraseSpeakerInPlace } from '@/lib/speaker/erasure'
 import { eraseSponsorContactSendRecords } from '@/lib/sponsor-crm/contact-erasure'
 import { requireSpeakerInCurrentOrg } from '@/server/tenancy'
 import { writePrivacyErasureLog } from './erasure-log'
@@ -289,6 +294,18 @@ describe('a run that stops', () => {
     await expect(run()).rejects.toThrow('boom')
 
     expect(store().doc('ada')?.name).toBe('Ada')
+    expect(audit.mock.calls).toEqual([['org-a', 'organizer:o', 'failed', {}]])
+  })
+
+  it('at the planning itself: audited once as failed, with its own error', async () => {
+    seed()
+    const boom = new Error('planning broke')
+    store().beforeEachRead(({ query }) => {
+      if (query.includes('_type == "speaker" && (lower(email)')) throw boom
+    })
+
+    await expect(run()).rejects.toBe(boom)
+
     expect(audit.mock.calls).toEqual([['org-a', 'organizer:o', 'failed', {}]])
   })
 
@@ -681,6 +698,63 @@ describe("another organization's ids", () => {
     ])
     expect(JSON.stringify(preview)).not.toContain('conf-foreign')
     expect(logged()).toContain('conf-foreign')
+  })
+
+  const conference = (id: string, org: string, title: string): Doc => ({
+    _id: id,
+    _type: 'conference',
+    organization: ref(org),
+    organizers: [ref('ada')],
+    title,
+  })
+  const counted = (n: number, other = '') =>
+    expect.stringContaining(
+      `Speaker ada: the erasure is blocked for ${n} ${other}reason(s) that can concern records outside this organization.`,
+    )
+  const soleOrganizerOf = (title: string) =>
+    `Speaker ada: they are the only organizer of ${title}. Add another organizer to that conference, then run the preview again.`
+
+  it('name the own conference they alone organize, and count the rest', async () => {
+    seed(
+      conference('conf-own', 'org-a', 'Our Day'),
+      conference('drafts.conf-own', 'org-a', 'Our Day'),
+      conference('conf-foreign', 'org-b', 'Their Day'),
+    )
+
+    const { preview } = await planOrgErasure(EMAIL, 'org-a')
+
+    expect(preview.refusals).toEqual([
+      soleOrganizerOf('Our Day'),
+      counted(1, 'other '),
+    ])
+    expect(JSON.stringify(preview)).not.toMatch(/conf-foreign|Their Day/)
+  })
+
+  it('leave no count when every reason can be said', async () => {
+    seed(conference('conf-own', 'org-a', 'Our Day'))
+
+    const { preview } = await planOrgErasure(EMAIL, 'org-a')
+
+    expect(preview.refusals).toEqual([soleOrganizerOf('Our Day')])
+  })
+
+  it('count a tagged reason whose kind is not on the allowlist', async () => {
+    seed(conference('conf-own', 'org-a', 'Our Day'))
+    const real = await vi.importActual<typeof import('@/lib/speaker/erasure')>(
+      '@/lib/speaker/erasure',
+    )
+    const erase = vi.mocked(eraseSpeakerInPlace)
+    erase.mockImplementationOnce(async (opts) => {
+      const result = await real.eraseSpeakerInPlace(opts)
+      for (const tag of result.plan!.refusalTags) {
+        Object.assign(tag, { kind: 'aLaterKind' })
+      }
+      return result
+    })
+
+    const { preview } = await planOrgErasure(EMAIL, 'org-a')
+
+    expect(preview.refusals).toEqual([counted(1)])
   })
 
   it('stay out of a failed read, whose address is masked in the log', async () => {

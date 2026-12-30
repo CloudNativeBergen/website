@@ -136,6 +136,7 @@ describe('planOrgErasure talk profile snapshots that stay', () => {
         documentPatches: [],
         documentDeletes: [],
         refusals: [],
+        refusalTags: [],
         sharedByLinkOnly: [],
         snapshotsHeld: [
           { id: 'versions.rel.talk-1', reason: 'locked' },

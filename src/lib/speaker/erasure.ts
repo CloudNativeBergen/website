@@ -471,6 +471,12 @@ export interface RetainedBankingRecord {
   reason: 'paid' | 'unrecognised-status'
 }
 
+/** What one of the `refusals` is about, for a caller that may not show its text. */
+export interface ErasureRefusalTag {
+  kind: 'soleOrganizer'
+  conferenceId: string
+}
+
 /** The computed operation. Empty `refusals` means it may be committed. */
 export interface ErasurePlan {
   speakerId: string
@@ -537,6 +543,8 @@ export interface ErasurePlan {
   affectedConferenceIds: string[]
   /** Non-empty ⇒ the operation must not run. */
   refusals: string[]
+  /** At most one per refusal; a refusal without one has only its text. */
+  refusalTags: ErasureRefusalTag[]
   /** True when nothing at all would be written — the fixed point. */
   noop: boolean
 }
@@ -691,6 +699,7 @@ export function buildErasurePlan(inputs: ErasureInputs): ErasurePlan {
   const targetEmail = erasedEmail(speakerId)
 
   const refusals: string[] = []
+  const refusalTags: ErasureRefusalTag[] = []
   const documentPatches: ErasureDocumentPatch[] = []
   const documentDeletes: ErasureDocumentDelete[] = []
   const retainedBanking: RetainedBankingRecord[] = []
@@ -786,7 +795,13 @@ export function buildErasurePlan(inputs: ErasureInputs): ErasurePlan {
 
     switch (type) {
       case 'conference': {
-        const patch = planConferencePatch(doc, speakerId, rev, refusals)
+        const patch = planConferencePatch(
+          doc,
+          speakerId,
+          rev,
+          refusals,
+          refusalTags,
+        )
         if (patch) documentPatches.push(patch)
         affectedConferenceIds.add(id)
         break
@@ -1029,6 +1044,7 @@ export function buildErasurePlan(inputs: ErasureInputs): ErasurePlan {
     snapshotsHeld: snapshotPlan.held,
     affectedConferenceIds: [...affectedConferenceIds],
     refusals,
+    refusalTags,
     noop,
   }
 }
@@ -1071,6 +1087,7 @@ function planConferencePatch(
   speakerId: string,
   rev: string | undefined,
   refusals: string[],
+  tags: ErasureRefusalTag[],
 ): ErasureDocumentPatch | null {
   const id = String(doc._id)
   const set: Record<string, unknown> = {}
@@ -1080,6 +1097,7 @@ function planConferencePatch(
   if (organizers.some((r) => r._ref === speakerId)) {
     const remaining = organizers.filter((r) => r._ref !== speakerId)
     if (remaining.length === 0) {
+      tags.push({ kind: 'soleOrganizer', conferenceId: id })
       refusals.push(
         `${speakerId} is the only organizer of conference ${id}; ` +
           'appoint a replacement organizer before erasing them ' +

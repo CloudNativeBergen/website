@@ -135,6 +135,7 @@ function plan(over: Record<string, unknown> = {}) {
       { id: 'inv-1', type: 'coSpeakerInvitation', reason: 'invitation' },
     ],
     refusals: [],
+    refusalTags: [],
     revocations: [],
     sharedByLinkOnly: [],
     snapshotsHeld: [],
