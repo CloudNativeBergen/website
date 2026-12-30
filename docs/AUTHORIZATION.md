@@ -426,6 +426,31 @@ gateway never caches the query, so a delisting takes effect on the next read.
 Operator is N on reviewing and editing proposals by default: operators act for a tenant
 for support, not as a juror. Operator access is only on the operator lane and is audited.
 
+Draft editions on the operator lane (#2325): a member of the organization can name their
+own draft edition by its host. The gateway's operator lane looks the host up with
+`includeDraft`; every other lane, anonymous callers and identity's origin check do not, so
+for them the host still does not exist. An unverified host and a host of an inactive
+organization stay hidden with `includeDraft` too. The envelope carries the member's own org
+role and the scope `conference:draft`, never `platform:operator`. That scope grants nothing.
+Someone who is not a member gets the same 403 for a draft as for an unknown host.
+
+On their own draft, members can use the same operations as on a live edition, by the same
+roles and plans, with these exceptions:
+
+- `updateConference` and the workshop reminder's lock are refused.
+- The five mutations for a speaker's own proposals are refused, because the edition is not
+  published.
+- `proposals` and `proposal` are refused, as they are on every edition on this lane.
+
+These are therefore open on a draft as well:
+
+- Any member: the reads that are public on a live edition, which are `program`, `talk`,
+  `speakers`, `speaker`, `speakerBySlug`, `sponsors`, `sponsorTiers` and `cfp`. They apply
+  the same filters as on a live edition: confirmed talks only, and no schedule before the
+  program date.
+- Any member: `myProposals` and `myProposal`, for the caller's own proposals.
+- Owners and admins of a demo organization: `seedTicketOrders`, which writes sample orders.
+
 ### 4.1 Plan dimension (billing phase 1, #2129)
 
 A role check passes first; a paid-only action then also needs the org's **effective plan**

@@ -1352,8 +1352,15 @@ export function createData(
     /**
      * `trusted` (a PlatformContext) sees every row. Everyone else only gets
      * a verified hostname of an active Organization's non-draft Conference.
+     * `includeDraft` lifts the last condition only: the gateway's operator
+     * lane sets it and checks membership itself (#2325).
      */
-    async resolveHost(input: string, trusted: boolean, conferenceId?: string) {
+    async resolveHost(
+      input: string,
+      trusted: boolean,
+      conferenceId?: string,
+      includeDraft = false,
+    ) {
       const hostname = normalizeHost(input)
       if (!hostname) return null
       const [row] = await db
@@ -1385,7 +1392,7 @@ export function createData(
         !trusted &&
         (row.verification !== 'verified' ||
           row.orgStatus !== 'active' ||
-          row.lifecycle === 'draft')
+          (row.lifecycle === 'draft' && !includeDraft))
       ) {
         return null
       }

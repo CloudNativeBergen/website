@@ -1060,6 +1060,28 @@ describe('anonymous resolution', () => {
     ).toMatchObject({ orgId: org.id })
   })
 
+  // #2325: the gateway's operator lane, which sends no envelope either.
+  it('includeDraft resolves a draft, never an unverified host or an inactive Organization', async () => {
+    const org = await provision()
+    const draftQuery = `query($host: String!, $includeDraft: Boolean) { tenantByHost(host: $host, includeDraft: $includeDraft) { orgId lifecycle } }`
+    const resolve = async (includeDraft?: boolean | null) =>
+      (await gql(draftQuery, { host: 'acme-2026.konf.run', includeDraft })).body
+        .data.tenantByHost
+    sqlite.prepare("UPDATE conferences SET lifecycle = 'draft'").run()
+    for (const off of [undefined, null, false])
+      expect(await resolve(off)).toBeNull()
+    const draft = { orgId: org.id, lifecycle: 'draft' }
+    expect(await resolve(true)).toEqual(draft)
+
+    sqlite.prepare("UPDATE domains SET verification = 'pending'").run()
+    expect(await resolve(true), 'unverified host').toBeNull()
+    sqlite.prepare("UPDATE domains SET verification = 'verified'").run()
+    expect(await resolve(true)).toEqual(draft)
+
+    sqlite.prepare("UPDATE organizations SET status = 'suspended'").run()
+    expect(await resolve(true), 'inactive organization').toBeNull()
+  })
+
   it('does not resolve an unverified custom domain', async () => {
     const org = await provision()
     hostnames.create.mockResolvedValue({ id: 'cf1', verification: 'pending' })
