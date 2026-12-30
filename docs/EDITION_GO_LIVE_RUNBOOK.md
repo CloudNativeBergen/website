@@ -120,7 +120,13 @@ The warning names one or more of: Checkin event ID, Tito account slug, Tito even
 1. Do not wait with the CFP. The mismatch does not affect it.
 2. The website uses the value in the old database for tickets. Open `/admin/settings` on the edition, find **Ticketing**, and check that it is right.
 3. Send the names from the warning to the operator.
-4. **Needs the owner:** correcting the new database. Saving the same value again in `/admin/settings` does not do it, because unchanged IDs are left out of that write. There is no other written procedure.
+4. The operator opens **Ticketing** in `/admin/settings` on the edition and checks the event IDs. The form shows the ones in the old database, so they can be the wrong ones, for example after a save that answered "Only partly saved".
+   - **The event IDs shown are right:** click **Save** without changing anything. This copies them to the new database and replaces the ones there. Nothing else in the form is saved.
+   - **They are wrong or old:** do not save the form unchanged, because that puts the old value back in the new database. Enter the right event ID and save. That writes both databases.
+
+   Only a platform operator can do this. The unchanged save is refused when the form has no event ID, and when `d1_write` is off for the edition. Then nothing is saved. A blank ID is never copied: to remove an ID that only the new database has, enter it, save, clear it and save again.
+
+5. Publish again. The warning is gone when the databases agree.
 
 ## 2. Take an edition down
 
@@ -147,7 +153,7 @@ There is no undo. What the code supports is: close what is open, put an "archive
    _Check:_ the field is empty after a reload.
 7. **Stop scheduled social posts.** In `/admin/marketing/posts`, click **Unschedule** on every post that is scheduled. Archive does not stop them.
    _Check:_ after a reload, no post in the list is scheduled.
-8. **Look at the homepage** in a private window. Archive does not refresh the site's cached pages. A save in `/admin/settings` does, so steps 3 to 6 come after it. Without a save it can take up to 24 hours.
+8. **Look at the homepage** in a private window. Archive refreshes the site's cached pages. If that fails, Kontroll does not say so. If the notice is missing, save something in `/admin/settings`: that refreshes them too. Without a refresh it can take up to 24 hours.
    _Check:_ the homepage shows the notice "<title> has ended" on the edition's own address, and on the short address if this edition has it. **Rehearsal:** how fast it shows, and which other pages still work.
 
 Good to know:

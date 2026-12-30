@@ -2,7 +2,14 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, cleanup } from '@testing-library/react'
+import {
+  act,
+  render,
+  screen,
+  fireEvent,
+  cleanup,
+  waitFor,
+} from '@testing-library/react'
 import { EditConferenceCard } from '@/components/admin/EditConferenceCard'
 import { NotificationProvider } from '@/components/admin/NotificationProvider'
 
@@ -22,9 +29,21 @@ const mutateMocks = vi.hoisted(() => ({
 // conference. The real query self-excludes this conference server-side.
 const probeState = vi.hoisted(() => ({ taken: [] as string[] }))
 
+// What the server answers a save with; null leaves the save unanswered.
+const answer = vi.hoisted(() => ({
+  data: null as { warning?: string } | null,
+  refresh: vi.fn(),
+}))
+
 vi.mock('@/lib/trpc/client', () => {
   const make = (mutate: (input: unknown) => void) => ({
-    useMutation: () => ({ mutate, isPending: false }),
+    useMutation: (opts: { onSuccess: (data: unknown) => void }) => ({
+      mutate: (input: unknown) => {
+        mutate(input)
+        if (answer.data) opts.onSuccess(answer.data)
+      },
+      isPending: false,
+    }),
   })
   return {
     api: {
@@ -50,7 +69,7 @@ vi.mock('@/lib/trpc/client', () => {
 })
 
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ refresh: vi.fn() }),
+  useRouter: () => ({ refresh: answer.refresh }),
 }))
 
 function renderCard(props: Parameters<typeof EditConferenceCard>[0]) {
@@ -64,6 +83,8 @@ function renderCard(props: Parameters<typeof EditConferenceCard>[0]) {
 beforeEach(() => {
   Object.values(mutateMocks).forEach((m) => m.mockReset())
   probeState.taken = []
+  answer.data = null
+  answer.refresh.mockReset()
 })
 afterEach(() => cleanup())
 
@@ -154,6 +175,84 @@ describe('EditConferenceCard', () => {
     expect(payload.title).toBe('DevOpsDays 2026')
     // A cleared nullable field is sent as null (unset), not empty string.
     expect(payload.tagline).toBeNull()
+  })
+
+  // #2332: the same values again repair a copy in D1 that differs.
+  it('lets whoever may edit the event save the ticketing settings unchanged', () => {
+    const ticketing = {
+      fieldset: 'ticketingIds' as const,
+      initialValues: { checkinEventId: 77 },
+      defaultOpen: true,
+    }
+    renderCard({ ...ticketing, readOnlyFields: ['checkinEventId'] })
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    cleanup()
+
+    renderCard(ticketing)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(mutateMocks.updateTicketingIds).toHaveBeenCalledWith(
+      expect.objectContaining({ checkinEventId: 77, resave: true }),
+    )
+    cleanup()
+
+    mutateMocks.updateTicketingIds.mockClear()
+    renderCard(ticketing)
+    fireEvent.change(screen.getByLabelText(/Checkin Customer ID/), {
+      target: { value: '6' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(mutateMocks.updateTicketingIds.mock.calls[0][0]).toMatchObject({
+      checkinCustomerId: 6,
+      checkinEventId: 77,
+    })
+    expect(mutateMocks.updateTicketingIds.mock.calls[0][0]).not.toHaveProperty(
+      'resave',
+    )
+    cleanup()
+
+    renderCard({
+      fieldset: 'basicInfo',
+      initialValues: { title: 'DevOpsDays', organizer: 'CNB' },
+      defaultOpen: true,
+    })
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+
+  // #2332: reopened, the form shows the old value, and saving that unchanged
+  // would put it back in D1.
+  it('stays open with the new value when only D1 took the change', async () => {
+    const changeEvent = () => {
+      renderCard({
+        fieldset: 'ticketingIds',
+        initialValues: { checkinEventId: 77 },
+        defaultOpen: true,
+      })
+      fireEvent.change(screen.getByLabelText(/Checkin Event ID/), {
+        target: { value: '88' },
+      })
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    }
+    answer.data = { warning: 'Only partly saved: save again.' }
+    changeEvent()
+    expect(screen.getByRole('alert')).toHaveTextContent('Only partly saved')
+    expect(screen.queryByText('Settings updated')).not.toBeInTheDocument()
+    expect(answer.refresh).not.toHaveBeenCalled()
+    // A closed dialog leaves the page a moment later.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    const retry = mutateMocks.updateTicketingIds.mock.calls[1][0]
+    expect(retry).toMatchObject({ checkinEventId: 88 })
+    expect(retry).not.toHaveProperty('resave')
+    cleanup()
+
+    answer.data = {}
+    changeEvent()
+    expect(screen.getByText('Settings updated')).toBeInTheDocument()
+    expect(answer.refresh).toHaveBeenCalledTimes(1)
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Save' })).toBeNull(),
+    )
   })
 
   it('wires the dirty-close guard: editing then closing prompts a discard confirm', () => {
