@@ -7,7 +7,13 @@ const MIGRATIONS = ['0001_init.sql', '0002_sent_event_org_key.sql'].map((f) =>
 )
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { evaluate, parse } from 'groq-js'
-import { send, slackToken, type DataEnv, type Deps } from './data'
+import {
+  OTHER_CONFIRMED,
+  send,
+  slackToken,
+  type DataEnv,
+  type Deps,
+} from './data'
 
 /** The slice of D1 send() uses (prepare/bind/run), over node:sqlite. */
 function d1(): D1Database {
@@ -209,6 +215,100 @@ describe('notifications send', () => {
     await send(deps, withdrawn({ previousStatus: 'confirmed' }))
     expect(slackBody().blocks[3].text.text).toContain('• Ada (ada@x.no)')
     expect(slackBody().blocks[3].text.text).not.toContain('Bo')
+  })
+
+  // Ada leaves talk-1 (confirmed until now); `other` is what else is stored.
+  const withdrawConfirmed = async (...other: Doc[]) => {
+    doc('talk-1').status = 'withdrawn'
+    dataset.push(...other)
+    await send(deps, withdrawn({ previousStatus: 'confirmed' }))
+    return slackBody().blocks[3]?.text.text as string
+  }
+  const talk = (_id: string, speaker: string, over = {}): Doc => ({
+    _id,
+    _type: 'talk',
+    status: 'confirmed',
+    conference: ref(CONF),
+    speakers: [ref(speaker)],
+    ...over,
+  })
+  const profile = (email?: string): Doc => ({
+    _id: 'spk-twin',
+    _type: 'speaker',
+    email,
+  })
+
+  it.each([
+    ['their own id', [talk('talk-2', ACTOR)]],
+    [
+      'another profile with the same address, whatever its case and spacing',
+      [profile(' Ada@X.no '), talk('talk-2', 'spk-twin')],
+    ],
+  ])('keeps the ticket of a speaker confirmed by %s', async (_, other) => {
+    expect(await withdrawConfirmed(...other)).not.toContain('Ada')
+  })
+
+  it('ignores case and outer spaces in the leaving speaker address too', async () => {
+    doc(ACTOR).email = ' ADA@x.no '
+    const text = await withdrawConfirmed(
+      profile('ada@x.no'),
+      talk('talk-2', 'spk-twin'),
+    )
+    expect(text).not.toContain('Ada')
+  })
+
+  it.each([
+    ['a leftover draft of the withdrawn talk', talk('drafts.talk-1', ACTOR)],
+    ['a draft of another talk', talk('drafts.talk-2', ACTOR)],
+    ['a release copy', talk('versions.r1.talk-2', ACTOR)],
+    [
+      'another conference',
+      talk('talk-2', ACTOR, { conference: ref('conf-b') }),
+    ],
+    [
+      'a talk that is not confirmed',
+      talk('talk-2', ACTOR, { status: 'accepted' }),
+    ],
+  ])('lists a speaker whose only other talk is %s', async (_, other) => {
+    expect(await withdrawConfirmed(other)).toContain('• Ada (ada@x.no)')
+  })
+
+  it('leaves the withdrawn talk out even while it still reads confirmed', async () => {
+    const { fetch } = deps.read
+    deps.read.fetch = (query, params) => {
+      if (query === OTHER_CONFIRMED) doc('talk-1').status = 'confirmed'
+      return fetch(query, params)
+    }
+    expect(await withdrawConfirmed()).toContain('• Ada (ada@x.no)')
+  })
+
+  it.each([undefined, '  '])(
+    'matches a speaker without an address (%j) by id only',
+    async (email) => {
+      doc(ACTOR).email = email
+      const text = await withdrawConfirmed(
+        profile(email),
+        talk('talk-2', 'spk-twin'),
+      )
+      expect(text).toContain('• Ada')
+    },
+  )
+
+  it('keeps the ticket of a speaker without an address confirmed by their id', async () => {
+    delete doc(ACTOR).email
+    const text = await withdrawConfirmed(talk('talk-2', ACTOR))
+    expect(text).not.toContain('Ada')
+  })
+
+  it('lists every speaker when the lookup fails', async () => {
+    const { fetch } = deps.read
+    deps.read.fetch = (query, params) =>
+      query === OTHER_CONFIRMED
+        ? Promise.reject(new Error('down'))
+        : fetch(query, params)
+    const text = await withdrawConfirmed(talk('talk-2', ACTOR))
+    expect(text).toContain('• Ada (ada@x.no)')
+    expect(text).toContain('• Bo (bo@x.no)')
   })
 
   it('refuses an unknown event type without reading, claiming or sending', async () => {
