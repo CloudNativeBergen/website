@@ -30,7 +30,9 @@ person can survive **up to two years** in a review comment or a message body, an
 
 The accurate claim, which is available immediately and needs no caveating:
 
-> We anonymise your account and delete the operational records listed below.
+> We anonymise your speaker record and delete the operational records listed
+> below. If you have a Konf login (`id.konf.app`), it is a separate account and
+> remains.
 > Free-text content authored by or referring to you — talk abstracts and
 > outlines, review comments, message bodies — is governed by our stated
 > retention periods rather than deleted on request, and some records are
@@ -1020,7 +1022,8 @@ placeholder. Erasure-in-place removes _our_ copies of identifying data; it canno
 make the remainder unlinkable for someone holding outside knowledge. Say this
 precisely if asked — do not claim anonymity that the public record defeats.
 
-**Re-login after erasure produces a fresh account.** Matching is exclusively
+**Signing in again after erasure creates a new speaker record.** The Konf login
+itself is not erased ([see above](#the-konf-login--not-covered-2359)). Matching is exclusively
 `providers` and `email`/`knownEmails`, and all three are cleared, so the erased
 document can never be re-attached. That is correct semantics, not a bug — but
 tell the requester, so a later sign-in does not look like the erasure failed.
