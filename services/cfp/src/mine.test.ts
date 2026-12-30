@@ -583,6 +583,27 @@ describe('submitProposal', () => {
       )
   })
 
+  it('refuses a format the conference does not offer', async () => {
+    const input = { ...INPUT, format: 'presentation_45' }
+    expect(errOf(await gql(SUBMIT, as('u_me'), { input }))).toEqual([
+      {
+        message: 'This conference does not offer that session format',
+        code: 'BAD_USER_INPUT',
+      },
+    ])
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('refuses while the conference has announced no formats', async () => {
+    doc('conf_a').formats = []
+    const r = await gql(SUBMIT, as('u_me'), { input: INPUT })
+    expect(r.errors?.[0].extensions).toMatchObject({
+      code: 'BAD_USER_INPUT',
+      reason: 'FORMATS_NOT_ANNOUNCED',
+    })
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('refuses a fourth active proposal', async () => {
     dataset.push(talk('t_x', 'conf_a', 'confirmed', ['sp_me']))
     dataset.push(talk('t_y', 'conf_a', 'waitlisted', ['sp_me']))
