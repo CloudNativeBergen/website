@@ -423,6 +423,16 @@ describe('the site call after commit (#2302)', () => {
     ])
   })
 
+  it('a confirmed talk sent back unchanged calls nothing', async () => {
+    dataset.push(talk('t_conf', 'conf_a', 'confirmed', ['sp_me']))
+    const input = { title: 't_conf title', level: 'beginner', tos: true }
+    const r = await gql(UPDATE, as('u_me'), { id: 't_conf', input })
+    await settled()
+    expect(r.data.updateMyProposal.title).toBe('t_conf title')
+    expect(doc('t_conf')._rev).toBe('r0')
+    expect(site).not.toHaveBeenCalled()
+  })
+
   it('a write that lost a race calls nothing', async () => {
     dataset.push(talk('t_conf', 'conf_a', 'confirmed', ['sp_me']))
     commitError = Object.assign(new Error('rev mismatch'), { statusCode: 409 })
@@ -812,7 +822,7 @@ describe('updateMyProposal', () => {
     for (const input of [
       { format: 'workshop_120' },
       { title: 'x', level: 'advanced' },
-      { topicIds: ['topic_conf_a'] },
+      { topicIds: ['topic_conf_b'] },
     ]) {
       const r = await gql(UPDATE, as('u_me'), { id: 't_acc', input })
       expect(errOf(r)?.[0]).toEqual({
@@ -905,6 +915,185 @@ describe('updateMyProposal', () => {
       input: { title: 'x' },
     })
     expect(errOf(r)?.[0].code).toBe('FORBIDDEN')
+  })
+})
+
+// #2302: the speaker form sends every field on each save.
+describe('the full form after acceptance', () => {
+  const FORM = `query($id: ID!) { myProposal(id: $id) {
+    title description format level language audiences topicIds outline prerequisites capacity tos
+  } }`
+  const form = async (id = 't_acc') =>
+    (await gql(FORM, as('u_me'), { id })).data.myProposal
+  const send = (input: object, id = 't_acc') =>
+    gql(UPDATE, as('u_me'), { id, input })
+  const LOCKED = {
+    message: 'After acceptance only the title and abstract can change',
+    code: 'FORBIDDEN',
+  }
+  // Values no option list has today, and more text and seats than allowed now.
+  const OLD = {
+    format: 'panel_99',
+    level: 'expert',
+    language: 'klingon',
+    audiences: ['developer', 'ceo'],
+    topics: [ref('topic_gone'), ref('topic_conf_a')],
+    outline: 'x'.repeat(2001),
+    prerequisites: 'A laptop',
+    capacity: 600,
+  }
+
+  it.each(['accepted', 'confirmed'])(
+    '%s talk: a new title is all that is written',
+    async (status) => {
+      Object.assign(doc('t_acc'), OLD, { status })
+      const before = structuredClone(doc('t_acc'))
+      const r = await send({ ...(await form()), title: 'New' })
+      expect(r.errors).toBeUndefined()
+      expect(doc('t_acc')).toEqual({ ...before, title: 'New', _rev: 'r0+' })
+    },
+  )
+
+  it('sent back unchanged, nothing is written, also after the program is published', async () => {
+    Object.assign(doc('t_acc'), OLD)
+    const before = structuredClone(doc('t_acc'))
+    for (const programDate of [null, '2026-01-01']) {
+      win = { ...OPEN, programDate }
+      const r = await send(await form())
+      expect(r.errors).toBeUndefined()
+      expect(r.data.updateMyProposal.title).toBe('t_acc title')
+      expect(doc('t_acc')).toEqual(before)
+    }
+  })
+
+  it('lists compare without order and duplicates', async () => {
+    Object.assign(doc('t_acc'), OLD)
+    const r = await send({
+      audiences: ['ceo', 'developer', 'ceo'],
+      topicIds: ['topic_conf_a', 'topic_gone', 'topic_conf_a'],
+    })
+    expect(r.errors).toBeUndefined()
+    expect(doc('t_acc')._rev).toBe('r0')
+  })
+
+  it('null, blank text and an empty list equal a value that is not stored', async () => {
+    const d = doc('t_acc')
+    for (const k of ['format', 'level', 'audiences', 'topics', 'description'])
+      delete d[k]
+    const before = structuredClone(d)
+    for (const input of [
+      { outline: null, prerequisites: null, capacity: null, format: null },
+      { audiences: null, topicIds: null, abstract: null, description: null },
+      { outline: '', prerequisites: ' ', format: '', level: '', abstract: '' },
+      { audiences: [], topicIds: [], description: [] },
+    ]) {
+      const r = await send(input)
+      expect(r.errors, JSON.stringify(input)).toBeUndefined()
+      expect(doc('t_acc')).toEqual(before)
+    }
+  })
+
+  it('refuses any other value, and writes nothing of the edit', async () => {
+    Object.assign(doc('t_acc'), OLD, { outline: 'One two' })
+    const before = structuredClone(doc('t_acc'))
+    const full = await form()
+    for (const change of [
+      { format: 'presentation_25' },
+      { level: 'beginner' },
+      { language: null },
+      { outline: 'One  two' },
+      { outline: 'one two' },
+      { outline: '' },
+      { prerequisites: null },
+      { prerequisites: 'A laptop and a phone' },
+      { capacity: null },
+      { capacity: 601 },
+      { audiences: ['developer'] },
+      { audiences: ['developer', 'ceo', 'architect'] },
+      { audiences: [] },
+      { topicIds: ['topic_conf_a'] },
+      { topicIds: null },
+    ]) {
+      const r = await send({ ...full, title: 'New', ...change })
+      expect(errOf(r)?.[0], JSON.stringify(change)).toEqual(LOCKED)
+      expect(doc('t_acc')).toEqual(before)
+    }
+  })
+
+  it('capacity 0 is not the same as no capacity', async () => {
+    expect(errOf(await send({ capacity: 0 }))?.[0]).toEqual(LOCKED)
+  })
+
+  it('emptying the abstract is refused, not ignored', async () => {
+    const before = structuredClone(doc('t_acc'))
+    for (const input of [
+      { abstract: '' },
+      { abstract: null },
+      { description: [] },
+    ]) {
+      const r = await send(input)
+      expect(errOf(r)?.[0].message).toBe('Description cannot be empty')
+      expect(doc('t_acc')).toEqual(before)
+    }
+  })
+
+  it('a stored image is not removed by an empty description', async () => {
+    const image = [{ _type: 'image', _key: 'i1' }]
+    doc('t_acc').description = image
+    const r = await send({ description: [] })
+    expect(errOf(r)?.[0].message).toBe('Description cannot be empty')
+    expect(doc('t_acc').description).toEqual(image)
+  })
+
+  it('a talk withdrawn between the read and the write is a CONFLICT', async () => {
+    const full = await form()
+    const real = fetch.getMockImplementation()!
+    fetch.mockImplementation(async (q, params) => {
+      const seen = structuredClone(await real(q, params))
+      if (q === ONE_TALK)
+        Object.assign(doc('t_acc'), { status: 'withdrawn', _rev: 'r1' })
+      return seen
+    })
+    const r = await send({ ...full, title: 'New' })
+    fetch.mockImplementation(real)
+    expect(errOf(r)?.[0].code).toBe('CONFLICT')
+    expect(doc('t_acc').title).toBe('t_acc title')
+  })
+
+  it.each(['submitted', 'accepted', 'confirmed'])(
+    '%s talk: terms true is never written, false is refused',
+    async (status) => {
+      const d = doc('t_acc')
+      d.status = status
+      delete d.tos
+      for (const input of [{ tos: true }, { tos: true, title: 'New' }])
+        expect((await send(input)).errors).toBeUndefined()
+      expect(d).not.toHaveProperty('tos')
+      // One write: the title.
+      expect(d).toMatchObject({ title: 'New', _rev: 'r0+' })
+      for (const tos of [false, null])
+        expect(errOf(await send({ tos, title: 'Newer' }))?.[0]).toEqual({
+          message: 'Terms of Service must be accepted',
+          code: 'BAD_USER_INPUT',
+        })
+      expect(d).toMatchObject({ title: 'New', _rev: 'r0+' })
+    },
+  )
+
+  it('a draft still stores the terms, also taken back', async () => {
+    for (const tos of [false, true]) {
+      expect((await send({ tos }, 't_draft')).errors).toBeUndefined()
+      expect(doc('t_draft').tos).toBe(tos)
+    }
+  })
+
+  it('on any other talk a wrong value is refused as wrong first', async () => {
+    win = { ...OPEN, cfpEndDate: '2026-01-02' }
+    for (const id of ['t_draft', 't_sub', 't_rej'])
+      for (const input of [{ format: 'keynote' }, { capacity: 501 }])
+        expect(errOf(await send(input, id))?.[0].code, id).toBe(
+          'BAD_USER_INPUT',
+        )
   })
 })
 
@@ -1162,7 +1351,6 @@ describe('the portal fields', () => {
       { description: link('javascript:alert(1)') },
       { description: PT, abstract: 'x' },
       { title: ' ' },
-      { capacity: 501 },
     ])
       for (const id of ['t_sub', 't_other']) {
         const before = seen()
@@ -1321,6 +1509,12 @@ describe('an edit keeps the rich abstract', () => {
     )
     await edit({ description: reordered })
     expect(doc('t_sub')._rev).toBe('r0')
+  })
+
+  it('after acceptance new formatting on the same words is a change', async () => {
+    const bold = structuredClone(RICH)
+    bold[2].children = [{ ...span('First bullet', 'strong'), _key: 's9' }]
+    expect(await edit({ description: bold, tos: true }, 't_acc')).toEqual(bold)
   })
 
   it('a title edit alone leaves the description out of the write', async () => {

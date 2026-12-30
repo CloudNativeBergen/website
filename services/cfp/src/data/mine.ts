@@ -273,6 +273,7 @@ const ACTIVE = (s: Status) =>
   !['draft', 'withdrawn', 'canceled', 'rejected', 'deleted'].includes(s)
 const ACCEPTED: Status[] = ['accepted', 'confirmed']
 const AFTER_ACCEPTANCE = new Set(['title', 'abstract', 'description'])
+const TERMS = 'Terms of Service must be accepted'
 const MAX_PROPOSALS = 3
 const LIMIT = 'You have reached the maximum of 3 proposals per conference'
 const CHANGED = 'The proposal changed; reload and retry'
@@ -304,7 +305,7 @@ export function validate(p: ProposalFields, storedCapacity?: number | null) {
   if (!p.audiences?.length || !p.audiences.every((a) => aud.includes(a)))
     bad('At least one audience must be specified')
   if (!p.topicIds?.length) bad('At least one topic is required')
-  if (p.tos !== true) bad('Terms of Service must be accepted')
+  if (p.tos !== true) bad(TERMS)
   if (p.prerequisites?.trim() && !isWorkshop(p.format))
     bad('Prerequisites are only allowed for workshop formats')
 }
@@ -631,6 +632,12 @@ const toProposal = (r: Row, speakerId: string, now: Date): Stored => {
     updatedAt: s(r._updatedAt),
   }
 }
+/** A sent value holds what `toProposal` read: blank is absent, a list is a set. */
+const same = (sent: unknown, stored: unknown) => {
+  const set = (v: unknown) => canonical([...new Set(strs(v))].sort())
+  if (Array.isArray(stored)) return set(sent) === set(stored)
+  return (typeof sent === 'string' ? s(sent) : sent) === stored
+}
 const strip = (p: Stored): MyProposal => {
   const { rev, isDraft, ...rest } = p
   void rev
@@ -923,13 +930,19 @@ export class MyProposals {
       if (e instanceof ProposalError) throw e
       failed = e
     }
-    checkInput(raw)
+    const { title, abstract, description } = raw
+    checkInput({ title, abstract, description })
     const cur = await this.load(w, id)
+    // An accepted talk may hold values today's rules refuse; sent back
+    // unchanged they pass below.
+    if (!ACCEPTED.includes(cur.status))
+      validateFields({ ...raw, abstract: null }, raw.capacity)
     const input = withDescription(raw, cur.description)
     const now = this.now()
-    const keys = Object.keys(input).filter(
-      (k) => input[k as keyof ProposalFields] !== undefined,
-    )
+    const sentKeys = () =>
+      (Object.keys(input) as (keyof ProposalFields)[]).filter(
+        (k) => input[k] !== undefined,
+      )
     if (cur.status === 'draft' || cur.status === 'submitted') {
       if (!win) throw failed
       if (!cfpOpen(win, now))
@@ -938,8 +951,11 @@ export class MyProposals {
           'The Call for Papers has closed; contact the organizers',
         )
       const merged = { ...cur, tos: true, ...input }
-      if (cur.status === 'submitted') validate(merged, cur.capacity)
-      else {
+      if (cur.status === 'submitted') {
+        validate(merged, cur.capacity)
+        // Accepted at submission: sent again it is no change.
+        delete input.tos
+      } else {
         validateFields(input, cur.capacity)
         if (!merged.title?.trim()) no('BAD_USER_INPUT', 'Title is required')
       }
@@ -957,10 +973,30 @@ export class MyProposals {
           no('BAD_USER_INPUT', 'Invalid topic reference')
       }
     } else if (ACCEPTED.includes(cur.status)) {
+      if (input.tos !== undefined && input.tos !== true)
+        no('BAD_USER_INPUT', TERMS)
+      delete input.tos
+      // A form sends every field: what the talk already holds is no change.
+      // withDescription has done this for a stored description with text.
+      for (const k of sentKeys())
+        if (
+          k !== 'abstract' &&
+          k !== 'description' &&
+          same(input[k], cur[k as keyof Stored])
+        )
+          delete input[k]
+      const noText = input.description
+        ? !cur.description?.length
+        : !cur.abstract
+      if (noText && !input.abstract?.trim()) {
+        delete input.abstract
+        delete input.description
+      }
+      const changed = sentKeys()
       // Decision 9: title and abstract only, until the program is published.
-      if (programPublished(win, now))
+      if (changed.length && programPublished(win, now))
         no('FORBIDDEN', 'The program is published; contact the organizers')
-      if (keys.some((k) => !AFTER_ACCEPTANCE.has(k)))
+      if (changed.some((k) => !AFTER_ACCEPTANCE.has(k)))
         no(
           'FORBIDDEN',
           'After acceptance only the title and abstract can change',
@@ -970,7 +1006,7 @@ export class MyProposals {
       if (input.abstract !== undefined && !input.abstract?.trim())
         no('BAD_USER_INPUT', 'Description cannot be empty')
     } else no('FORBIDDEN', `A ${cur.status} proposal cannot be edited`)
-    if (!keys.length) return strip(cur)
+    if (!sentKeys().length) return strip(cur)
     // #2211: capacity changes only reach here for a draft or submitted talk
     // (accepted ones may change title and abstract only), and the site's
     // changeCapacity promotes the waitlist only for a confirmed workshop, so
