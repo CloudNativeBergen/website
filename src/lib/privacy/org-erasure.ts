@@ -706,12 +706,9 @@ function describeLeft(run: Run, plan: OrgErasurePlan, orgId: string) {
   const is = (subject: string, ...statuses: string[]) =>
     statuses.includes(lines.get(subject) ?? '')
 
-  // A speaker's transaction also takes their send records and invitations.
-  if (
-    plan.fullSpeakerIds.some(
-      (id) => !is(`Speaker ${id}`, NOT_REACHED, NOT_ERASED),
-    )
-  ) {
+  // A speaker's transaction also takes their send records and invitations. It
+  // is the first write, so a run that gets here has done it, or may have.
+  if (plan.fullSpeakerIds.length > 0) {
     if (is(SPONSORS, NOT_REACHED, NOT_ERASED)) lines.set(SPONSORS, NOT_CHECKED)
     // NOT_ERASED stays: those records were read after the speakers.
     if (is(RECORDS, NOT_REACHED)) lines.set(RECORDS, NOT_CHECKED)

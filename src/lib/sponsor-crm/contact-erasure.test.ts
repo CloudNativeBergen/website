@@ -456,7 +456,7 @@ describe('the address leaves the sponsor audiences on Resend too (#1704)', () =>
     audience.conferences = [{ _id: 'conf-a', title: 'A' }]
     audience.remove.mockResolvedValueOnce({
       success: false,
-      error: new Error('resend down'),
+      error: new Error('resend down for kari@sponsor.no'),
     } as never)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const result = await eraseSponsorContactSendRecords({
@@ -464,8 +464,13 @@ describe('the address leaves the sponsor audiences on Resend too (#1704)', () =>
       actor: 'op',
     })
     expect(result.err).toBeNull()
-    expect(result.audienceFailures).toEqual(['conf-a: resend down'])
-    expect(warn).toHaveBeenCalled()
+    expect(result.audienceFailures).toEqual([
+      'conf-a: resend down for kari@sponsor.no',
+    ])
+    expect(warn).toHaveBeenCalledWith(expect.any(String), {
+      conferenceId: 'conf-a',
+      reason: 'resend down for <address>',
+    })
     warn.mockRestore()
   })
 

@@ -68,4 +68,21 @@ describe('removeFromSpeakerAudiences (#1715)', () => {
     // Matched on the `[c1]` key, not the D1 title: same audience emptied.
     expect(account.contactsIn(data.id)).toEqual(['keep@a.test'])
   })
+
+  it('logs a failed removal without the address', async () => {
+    h.rolloutFlags.mockResolvedValue({ apiRead: false })
+    h.resolveEmailSender.mockRejectedValue(new Error('no gone@a.test today'))
+    h.fetch.mockResolvedValue([{ _id: 'c1', title: 'Alpha' }])
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const failures = await removeFromSpeakerAudiences('gone@a.test', 'org-1')
+
+    expect(failures).toHaveLength(1)
+    expect(warn).toHaveBeenCalledWith(expect.any(String), {
+      conferenceId: 'c1',
+      reason: 'no <address> today',
+    })
+    vi.restoreAllMocks()
+  })
 })
