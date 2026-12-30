@@ -535,4 +535,16 @@ describe('privacy router', () => {
     expect(wire).not.toContain(EMAIL)
     expect(wire).not.toContain('sp-1')
   })
+
+  it('keeps the planning error when its audit record cannot be written', async () => {
+    const boom = new Error('planning broke')
+    fetchMock.mockRejectedValue(boom)
+    createMock.mockRejectedValueOnce(new Error('audit broke'))
+    const { runOrgErasure } = await import('@/lib/privacy/org-erasure')
+
+    await expect(runOrgErasure(EMAIL, 'org-A', 'organizer:org-1')).rejects.toBe(
+      boom,
+    )
+    expect(createMock.mock.calls[0][0]).toMatchObject({ status: 'failed' })
+  })
 })
