@@ -66,6 +66,8 @@ export default defineConfig({
     // runner (a tree-scanning test with no timeout of its own went over it).
     // A hang still fails; tests that need longer say so themselves.
     testTimeout: 15_000,
+    // Starting several Miniflare workers in `beforeAll` can pass 10 s on a busy runner.
+    hookTimeout: 60_000,
     // Run the tests inside each file in random order, so a test that leans on
     // state another test left behind fails here instead of later. The default
     // reporter prints the seed ("Running tests with seed ..."); reproduce a
