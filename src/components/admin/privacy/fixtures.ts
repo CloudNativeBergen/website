@@ -15,7 +15,7 @@ export const sharedSpeakerPreview: OrgErasurePreview = {
         {
           id: 'speaker-1',
           label:
-            'Ada Lovelace — kept: This speaker also belongs to another organization.',
+            'Ada Lovelace — kept: This speaker is also connected to another organization.',
         },
       ],
     },

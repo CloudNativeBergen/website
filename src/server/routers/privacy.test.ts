@@ -236,7 +236,7 @@ describe('privacy router', () => {
     requireSpeakerInCurrentOrg.mockRejectedValue(
       new TRPCError({
         code: 'BAD_REQUEST',
-        message: 'This speaker also belongs to another organization.',
+        message: 'This speaker is also connected to another organization.',
       }),
     )
     const preview = await caller().preview({ email: EMAIL })

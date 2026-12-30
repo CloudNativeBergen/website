@@ -13,7 +13,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { SpeakerManagementModal } from '@/components/admin/SpeakerManagementModal'
 import type { Speaker } from '@/lib/speaker/types'
 
-const { updateAsync, emailAsync, onErrors } = vi.hoisted(() => ({
+const { updateAsync, emailAsync, onErrors, lock } = vi.hoisted(() => ({
+  lock: { locked: false, failed: false, refetch: vi.fn() },
   updateAsync: vi.fn(),
   emailAsync: vi.fn(),
   onErrors: {} as Record<string, (e: Error) => void>,
@@ -57,6 +58,14 @@ vi.mock('@/lib/trpc/client', () => ({
   api: {
     speaker: {
       admin: {
+        profileLock: {
+          useQuery: () => ({
+            data: lock.failed ? undefined : { locked: lock.locked },
+            isLoading: false,
+            isError: lock.failed,
+            refetch: lock.refetch,
+          }),
+        },
         create: { useMutation: mutation('create', vi.fn()) },
         update: { useMutation: mutation('update', updateAsync) },
         updateEmail: { useMutation: mutation('email', emailAsync) },
@@ -97,6 +106,9 @@ afterEach(() => {
   cleanup()
   updateAsync.mockReset()
   emailAsync.mockReset()
+  lock.locked = false
+  lock.failed = false
+  lock.refetch.mockReset()
 })
 
 describe('SpeakerManagementModal email change', () => {
@@ -121,5 +133,55 @@ describe('SpeakerManagementModal email change', () => {
 
     expect(await screen.findByText('Email already in use')).toBeTruthy()
     expect(onClose).not.toHaveBeenCalled()
+  })
+})
+
+describe('SpeakerManagementModal shared speaker', () => {
+  it('explains the lock and sends the opt-outs only', async () => {
+    lock.locked = true
+    updateAsync.mockResolvedValue(speaker)
+    const { onClose } = setup()
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(updateAsync.mock.calls[0][0]).toStrictEqual({
+      id: 'sp-1',
+      data: { socialTagOptOut: undefined, talkPhotosOptOut: undefined },
+    })
+    expect(emailAsync).not.toHaveBeenCalled()
+    expect(
+      screen.getByText(/is also connected to another organization/),
+    ).toBeTruthy()
+  })
+
+  it('refetches the lock on a refused save, then sends the opt-outs', async () => {
+    updateAsync.mockRejectedValueOnce(new Error('Refused'))
+    updateAsync.mockResolvedValue(speaker)
+    lock.refetch.mockImplementation(() => {
+      lock.locked = true
+    })
+    const { onClose } = setup()
+    expect(await screen.findByText('Refused')).toBeTruthy()
+
+    fireEvent.submit(screen.getByLabelText(/Email Address/).closest('form')!)
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(updateAsync.mock.calls[1][0].data).toStrictEqual({
+      socialTagOptOut: undefined,
+      talkPhotosOptOut: undefined,
+    })
+  })
+
+  it('does not save when the lock check failed, and offers a retry', async () => {
+    lock.failed = true
+    updateAsync.mockResolvedValue(speaker)
+    setup()
+
+    expect(updateAsync).not.toHaveBeenCalled()
+    expect(
+      screen.getByRole<HTMLButtonElement>('button', { name: 'Update Speaker' })
+        .disabled,
+    ).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(lock.refetch).toHaveBeenCalled()
   })
 })

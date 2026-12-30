@@ -88,6 +88,7 @@ import {
   requireCurrentOrgId,
   requireSpeakerInCurrentOrg,
   speakerExclusivityBlocks,
+  SPEAKER_EXCLUSIVITY_UNVERIFIED,
 } from '@/server/tenancy'
 import {
   isAbsoluteHttpsUrl,
@@ -984,6 +985,26 @@ export const speakerRouter = router({
         }
       }),
 
+    // Whether the admin form locks the profile fields. `update` enforces it.
+    profileLock: adminProcedure
+      .input(IdParamSchema)
+      .query(async ({ input }) => {
+        try {
+          await requireSpeakerInCurrentOrg(input.id, { requireExclusive: true })
+          return { locked: false }
+        } catch (error) {
+          // A failed check is an error for the form, not a lock.
+          if (
+            error instanceof TRPCError &&
+            error.code === 'BAD_REQUEST' &&
+            error.message !== SPEAKER_EXCLUSIVITY_UNVERIFIED
+          ) {
+            return { locked: true }
+          }
+          throw error
+        }
+      }),
+
     // Update speaker
     update: adminProcedure
       .input(IdParamSchema.extend({ data: SpeakerUpdateSchema }))
@@ -993,7 +1014,15 @@ export const speakerRouter = router({
           // patches it directly, so without this an organizer of tenant A could
           // rewrite tenant B's speaker — or any other document type, since
           // `patch.set` does not check `_type`.
-          await requireSpeakerInCurrentOrg(input.id)
+          // A speaker shared with another organization: only the opt-outs may
+          // be recorded here. Any other key, even an unchanged value, needs
+          // exclusive standing; the form sends a locked profile's opt-outs
+          // only.
+          await requireSpeakerInCurrentOrg(input.id, {
+            requireExclusive: Object.keys(input.data).some(
+              (key) => key !== 'socialTagOptOut' && key !== 'talkPhotosOptOut',
+            ),
+          })
           // Only update if there's data to update
           if (Object.keys(input.data).length === 0) {
             const { speaker, err } = await getSpeaker(input.id)

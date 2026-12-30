@@ -1075,7 +1075,9 @@ describe('updateEmail needs EXCLUSIVE standing — it writes a login key (#742)'
       }),
     ).rejects.toMatchObject({
       code: 'BAD_REQUEST',
-      message: expect.stringContaining('also belongs to another organization'),
+      message: expect.stringContaining(
+        'also connected to another organization',
+      ),
     })
     expect(h.updateProfileEmail).not.toHaveBeenCalled()
     expect(h.writes).toEqual([])
@@ -1089,7 +1091,9 @@ describe('updateEmail needs EXCLUSIVE standing — it writes a login key (#742)'
       }),
     ).rejects.toMatchObject({
       code: 'BAD_REQUEST',
-      message: expect.stringContaining('also belongs to another organization'),
+      message: expect.stringContaining(
+        'also connected to another organization',
+      ),
     })
     expect(h.updateProfileEmail).not.toHaveBeenCalled()
     expect(h.writes).toEqual([])
@@ -1110,7 +1114,9 @@ describe('updateEmail needs EXCLUSIVE standing — it writes a login key (#742)'
       }),
     ).rejects.toMatchObject({
       code: 'BAD_REQUEST',
-      message: expect.stringContaining('also belongs to another organization'),
+      message: expect.stringContaining(
+        'also connected to another organization',
+      ),
     })
     expect(h.writes).toEqual([])
   })
@@ -1135,7 +1141,7 @@ describe('updateEmail needs EXCLUSIVE standing — it writes a login key (#742)'
 
     expect(refusal).not.toBeNull()
     expect(refusal!.message).not.toContain(
-      'also belongs to another organization',
+      'also connected to another organization',
     )
     expect(refusal!.code).toBe('NOT_FOUND')
     expect(h.writes).toEqual([])
@@ -1234,7 +1240,7 @@ describe('merge needs EXCLUSIVE standing on the SURVIVOR too (#742)', () => {
       ).rejects.toMatchObject({
         code: 'BAD_REQUEST',
         message: expect.stringContaining(
-          'also belongs to another organization',
+          'also connected to another organization',
         ),
       })
       expect(h.mergeSpeakers).not.toHaveBeenCalled()
@@ -1254,7 +1260,7 @@ describe('merge needs EXCLUSIVE standing on the SURVIVOR too (#742)', () => {
       ).rejects.toMatchObject({
         code: 'BAD_REQUEST',
         message: expect.stringContaining(
-          'also belongs to another organization',
+          'also connected to another organization',
         ),
       })
       expect(h.mergeSpeakers).not.toHaveBeenCalled()
