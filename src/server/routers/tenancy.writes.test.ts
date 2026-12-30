@@ -66,6 +66,11 @@ const h = vi.hoisted(() => ({
   createProposal: vi.fn(),
   deleteProposal: vi.fn(),
   syncParticipants: vi.fn(),
+  removeFromSpeakerAudiences: vi.fn(async () => []),
+}))
+
+vi.mock('@/lib/speaker/audience-erasure', () => ({
+  removeFromSpeakerAudiences: h.removeFromSpeakerAudiences,
 }))
 
 vi.mock('@/lib/conference/sanity', () => ({
@@ -80,6 +85,9 @@ vi.mock('@/lib/conference/sanity', () => ({
  */
 vi.mock('@/lib/sanity/client', () => {
   const fetch = async (query: string, params: Record<string, unknown> = {}) => {
+    if (query.endsWith('[0].email')) {
+      return h.docs.get(String(params.id))?.email ?? null
+    }
     // The ownership probe from `getDocumentTenant`.
     if (query.includes('"memberOrgIds"')) {
       h.probes++
@@ -646,6 +654,14 @@ describe('speaker admin mutations refuse a foreign id (#730)', () => {
       }),
     ).rejects.toMatchObject({ code: 'NOT_FOUND' })
     expect(h.mergeSpeakers).not.toHaveBeenCalled()
+  })
+
+  it('delete takes the speaker off this organization’s mailing lists (#2374)', async () => {
+    h.docs.get('speaker-A')!.email = 'a@example.com'
+    await speaker().admin.delete({ id: 'speaker-A' })
+    expect(h.removeFromSpeakerAudiences.mock.calls).toEqual([
+      [['a@example.com'], ORG_A],
+    ])
   })
 
   it('the caller’s OWN speaker still updates, merges and deletes', async () => {

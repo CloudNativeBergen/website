@@ -140,6 +140,7 @@ Adjust as needed; document exceptions.
 - Registration (name, email, ticket, check‑in): 12 months after event
 - Accounting/finance (invoices, reimbursements): 5 years (Norwegian law)
 - Marketing consent logs: duration of consent + 24 months inactive, then delete or re-permission
+- Speaker who unsubscribed from a conference's emails: the address stays in that conference's audience at Resend, marked as unsubscribed, until the person asks for erasure or the speaker is deleted. It is kept only so that they are not emailed again
 - Speaker program archive (talk title, abstract): indefinitely (archival/public interest)
 - Speaker name, bio and photo in that archive, including the profile snapshot stored on a talk: until the speaker is erased, then cleared ([decision 8](./AUTHORIZATION.md): name and photo stay only with the speaker's consent to archival, and no such consent is recorded today; [runbook](./SPEAKER_ERASURE_RUNBOOK.md) step 3e)
 - Raw video/photo assets: 12–24 months, then keep only mastered/publication versions needed for archive

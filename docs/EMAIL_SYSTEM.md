@@ -202,9 +202,13 @@ await syncConferenceAudience(conference, eligibleSpeakers)
 - When a talk stops being confirmed or is deleted its speakers are removed, and
   so is a speaker taken off a confirmed talk, except those with another
   confirmed talk at the conference. If that lookup fails nobody is
-  removed, and the sync before the next speaker broadcast corrects the list. A
-  contact who has unsubscribed is left in place. The sync keeps that opt-out for
-  as long as the speaker has a talk at the conference, in any status
+  removed, and the sync before the next speaker broadcast corrects the list
+- A speaker who has unsubscribed stays in that conference's audience, marked as
+  unsubscribed, also when they have no talk left there. Every removal reads the
+  contact again first and stops if they have unsubscribed or if the read fails.
+  Adding or syncing an address that is already there never changes its status.
+  Only an erasure, or deleting the speaker, takes the contact out
+  ([runbook](./SPEAKER_ERASURE_RUNBOOK.md))
 - Rate-limited operations for large audiences
 - Duplicate handling and cleanup
 
