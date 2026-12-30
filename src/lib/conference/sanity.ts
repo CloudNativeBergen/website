@@ -670,6 +670,12 @@ const MAX_WEEKLY_UPDATE_CONFERENCES = 50
  * domains are asked for that proof when the platform hosts leave it open. An
  * edition of a suspended organization is hidden the same way and reads as a
  * draft.
+ *
+ * While an edition goes live, Sanity can give it the organization's short
+ * address before the directory does. That host then answers for the previous
+ * edition, so an answer counts only if the directory's row does not name
+ * another one. Rows from before #2207 can be missing from that read: such an
+ * answer is `unproven`, and gives way to a host that says draft or fails.
  */
 export async function readDraftState(
   conference: Conference,
@@ -677,30 +683,50 @@ export async function readDraftState(
   const orgId = conference.organization?._ref
   if (!orgId) return 'unknown'
   const hosts = (conference.domains ?? []).map(normalizeDomain)
-  const ask = (host: string) => readHostDraftState(host, orgId)
+  const ask = async (list: string[]) =>
+    (
+      await Promise.all(
+        list.map((host) => readHostDraftState(host, orgId, conference._id)),
+      )
+    ).filter((state) => state !== 'other-edition')
 
-  const states = await Promise.all(
-    hosts.filter((h) => isPlatformZoneHost(h)).map(ask),
-  )
+  const states = await ask(hosts.filter((h) => isPlatformZoneHost(h)))
   if (states.includes('not-draft')) return 'not-draft'
   if (states.includes('draft'))
-    return states.includes('unknown') ? 'unknown' : 'draft'
-  const custom = await Promise.all(
-    hosts.filter((h) => !isPlatformZoneHost(h) && !h.includes('*')).map(ask),
+    return states.every((state) => state === 'draft') ? 'draft' : 'unknown'
+  const open = states.includes('unknown')
+  if (states.length > 0 && !open) return 'not-draft'
+  const custom = await ask(
+    hosts.filter((h) => !isPlatformZoneHost(h) && !h.includes('*')),
   )
-  return custom.includes('not-draft') ? 'not-draft' : 'unknown'
+  return custom.includes('not-draft') || (!open && custom.includes('unproven'))
+    ? 'not-draft'
+    : 'unknown'
 }
 
 async function readHostDraftState(
   host: string,
   orgId: string,
-): Promise<'draft' | 'not-draft' | 'unknown'> {
+  conferenceId: string,
+): Promise<'draft' | 'not-draft' | 'unproven' | 'other-edition' | 'unknown'> {
   try {
     const data = await readKonfApi<{
       conferenceLifecycle?: string | null
       memberAuthority?: { orgId: string } | null
     }>(host, '{ conferenceLifecycle memberAuthority { orgId } }')
-    if (data.conferenceLifecycle) return 'not-draft'
+    if (data.conferenceLifecycle) {
+      // Its own read: the gateway refuses it on a hidden host.
+      const { siteDomainRecords } = await readKonfApi<{
+        siteDomainRecords: { conferenceId: string }[] | null
+      }>(
+        host,
+        'query($h: String) { siteDomainRecords(hostname: $h) { conferenceId } }',
+        { h: host },
+      )
+      const holder = siteDomainRecords?.[0]?.conferenceId
+      if (!holder) return 'unproven'
+      return holder === conferenceId ? 'not-draft' : 'other-edition'
+    }
     return data.conferenceLifecycle === null &&
       data.memberAuthority?.orgId === orgId
       ? 'draft'

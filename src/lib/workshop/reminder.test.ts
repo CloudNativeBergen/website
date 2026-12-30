@@ -30,6 +30,8 @@ vi.mock('next/cache', () => ({ cacheLife: vi.fn(), cacheTag: vi.fn() }))
 type Lifecycle = {
   conferenceLifecycle: string | null
   memberAuthority: { orgId: string } | null
+  /** The edition that holds the host in the directory. */
+  siteDomainRecords?: { conferenceId: string }[]
 }
 const askDirectory = vi.fn<(host: string) => Promise<Lifecycle>>()
 vi.mock('@/lib/konf-api/program', async (orig) => ({
@@ -226,6 +228,7 @@ beforeEach(() => {
   askDirectory.mockReset().mockResolvedValue({
     conferenceLifecycle: 'live',
     memberAuthority: { orgId: 'org-1' },
+    siteDomainRecords: [{ conferenceId: 'conference-1' }],
   })
   workshopPortalUrl.mockResolvedValue(PORTAL)
   signups.mockResolvedValue([])
@@ -246,7 +249,16 @@ describe('sendWorkshopReminder — drafts (#2325)', () => {
     conferenceLifecycle: null,
     memberAuthority: { orgId: 'org-1' },
   }
-  const LIVE: Lifecycle = { ...HIDDEN, conferenceLifecycle: 'live' }
+  const held = (conferenceId: string): Lifecycle => ({
+    ...HIDDEN,
+    conferenceLifecycle: 'live',
+    siteDomainRecords: [{ conferenceId }],
+  })
+  const LIVE = held('conference-1')
+  const PREVIOUS = held('conference-0')
+  /** A row from before #2207 is not in the read. */
+  const NO_ROW: Lifecycle = { ...LIVE, siteDomainRecords: [] }
+  const ALIAS = 'acme.konf.run'
   const PLATFORM = 'acme-2027.konf.run'
   const CUSTOM = '2027.example.org'
   const on = (...domains: string[]) =>
@@ -287,6 +299,31 @@ describe('sendWorkshopReminder — drafts (#2325)', () => {
     // Hidden there may just mean unverified, so it proves nothing.
     ['only a custom domain is hidden', [CUSTOM], { [CUSTOM]: HIDDEN }],
     ['there is no host', [], {}],
+    [
+      'only the previous edition answers, on the short address',
+      [PLATFORM, ALIAS],
+      { [PLATFORM]: new Error('timeout'), [ALIAS]: PREVIOUS },
+    ],
+    [
+      'only the previous edition answers, on a custom domain',
+      [CUSTOM],
+      { [CUSTOM]: PREVIOUS },
+    ],
+    [
+      'one host is hidden and the directory cannot say whose the other is',
+      [PLATFORM, ALIAS],
+      { [PLATFORM]: HIDDEN, [ALIAS]: NO_ROW },
+    ],
+    [
+      'one host fails and the directory cannot say whose the other is',
+      [PLATFORM, ALIAS],
+      { [PLATFORM]: new Error('timeout'), [ALIAS]: NO_ROW },
+    ],
+    [
+      'the platform host fails and the directory cannot say whose the custom domain is',
+      [PLATFORM, CUSTOM],
+      { [PLATFORM]: new Error('timeout'), [CUSTOM]: NO_ROW },
+    ],
   ])('sends nothing when %s', async (_, domains, answers) => {
     answer(answers)
     await expect(remind(on(...domains))).resolves.toEqual({
@@ -311,7 +348,17 @@ describe('sendWorkshopReminder — drafts (#2325)', () => {
     [
       'a cancelled state, which is not a draft',
       [PLATFORM],
-      { [PLATFORM]: { ...HIDDEN, conferenceLifecycle: 'cancelled' } },
+      { [PLATFORM]: { ...LIVE, conferenceLifecycle: 'cancelled' } },
+    ],
+    [
+      'a platform host whose row is not in the read',
+      [PLATFORM],
+      { [PLATFORM]: NO_ROW },
+    ],
+    [
+      'a custom domain whose row is not in the read',
+      [CUSTOM],
+      { [CUSTOM]: NO_ROW },
     ],
   ])('still mails a live edition known by %s', async (_, domains, answers) => {
     answer(answers)
@@ -320,6 +367,14 @@ describe('sendWorkshopReminder — drafts (#2325)', () => {
       sent: 2,
     })
     expect(recipients()).toEqual(['ada@example.org', 'grace@example.org'])
+  })
+
+  it('a draft given the short address before the directory moved it is still a draft', async () => {
+    answer({ [PLATFORM]: HIDDEN, [ALIAS]: PREVIOUS })
+    await expect(remind(on(PLATFORM, ALIAS))).resolves.toEqual({
+      kind: 'draft',
+    })
+    nothingHappened()
   })
 
   it('a custom domain never overrules a platform host that says draft', async () => {
