@@ -214,6 +214,13 @@ export const RegistrationClosed: Story = {
   args: { disabledReason: 'Workshop registration has closed.' },
 }
 
+/** A draft edition sends nothing, so the button says what to do instead. */
+export const Draft: Story = {
+  args: {
+    disabledReason: 'This edition is a draft. Take it live to send reminders.',
+  },
+}
+
 /**
  * The request never finished (a timeout, a dropped connection): some emails
  * may have gone, so it must not say "Nothing was sent".
