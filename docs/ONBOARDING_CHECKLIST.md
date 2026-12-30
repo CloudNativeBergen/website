@@ -92,11 +92,8 @@ confirm the response's `challenges[]` contains `<slug>.konf.run` and
 `<slug>-<year>.konf.run`.
 
 **If it did not work:** you get the 500 above. Retrying will not help. Vercel
-does not apply a changed variable to a running deployment, and redeploying a
-commit that is already live does not build: `scripts/vercel-ignore.sh` finds no
-changed files and Vercel cancels it. Set the variable **before you merge a
-change that builds the site** (the script lists the paths that do not count,
-such as `docs/` and `services/`), and try again when that build is live.
+does not apply a changed variable to a running deployment. Set the variable,
+redeploy the live production deployment, and try again when that build is live.
 
 ### 0.3 Platform mail identity — **[OPERATOR]**
 
