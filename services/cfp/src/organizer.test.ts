@@ -486,6 +486,7 @@ describe('proposal', () => {
     dataset.push(
       talk('drafts.t_1', 'conf_a'),
       talk('versions.r1.t_1', 'conf_a'),
+      { ...talk('sched_1', 'conf_a'), _type: 'schedule' },
     )
     const missing = await gql(ONE, organizer(), { id: 'nope' })
     expect(code(missing)).toEqual(['NOT_FOUND'])
@@ -493,7 +494,7 @@ describe('proposal', () => {
       't_b', // another organization
       'drafts.t_1',
       'versions.r1.t_1',
-      'sp_1', // not a talk
+      'sched_1', // of the conference, but not a talk
       '',
       '"] | *[',
     ])
