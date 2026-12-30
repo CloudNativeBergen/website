@@ -19,11 +19,13 @@ vi.mock('@/lib/sanity/client', () => ({
     getDocument: vi.fn(async () => ({ _id: 'p1', _type: 'talk' })),
     patch: vi.fn(() => ({ set: vi.fn(() => ({ commit: vi.fn() })) })),
     delete: vi.fn(),
+    transaction: vi.fn(),
   },
   // OWNERSHIP PROBE (#730): the admin proposal mutations now resolve the
   // target's tenant first. Report it as a `talk` of this org; the cross-tenant
   // REFUSALS live in `src/server/routers/tenancy.writes.test.ts`.
   clientReadUncached: {
+    getDocument: vi.fn(),
     fetch: vi.fn(
       async (query: string, params: Record<string, unknown> = {}) => {
         if (query.includes('"memberOrgIds"')) {
@@ -968,10 +970,10 @@ describe('proposal router', () => {
           ])
           const { clientWrite, clientReadUncached } =
             (await import('@/lib/sanity/client')) as any
-          clientReadUncached.getDocument = vi.fn(async (id: string) =>
-            stored.get(id),
+          clientReadUncached.getDocument.mockImplementation(
+            async (id: string) => stored.get(id),
           )
-          clientWrite.transaction = () => {
+          clientWrite.transaction.mockImplementation(() => {
             let doc: { _id: string }
             const transaction = {
               create: (created: { _id: string }) => {
@@ -986,7 +988,7 @@ describe('proposal router', () => {
               },
             }
             return transaction
-          }
+          })
           const real = await vi.importActual<
             typeof import('@/lib/messaging/sanity')
           >('@/lib/messaging/sanity')
