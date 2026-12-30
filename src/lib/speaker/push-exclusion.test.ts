@@ -145,13 +145,19 @@ function closingBrace(source: string, open: number): number {
   return source.length
 }
 
-/** True when the block spreads the whole document at its own top level. */
+/**
+ * True when the block spreads the whole document at its own top level. A
+ * conditional `cond => { ... }` spreads the same document, so it counts.
+ */
 function hasTopLevelSpread(block: string): boolean {
+  const levels: number[] = []
   let depth = 0
   for (let i = 0; i < block.length; i++) {
     const char = block[i]
-    if (char === '{') depth++
-    else if (char === '}') depth--
+    if (char === '{') {
+      levels.push(/=>\s*$/.test(block.slice(0, i)) ? 0 : 1)
+      depth += levels.at(-1)!
+    } else if (char === '}') depth -= levels.pop() ?? 0
     else if (depth === 1 && block.startsWith('...', i)) {
       if (
         /[\s{,]/.test(block[i - 1] ?? '') &&

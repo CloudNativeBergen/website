@@ -981,6 +981,12 @@ function proposalConferenceId(conference: unknown): string | undefined {
   return c?._ref ?? c?._id
 }
 
+/** What the attachment panels use of a talk after a change. */
+const attachmentsOf = ({ _id, attachments }: ProposalExisting) => ({
+  _id,
+  attachments,
+})
+
 export const proposalRouter = router({
   // Get proposal by ID
   getById: organizerProcedure
@@ -1248,7 +1254,7 @@ export const proposalRouter = router({
         }
 
         if (Object.keys(input.data).length === 0) {
-          return existing
+          return { _id: existing._id }
         }
 
         // Block speakers from mutating schedule-critical fields after acceptance
@@ -1364,7 +1370,7 @@ export const proposalRouter = router({
         }
 
         expirePublicTalkReads(proposal, existing.status === Status.confirmed)
-        return proposal
+        return { _id: proposal._id }
       } catch (error) {
         if (error instanceof TRPCError) throw error
 
@@ -3169,7 +3175,7 @@ export const proposalRouter = router({
 
         if (isDuplicate) {
           // File already attached - return existing proposal without error
-          return { proposal, asset }
+          return { proposal: attachmentsOf(proposal), asset }
         }
 
         const newAttachment: Attachment = {
@@ -3213,7 +3219,7 @@ export const proposalRouter = router({
           })
         }
 
-        return { proposal: updated, asset }
+        return { proposal: attachmentsOf(updated), asset }
       } catch (error) {
         if (error instanceof TRPCError) throw error
 
@@ -3304,7 +3310,7 @@ export const proposalRouter = router({
           })
         }
 
-        return updated
+        return attachmentsOf(updated)
       } catch (error) {
         if (error instanceof TRPCError) throw error
 
@@ -3382,7 +3388,7 @@ export const proposalRouter = router({
           },
         )
 
-        return updated
+        return attachmentsOf(updated)
       } catch (error) {
         if (error instanceof TRPCError) throw error
 
