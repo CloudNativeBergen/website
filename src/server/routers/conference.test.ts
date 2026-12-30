@@ -236,7 +236,7 @@ beforeEach(() => {
       // is checked against the EFFECTIVE binding, not just the fields sent.
       if (
         query.includes(
-          '{ ticketingProvider, checkinEventId, titoAccountSlug, titoEventSlug',
+          '{ ticketingProvider, checkinEventId, titoAccountSlug, titoEventSlug, checkinCustomerId }',
         )
       ) {
         return ticketingByConference[CONFERENCE_ID] ?? null
