@@ -5,13 +5,19 @@ vi.mock('cloudflare:workers', () => ({ WorkerEntrypoint: class {} }))
 // The auth handler is not under test here; stub it to see what reaches it.
 vi.mock('./handoff', () => ({ handoff: () => new Response('handoff') }))
 const syncMembers = vi.fn(async () => 'synced')
+const syncSpeakers = vi.fn(async () => 'copied')
 const isIdentitySource = vi.fn(async (org: string) => org === 'org_s')
 const identityRoleSource = vi.fn(async (org: string) =>
   org === 'org_s' ? true : null,
 )
 vi.mock('./data', () => ({
   createAuth: () => ({ handler: () => new Response('auth') }),
-  createData: () => ({ syncMembers, isIdentitySource, identityRoleSource }),
+  createData: () => ({
+    syncMembers,
+    syncSpeakers,
+    isIdentitySource,
+    identityRoleSource,
+  }),
 }))
 
 const recordOperatorWrite = vi.fn(async () => undefined)
@@ -100,6 +106,11 @@ describe('membership sync RPC (#1907)', () => {
     expect(await rpc.syncMembers()).toBe('synced')
     expect(syncMembers).toHaveBeenCalledTimes(1)
     expect('syncMembers' in Membership.prototype).toBe(false)
+  })
+  it('Organizations.syncSpeakers runs the speaker copy (#2022); the gateway entrypoint has none', async () => {
+    const rpc = new Organizations({} as never, {} as never)
+    expect(await rpc.syncSpeakers()).toBe('copied')
+    expect('syncSpeakers' in Membership.prototype).toBe(false)
   })
   it('Organizations.audit records tenant-directory operator writes (#2129)', async () => {
     const rpc = new Organizations({} as never, {} as never)

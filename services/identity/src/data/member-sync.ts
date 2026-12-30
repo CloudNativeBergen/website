@@ -45,7 +45,7 @@ const SPEAKERS = `*[_type == "speaker" && _id in $ids && !(_id in path("drafts.*
 const INSERT =
   'INSERT INTO member (id, organizationId, userId, role) SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM member_source WHERE organizationId = ?2) AND EXISTS (SELECT 1 FROM user WHERE id = ?3) ON CONFLICT DO NOTHING'
 
-const log = (level: 'log' | 'warn' | 'error', event: string, f = {}) =>
+export const log = (level: 'log' | 'warn' | 'error', event: string, f = {}) =>
   console[level](JSON.stringify({ event, ...f }))
 
 /** Deterministic id, the same scheme as #1909: re-runs hit ON CONFLICT. */
@@ -60,7 +60,12 @@ export async function memberId(orgId: string, userId: string) {
   return `mem-bf-${hex.slice(0, 24)}`
 }
 
-async function groq<T>(env: SyncEnv, query: string, params = {}): Promise<T> {
+export async function groq<T>(
+  env: SyncEnv,
+  query: string,
+  params = {},
+  signal?: AbortSignal,
+): Promise<T> {
   const res = await fetch(
     `https://${env.SANITY_PROJECT_ID}.api.sanity.io/v2023-05-03/data/query/${env.SANITY_DATASET}`,
     {
@@ -70,6 +75,7 @@ async function groq<T>(env: SyncEnv, query: string, params = {}): Promise<T> {
         'content-type': 'application/json',
       },
       body: JSON.stringify({ query, params }),
+      signal,
     },
   )
   if (!res.ok) throw new Error(`sanity ${res.status}`)
