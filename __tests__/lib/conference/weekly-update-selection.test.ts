@@ -206,3 +206,127 @@ describe('getConferencesForWeeklyUpdate — D1 merge', () => {
     expect(warnSpy).toHaveBeenCalled()
   })
 })
+
+describe('getConferencesForWeeklyUpdate — drafts (#2332)', () => {
+  type Answer = {
+    conferenceLifecycle?: string | null
+    memberAuthority?: { orgId: string } | null
+  }
+  const ORG = { _ref: 'org-acme' }
+  const HIDDEN: Answer = {
+    conferenceLifecycle: null,
+    memberAuthority: { orgId: 'org-acme' },
+  }
+  const edition = (id: string, ...domains: string[]) => ({
+    _id: id,
+    title: id,
+    organization: ORG,
+    endDate: '2999-01-01',
+    domains,
+  })
+
+  let answers: Record<string, Answer | Error>
+  let warnSpy: ReturnType<typeof vi.spyOn>
+  let logSpy: ReturnType<typeof vi.spyOn>
+  let asked: string[]
+
+  beforeEach(() => {
+    vi.stubEnv('KONF_API_URL', 'https://api.example.com')
+    vi.stubEnv('PLATFORM_DOMAIN_SUFFIX', 'konf.run')
+    warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    answers = {}
+    asked = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const host = new URL(new Headers(init.headers).get('origin')!).host
+        asked.push(host)
+        const answer = answers[host]
+        if (answer instanceof Error) throw answer
+        return new Response(JSON.stringify({ data: answer }))
+      }),
+    )
+  })
+
+  const selected = async (...rows: ReturnType<typeof edition>[]) => {
+    liveFetch.mockResolvedValue(rows)
+    return (await getConferencesForWeeklyUpdate()).map((c) => c._id)
+  }
+
+  it('skips a draft, says so, and keeps the live edition', async () => {
+    answers = {
+      'acme-2027.konf.run': HIDDEN,
+      'acme-2026.konf.run': { ...HIDDEN, conferenceLifecycle: 'live' },
+    }
+    expect(
+      await selected(
+        edition('c-live', 'acme-2026.konf.run'),
+        edition('c-draft', 'acme-2027.konf.run'),
+      ),
+    ).toEqual(['c-live'])
+    expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('c-draft'))
+    expect(warnSpy).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, Answer | Error]>([
+    ['the read fails', new Error('timeout')],
+    [
+      'the directory does not know the host',
+      { conferenceLifecycle: null, memberAuthority: null },
+    ],
+    [
+      'the host belongs to another organization',
+      { conferenceLifecycle: null, memberAuthority: { orgId: 'org-other' } },
+    ],
+    ['the answer has no lifecycle', { memberAuthority: { orgId: 'org-acme' } }],
+  ])('keeps the edition and warns when %s', async (_, answer) => {
+    answers = {
+      'acme-2026.konf.run': answer,
+      'acme-2027.konf.run': HIDDEN,
+    }
+    expect(
+      await selected(
+        edition('c-unknown', 'acme-2026.konf.run'),
+        edition('c-draft', 'acme-2027.konf.run'),
+      ),
+    ).toEqual(['c-unknown'])
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/cannot tell whether .*c-unknown/),
+    )
+  })
+
+  it('keeps an edition when one of its hosts answers a lifecycle', async () => {
+    answers = {
+      'acme.konf.run': HIDDEN,
+      'acme-2026.konf.run': { ...HIDDEN, conferenceLifecycle: 'live' },
+    }
+    expect(
+      await selected(edition('c-live', 'acme.konf.run', 'acme-2026.konf.run')),
+    ).toEqual(['c-live'])
+  })
+
+  it('keeps and warns when only one of two hosts reads as hidden', async () => {
+    answers = {
+      'acme.konf.run': HIDDEN,
+      'acme-2026.konf.run': new Error('timeout'),
+    }
+    expect(
+      await selected(edition('c-any', 'acme.konf.run', 'acme-2026.konf.run')),
+    ).toEqual(['c-any'])
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/cannot tell whether .*c-any/),
+    )
+  })
+
+  it('never judges by a custom domain, which may just be unverified', async () => {
+    answers = { 'acme.example.com': HIDDEN }
+    expect(await selected(edition('c-live', 'acme.example.com'))).toEqual([
+      'c-live',
+    ])
+    expect(asked).toEqual([])
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/cannot tell whether .*c-live/),
+    )
+  })
+})

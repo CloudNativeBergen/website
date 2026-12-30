@@ -152,6 +152,7 @@ import {
   conferenceRouter,
   createEditionFromSource,
   EDITION_HOST_UNAVAILABLE,
+  PLATFORM_DOMAINS_UNCHECKED,
 } from './conference'
 import { DOMAIN_ALREADY_CLAIMED } from '@/lib/conference/domains'
 
@@ -264,6 +265,25 @@ describe('createEdition — domain global uniqueness', () => {
     )
     expect(createSpy).not.toHaveBeenCalled()
     expect(commitMock).not.toHaveBeenCalled()
+  })
+
+  it('refuses with a plain message when the platform zone check fails', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    findUnallocatedPlatformDomainsMock.mockRejectedValueOnce(
+      new Error('siteDomainRecords: HTTP 503'),
+    )
+    const err = await makeCaller({ isOrganizer: true })
+      .createEdition(input({ domains: ['2027.konf.run'] }))
+      .catch((e) => e)
+    expect(err.code).toBe('SERVICE_UNAVAILABLE')
+    expect(err.message).toBe(PLATFORM_DOMAINS_UNCHECKED)
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('platform domain check failed'),
+      expect.objectContaining({ message: 'siteDomainRecords: HTTP 503' }),
+    )
+    expect(createSpy).not.toHaveBeenCalled()
+    expect(commitMock).not.toHaveBeenCalled()
+    errorSpy.mockRestore()
   })
 
   it('accepts a domain not claimed by anyone', async () => {

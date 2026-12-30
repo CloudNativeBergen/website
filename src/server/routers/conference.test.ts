@@ -157,7 +157,7 @@ vi.mock('@/lib/teams', () => ({
 }))
 
 import { revalidateTag } from 'next/cache'
-import { conferenceRouter } from './conference'
+import { conferenceRouter, PLATFORM_DOMAINS_UNCHECKED } from './conference'
 import { DOMAIN_ALREADY_CLAIMED } from '@/lib/conference/domains'
 
 const revalidateTagMock = revalidateTag as unknown as ReturnType<typeof vi.fn>
@@ -798,6 +798,7 @@ describe('conference router — domains (safeguarded)', () => {
   })
 
   it('writes nothing when the allocation cannot be read', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     findUnallocatedPlatformDomainsMock.mockRejectedValueOnce(
       new Error('siteDomainRecords: HTTP 503'),
     )
@@ -805,7 +806,15 @@ describe('conference router — domains (safeguarded)', () => {
       makeCaller({ isOrganizer: true }).updateDomains({
         domains: [CURRENT, 'kubeday.konf.run'],
       }),
-    ).rejects.toMatchObject({ code: 'INTERNAL_SERVER_ERROR' })
+    ).rejects.toMatchObject({
+      code: 'SERVICE_UNAVAILABLE',
+      message: PLATFORM_DOMAINS_UNCHECKED,
+    })
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining(CONFERENCE_ID),
+      expect.objectContaining({ message: 'siteDomainRecords: HTTP 503' }),
+    )
+    errorSpy.mockRestore()
     expect(commitMock).not.toHaveBeenCalled()
     expect(syncDomainVerificationsMock).not.toHaveBeenCalled()
   })

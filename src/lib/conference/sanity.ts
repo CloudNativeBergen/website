@@ -35,7 +35,12 @@ const SLACK_CHANNEL_FIELDS = [
   'speakerSlackChannel',
 ] as const
 import { EXPANDED_SECTIONS_KEY } from './sections'
-import { apiHost, fetchApiSchedules } from '@/lib/konf-api/program'
+import {
+  apiHost,
+  fetchApiSchedules,
+  read as readKonfApi,
+} from '@/lib/konf-api/program'
+import { isPlatformZoneHost } from '@/lib/domain-verification/platform'
 
 /**
  * THE cached conference read.
@@ -653,6 +658,52 @@ async function readConference(
 const MAX_WEEKLY_UPDATE_CONFERENCES = 50
 
 /**
+ * Whether the directory says this edition is a draft, or `unknown`.
+ *
+ * Only tenant-directory knows the lifecycle, and to the site's cron it answers
+ * null for a draft, as for a host it does not know. `memberAuthority` tells the
+ * two apart: it names the organization of a registered host, hidden or not.
+ *
+ * Only platform hosts are asked. The platform registers them as verified, while
+ * an unverified custom domain is hidden on a live edition too. One host that
+ * answers a lifecycle is proof that the edition is not a draft. An edition of a
+ * suspended organization is hidden the same way and reads as a draft.
+ */
+async function readDraftState(
+  conference: Conference,
+): Promise<'draft' | 'not-draft' | 'unknown'> {
+  const orgId = conference.organization?._ref
+  const hosts = (conference.domains ?? [])
+    .map(normalizeDomain)
+    .filter((host) => isPlatformZoneHost(host))
+  if (!orgId || hosts.length === 0) return 'unknown'
+
+  const states = await Promise.all(
+    hosts.map(async (host) => {
+      try {
+        const data = await readKonfApi<{
+          conferenceLifecycle?: string | null
+          memberAuthority?: { orgId: string } | null
+        }>(host, '{ conferenceLifecycle memberAuthority { orgId } }')
+        if (data.conferenceLifecycle) return 'not-draft'
+        return data.conferenceLifecycle === null &&
+          data.memberAuthority?.orgId === orgId
+          ? 'draft'
+          : 'unknown'
+      } catch (error) {
+        console.warn(
+          `[weekly-update] lifecycle read failed for ${host}:`,
+          (error as Error).message,
+        )
+        return 'unknown'
+      }
+    }),
+  )
+  if (states.includes('not-draft')) return 'not-draft'
+  return states.includes('unknown') ? 'unknown' : 'draft'
+}
+
+/**
  * Load EVERY conference that qualifies for the weekly Slack update, independent
  * of the request Host, up to {@link MAX_WEEKLY_UPDATE_CONFERENCES}.
  *
@@ -664,8 +715,11 @@ const MAX_WEEKLY_UPDATE_CONFERENCES = 50
  * QUALIFYING SET: a conference is included when it has a `salesNotificationChannel`
  * configured (the weekly update has nowhere to post without one) AND it has not
  * yet ended (`isConferenceOver` — the same "over" rule the single-conference path
- * used to skip finished editions). Ordered by `startDate` for stable, readable
- * cron logs. Fetched uncached so the cron always sees current configuration.
+ * used to skip finished editions) AND the directory does not say it is a draft: a
+ * new edition copies the previous one's channels, so it would post there. When
+ * the draft state is unknown the conference is kept and a warning is logged, so an
+ * edition the directory has as live never loses its report. Ordered by `startDate` for stable,
+ * readable cron logs. Fetched uncached so the cron always sees current configuration.
  *
  * The projection is the full conference document (`...`): `organizers` stays as
  * references, whose length is all the status summary needs for the organizer
@@ -713,7 +767,18 @@ export async function getConferencesForWeeklyUpdate(): Promise<Conference[]> {
     ticketSetup: true,
   })
 
-  return merged.filter((conference) => !isConferenceOver(conference))
+  const active = merged.filter((conference) => !isConferenceOver(conference))
+  const states = await Promise.all(active.map(readDraftState))
+  return active.filter((conference, i) => {
+    const label = `${conference.title} (${conference._id})`
+    if (states[i] === 'draft')
+      console.log(`[weekly-update] skipping ${label}: the edition is a draft`)
+    if (states[i] === 'unknown')
+      console.warn(
+        `[weekly-update] cannot tell whether ${label} is a draft; sending its update`,
+      )
+    return states[i] !== 'draft'
+  })
 }
 
 /**

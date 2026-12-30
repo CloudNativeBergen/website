@@ -40,6 +40,9 @@ async function main() {
     `orgs ${b.orgs.length}, conferences ${b.conferences.length}, domains ${b.domains.length}, anomalies ${b.anomalies.length}`,
   )
   for (const a of b.anomalies) console.log(`  ${a}`)
+  console.log(
+    'note: an edition D1 does not know is registered as a draft, also if it is live today; read docs/EDITION_LIFECYCLE.md, "An edition D1 does not know", before you apply this',
+  )
   if (args.includes('--dry-run')) return
 
   const i = args.indexOf('--out')

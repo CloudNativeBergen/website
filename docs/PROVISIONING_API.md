@@ -183,7 +183,8 @@ tenant-directory validates the input, checks `copyFrom` against its own
 `conferences` row (`COPY_FROM_NOT_IN_ORG` for another org's edition or an
 unknown id, `COPY_FROM_NOT_REGISTERED` for the org's own edition that is in
 Sanity but not in D1; an operator registers it with
-`services/tenant-directory/scripts/backfill.ts`, nothing does so by itself) and a custom `domain` against its `domains` table, then calls
+`services/tenant-directory/scripts/backfill.ts`, as a draft
+unless Sanity says it is cancelled or archived; nothing does so by itself) and a custom `domain` against its `domains` table, then calls
 `POST /api/provisioning/service/conferences` under the same body-bound
 assertion, `SITE_URL` allowlist and keys as `createOrganization`. The site
 re-checks that `copyFrom` belongs to `orgId`, and runs the new-edition wizard's
