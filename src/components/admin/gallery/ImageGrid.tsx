@@ -6,9 +6,11 @@ import {
   TrashIcon,
   StarIcon,
   CheckIcon,
+  ArrowDownTrayIcon,
 } from '@heroicons/react/24/outline'
 import { StarIcon as StarIconSolid } from '@heroicons/react/24/solid'
 import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
+import { downloadHref } from '@/lib/gallery/download'
 import { ConfirmationModal } from '../ConfirmationModal'
 import { sanityImage } from '@/lib/sanity/client'
 import { AdminButton } from '@/components/admin/AdminButton'
@@ -45,7 +47,8 @@ interface ImageGridProps {
   onBulkFeature?: (ids: string[], featured: boolean) => void
   /**
    * Browsing a PREVIOUS edition (#1191): pictures are shown, never selected,
-   * edited, featured or deleted from here — metadata belongs to that edition.
+   * edited, featured or deleted from here, only downloaded — metadata belongs
+   * to that edition.
    */
   readOnly?: boolean
 }
@@ -327,7 +330,7 @@ export function ImageGrid({
                   : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100'
               }`}
             >
-              <div className="text-sm text-white">
+              <div className="pr-9 text-sm text-white">
                 <p className="font-medium">{image.photographer}</p>
                 <p className="text-xs opacity-90">{image.location}</p>
                 <p className="text-xs opacity-90">
@@ -340,6 +343,22 @@ export function ImageGrid({
                 )}
               </div>
             </div>
+
+            {downloadHref(image) && (
+              <a
+                href={downloadHref(image)}
+                download
+                className={`absolute right-2 bottom-2 z-10 rounded-full bg-white p-2 text-gray-700 shadow-lg transition-opacity hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700 ${
+                  hoveredImage === image._id
+                    ? 'opacity-100'
+                    : 'opacity-0 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
+                }`}
+                title="Download full-size photo"
+                aria-label={`Download full-size photo: ${image.imageAlt || 'image'}`}
+              >
+                <ArrowDownTrayIcon className="size-5" aria-hidden="true" />
+              </a>
+            )}
 
             {!readOnly && (
               <div
