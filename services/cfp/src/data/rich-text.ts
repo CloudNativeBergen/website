@@ -101,9 +101,6 @@ export const canonical = (v: unknown): string =>
 // shortcut: past this many cells the changed middle is not aligned (it is
 // rewritten plain); use a linear-space diff if abstracts ever grow that long.
 const MAX_CELLS = 250_000
-// shortcut: a larger stored description (as JSON) is replaced by plain
-// paragraphs, not merged; raise it if real abstracts ever come near.
-const MAX_STORED = 50_000
 
 /**
  * Index pairs, in order: as many equal ones (score 1) as possible, then the
@@ -240,10 +237,9 @@ const similarity = (a: string, b: string, wa: Set<string>, wb: Set<string>) => {
  * not change keeps its block as stored; an edited one keeps its style, list
  * and the marks outside the edit; a new one is a plain paragraph. Blocks the
  * plain text does not show (empty ones, images) stay where they are. The
- * caller caps `text`; `MAX_STORED` caps the other side of the work.
+ * caller caps the size of both.
  */
 export function mergeText(stored: Blocks, text: string): Blocks {
-  if (JSON.stringify(stored).length > MAX_STORED) return toBlocks(text)
   const next = paragraphs(text)
   let before = 0
   // A stored block can hold blank lines, which the client sees as several

@@ -340,7 +340,6 @@ export function validateFields(
   }
   for (const k of ['title', 'outline', 'prerequisites'] as const)
     if ((p[k]?.length ?? 0) > 2000) bad(`${k} is too long`)
-  if ((p.abstract?.length ?? 0) > 10000) bad('Description is too long')
 }
 
 // ---- Portable Text ---------------------------------------------------------
@@ -352,17 +351,21 @@ const LISTS = new Set(['bullet', 'number'])
 const DECORATORS = new Set(['strong', 'em', 'underline'])
 const MAX_BLOCKS = 200
 const MAX_JSON = 50_000
+const MAX_TEXT = 10_000
+/** Only a changed text is measured: the site and Studio store longer ones. */
+const checkLength = (text: string | null) => {
+  if ((text?.length ?? 0) > MAX_TEXT)
+    no('BAD_USER_INPUT', 'Description is too long')
+}
 const isObj = (v: unknown): v is Row =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 const keyOf = (v: unknown) =>
   typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : key()
 
-/** What can be refused without the stored blocks: shape, size and link hrefs. */
+/** What can be refused without the stored blocks: shape and link hrefs. */
 function checkBlocks(v: unknown): Blocks {
   const bad = (m: string) => no('BAD_USER_INPUT', `Description: ${m}`)
   if (!Array.isArray(v)) return bad('must be a list of blocks')
-  if (v.length > MAX_BLOCKS) bad('too many blocks')
-  if (JSON.stringify(v).length > MAX_JSON) bad('too large')
   if (!v.every(isObj)) bad('only text blocks')
   // A block that reading would alter was never served, so it is not stored.
   if (readBlocks(v)!.some((b, i) => b !== v[i]))
@@ -373,17 +376,26 @@ function checkBlocks(v: unknown): Blocks {
 /**
  * Validates Portable Text from a caller and rebuilds it from allowed parts
  * only: unknown keys are dropped, an unknown block type, style, list, mark
- * or link scheme is refused. Text length is capped by the abstract rule.
- * A block equal to one in `stored` is kept as it is: the site and Studio can
- * store styles this refuses, and sending those back is not a change.
+ * or link scheme is refused, and so is one that is too large.
+ * A block equal to one the API served (`cur`) is no change, so what is stored
+ * stays: also a style this refuses, or a link address that was not served.
  */
-export function toPortableText(v: unknown, stored: Blocks = []): Blocks {
+function toPortableText(v: unknown, cur?: StoredText): Blocks {
   const bad = (m: string) => no('BAD_USER_INPUT', `Description: ${m}`)
-  const kept = new Map(stored.map((b) => [canonical(b), b]))
+  const sent = checkBlocks(v)
+  if (sent.length > MAX_BLOCKS) bad('too many blocks')
+  if (JSON.stringify(sent).length > MAX_JSON) bad('too large')
+  // A list each: blocks that differ only in a link not served look the same.
+  const kept = new Map<string, Blocks>()
+  cur?.description?.forEach((b, i) => {
+    const k = canonical(b)
+    kept.set(k, [...(kept.get(k) ?? []), cur.storedBlocks[i]])
+  })
   const used = new Set<unknown>()
-  const blocks = checkBlocks(v).map((b) => {
+  const blocks = sent.map((b) => {
     const same = kept.get(canonical(b))
-    if (same) return same
+    // Sent more often than it is stored: the extra ones are as served.
+    if (same) return same.shift() ?? b
     if (b._type !== 'block') return bad('only text blocks')
     const style = b.style ?? 'normal'
     if (typeof style !== 'string' || !STYLES.has(style)) bad('style')
@@ -442,34 +454,56 @@ export function toPortableText(v: unknown, stored: Blocks = []): Blocks {
 function checkInput(p: ProposalFields) {
   if (p.description != null && p.abstract != null)
     no('BAD_USER_INPUT', 'Send description or abstract, not both')
-  const abstract =
-    p.description == null ? p.abstract : toText(checkBlocks(p.description))
+  if (p.description != null) checkBlocks(p.description)
   // The one rule that needs the stored capacity passes here and runs later.
-  validateFields({ ...p, abstract }, p.capacity)
+  validateFields(p, p.capacity)
 }
 
 /**
  * Resolves `description` (Portable Text) or `abstract` (plain text) to the
  * blocks to write and the text the rules judge; both is an error. On an edit
- * (`stored`), text that equals what the client read is no change and is left
- * out. `update` merges an edited `abstract` into the stored blocks (#2120).
+ * (`cur`), text that equals what the client read is no change and is left out,
+ * whatever its size. `mergeAbstract` puts an edited `abstract` into the stored
+ * blocks (#2120).
  */
 function withDescription(
   { description, abstract, ...rest }: ProposalFields,
-  stored: Blocks | null = null,
+  cur?: StoredText,
 ): ProposalFields {
+  const stored = cur?.description
   if (description != null && abstract != null)
     no('BAD_USER_INPUT', 'Send description or abstract, not both')
   if (description != null) {
     if (stored && canonical(description) === canonical(stored)) return rest
-    const blocks = toPortableText(description, stored ?? [])
-    return { ...rest, description: blocks, abstract: toText(blocks) ?? '' }
+    const blocks = toPortableText(description, cur)
+    const text = toText(blocks) ?? ''
+    checkLength(text)
+    return { ...rest, description: blocks, abstract: text }
   }
   if (abstract === undefined) return rest
   const sent = stored && paragraphs(abstract ?? '').join('\n\n')
   if (sent && sent === paragraphs(toText(stored) ?? '').join('\n\n'))
     return rest
+  checkLength(abstract)
   return { ...rest, abstract }
+}
+
+/** Turns an edited `abstract` into the stored blocks with that text. */
+function mergeAbstract(input: ProposalFields, cur: StoredText) {
+  if (input.abstract == null || input.description || !cur.description) return
+  // The merge would be slow, and plain paragraphs would drop the formatting.
+  if (JSON.stringify(cur.description).length > MAX_JSON)
+    no(
+      'BAD_USER_INPUT',
+      'The stored description is too large to edit as plain text; send description instead of abstract',
+    )
+  // The merge passes an unchanged block through as the same object.
+  const kept = new Map(
+    cur.description.map((b, i) => [b, cur.storedBlocks[i]] as const),
+  )
+  input.description = mergeText(cur.description, input.abstract).map(
+    (b) => kept.get(b) ?? b,
+  )
 }
 
 // ---- Sanity ----------------------------------------------------------------
@@ -536,7 +570,10 @@ interface Stored extends MyProposal {
   rev: string
   /** The stored status is `draft` or missing; `status` also shows an unknown one as draft. */
   isDraft: boolean
+  /** `description` before `readBlocks`, block for block. Never served. */
+  storedBlocks: Blocks
 }
+type StoredText = Pick<Stored, 'description' | 'storedBlocks'>
 const rows = (v: unknown) =>
   (Array.isArray(v) ? (v as Row[]) : []).filter(isObj)
 /** The site applies expiry on read (effectiveInvitationStatus). */
@@ -603,6 +640,7 @@ const toProposal = (r: Row, speakerId: string, now: Date): Stored => {
         : { bio: null, links: [], consent: null }),
     })),
     description: readBlocks(r.description),
+    storedBlocks: rows(r.description),
     tos: r.tos === true,
     withdrawnReason: s(r.withdrawnReason),
     conference: { id: r.conferenceId as string },
@@ -639,9 +677,10 @@ const same = (sent: unknown, stored: unknown) => {
   return (typeof sent === 'string' ? s(sent) : sent) === stored
 }
 const strip = (p: Stored): MyProposal => {
-  const { rev, isDraft, ...rest } = p
+  const { rev, isDraft, storedBlocks, ...rest } = p
   void rev
   void isDraft
+  void storedBlocks
   return rest
 }
 
@@ -884,7 +923,7 @@ export class MyProposals {
     const formats = strs(conf?.formats)
     if (!formats.length) refuse('FORMATS_NOT_ANNOUNCED', NOT_ANNOUNCED)
     checkInput(raw)
-    const input = withDescription(raw, cur.description)
+    const input = withDescription(raw, cur)
     const next = { ...cur, ...input }
     validate(next, cur.capacity)
     if (!formats.includes(next.format!)) no('BAD_USER_INPUT', NOT_OFFERED)
@@ -894,8 +933,7 @@ export class MyProposals {
       no('BAD_USER_INPUT', 'Invalid topic reference')
     await this.checkSeats(w, cur, input.capacity)
     if (await this.atLimit(w)) refuse('LIMIT_REACHED', LIMIT)
-    if (input.abstract != null && !input.description && cur.description)
-      input.description = mergeText(cur.description, input.abstract)
+    mergeAbstract(input, cur)
     const done = await this.save(
       id,
       cur.rev,
@@ -945,9 +983,8 @@ export class MyProposals {
     const cur = await this.load(w, id)
     // An accepted talk may hold values today's rules refuse; sent back
     // unchanged they pass below.
-    if (!ACCEPTED.includes(cur.status))
-      validateFields({ ...raw, abstract: null }, raw.capacity)
-    const input = withDescription(raw, cur.description)
+    if (!ACCEPTED.includes(cur.status)) validateFields(raw, raw.capacity)
+    const input = withDescription(raw, cur)
     const now = this.now()
     const sentKeys = () =>
       (Object.keys(input) as (keyof ProposalFields)[]).filter(
@@ -1026,8 +1063,7 @@ export class MyProposals {
     // ifRevisionId below.
     await this.checkSeats(w, cur, input.capacity)
     // Merged last: a refused edit does not pay for it.
-    if (input.abstract != null && !input.description && cur.description)
-      input.description = mergeText(cur.description, input.abstract)
+    mergeAbstract(input, cur)
     await this.save(id, cur.rev, toDoc(input), () => no('CONFLICT', CHANGED))
     // Only a confirmed talk is public, so only its edit reaches cached pages.
     if (cur.status === 'confirmed')

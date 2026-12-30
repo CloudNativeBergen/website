@@ -1364,16 +1364,8 @@ describe('the portal fields', () => {
     ]
     const seen = () => fetch.mock.calls.filter(([q]) => q === ONE_TALK).length
     for (const input of [
-      { abstract: 'x'.repeat(10_001) },
       { description: 'just a string' },
       { description: [null] },
-      { description: Array.from({ length: 201 }, () => PT[1]) },
-      { description: [{ ...PT[1], more: 'x'.repeat(50_000) }] },
-      {
-        description: [
-          { ...PT[1], children: [{ _type: 'span', text: 'x'.repeat(10_001) }] },
-        ],
-      },
       { description: link('javascript:alert(1)') },
       { description: PT, abstract: 'x' },
       { title: ' ' },
@@ -1465,7 +1457,7 @@ describe('the portal fields', () => {
 describe('an edit keeps the rich abstract', () => {
   const span = (text: string, ...marks: string[]) => ({
     _type: 'span',
-    _key: `s_${text}`,
+    _key: `s_${text.replace(/\W/g, '_')}`,
     text,
     marks,
   })
@@ -1745,22 +1737,121 @@ describe('an edit keeps the rich abstract', () => {
     expect(mergeText).toHaveBeenCalledOnce()
   })
 
-  it('a huge stored description is replaced by plain paragraphs, not merged', async () => {
+  it('a huge stored description refuses an edited abstract, and says why', async () => {
     const rich = (n: number) => [
       block('b1', [span('Title')], { style: 'h2' }),
       block('b2', [span('word '.repeat(n) + 'end')]),
     ]
     doc('t_sub').description = rich(1_000)
     expect((await edit({ abstract: 'Title\n\nNew.' }))[0].style).toBe('h2')
-    doc('t_sub').description = rich(20_000)
-    const got = await edit({ abstract: 'Title\n\nNew.' })
-    expect(got.map((b) => [b.style, textOf(b)])).toEqual([
-      ['normal', 'Title'],
-      ['normal', 'New.'],
-    ])
-    // Left alone, it stays.
-    doc('t_acc').description = rich(20_000)
-    expect(await edit({ title: 'T' }, 't_acc')).toEqual(rich(20_000))
+    for (const [id, q] of [
+      ['t_sub', UPDATE],
+      ['t_acc', UPDATE],
+      ['t_draft', SEND_DRAFT],
+    ]) {
+      doc(id).description = rich(20_000)
+      const r = await gql(q, as('u_me'), {
+        id,
+        input: { abstract: 'Title\n\nNew.' },
+      })
+      expect(errOf(r), id).toEqual([
+        {
+          message:
+            'The stored description is too large to edit as plain text; send description instead of abstract',
+          code: 'BAD_USER_INPUT',
+        },
+      ])
+      expect(stored(id)).toEqual(rich(20_000))
+    }
+    // The way out it names works.
+    const next = [block('n', [span('New.')], { style: 'h1' })]
+    expect(await edit({ description: next })).toEqual(next)
+  })
+
+  // Over 10,000 characters, over 50,000 of JSON, over 200 blocks.
+  const LONG = {
+    text: [block('b1', [span('x'.repeat(10_001), 'strong')])],
+    json: [block('b1', [span('Short')], { more: 'x'.repeat(50_000) })],
+    blocks: Array.from({ length: 201 }, (_, i) => block(`b${i}`, [span('x')])),
+  }
+  const OVER = [
+    ['t_sub', UPDATE],
+    ['t_acc', UPDATE],
+    ['t_draft', UPDATE],
+    ['t_draft', SEND_DRAFT],
+  ].flatMap(([id, q]) =>
+    (['text', 'json', 'blocks'] as const).map(
+      (size) =>
+        [id, q === UPDATE ? 'update' : 'submit draft', size, q] as const,
+    ),
+  )
+
+  it.each(OVER)(
+    '%s, %s: a text over the %s limit passes when it is unchanged',
+    async (id, _, size, q) => {
+      const long = LONG[size]
+      doc(id).description = structuredClone(long)
+      const query = `query($id: ID!) { myProposal(id: $id) { abstract description } }`
+      const read = await gql(query, as('u_me'), { id })
+      const { abstract, description } = read.data.myProposal
+      expect(abstract).toBeTruthy()
+      for (const [i, input] of [{ abstract }, { description }, {}].entries()) {
+        if (q === SEND_DRAFT) doc(id).status = 'draft'
+        const title = `Title ${i}`
+        const r = await gql(q, as('u_me'), { id, input: { title, ...input } })
+        expect(r.errors).toBeUndefined()
+        expect(doc(id).title).toBe(title)
+        expect(stored(id)).toEqual(long)
+      }
+    },
+  )
+
+  it.each(OVER)(
+    '%s, %s: a changed text over the %s limit is refused',
+    async (id, _, size, q) => {
+      const long = LONG[size]
+      doc(id).description = structuredClone(long)
+      const before = structuredClone(doc(id))
+      // One character more, in the text or in a mark-up detail.
+      const description = structuredClone(long)
+      description[0].children = [span('Short!', 'em')]
+      if (size === 'text')
+        description[0].children = [span('x'.repeat(10_001), 'em')]
+      const inputs: object[] = [{ description }]
+      if (size === 'text') inputs.push({ abstract: 'x'.repeat(10_002) })
+      for (const input of inputs) {
+        const r = await gql(q, as('u_me'), {
+          id,
+          input: { title: 'T', ...input },
+        })
+        expect(errOf(r)).toEqual([
+          {
+            message: {
+              text: 'Description is too long',
+              json: 'Description: too large',
+              blocks: 'Description: too many blocks',
+            }[size],
+            code: 'BAD_USER_INPUT',
+          },
+        ])
+      }
+      expect(doc(id)).toEqual(before)
+    },
+  )
+
+  it('a new talk has no stored text, so every limit holds', async () => {
+    const rest: Record<string, unknown> = { ...INPUT }
+    delete rest.abstract
+    const before = dataset.length
+    for (const q of [SUBMIT, CREATE_DRAFT])
+      for (const text of [
+        { abstract: 'x'.repeat(10_001) },
+        ...Object.values(LONG).map((description) => ({ description })),
+      ]) {
+        const r = await gql(q, as('u_me'), { input: { ...rest, ...text } })
+        expect(errOf(r)?.[0].message).toMatch(/too (long|large|many)/)
+      }
+    expect(dataset).toHaveLength(before)
   })
 
   it('a change between the read and the write is a CONFLICT, not overwritten', async () => {
@@ -1783,7 +1874,7 @@ describe('an edit keeps the rich abstract', () => {
     expect(stored()).toEqual(blocks('theirs'))
   })
 
-  it('an unsafe stored link is not served, nor written back by an edit', async () => {
+  it('an unsafe stored link is not served, and leaves only the paragraph edited', async () => {
     const hrefs = [
       'javascript:alert(1)',
       'data:text/html,x',
@@ -1811,9 +1902,107 @@ describe('an edit keeps the rich abstract', () => {
       ),
     ).toEqual(want)
     const abstract = seen.map(textOf).join('\n\n') + ' edited'
+    const was = structuredClone(stored())
     const got = await edit({ abstract })
-    expect(links(got)).toEqual(want)
+    expect(got.slice(0, -1)).toEqual(was.slice(0, -1))
     expect(got.map(textOf).join('\n\n')).toBe(abstract)
+    const first = await edit({ abstract: abstract.replace('word 0', 'Word 0') })
+    expect(links(first)[0]).toEqual([])
+    expect(first.slice(1)).toEqual(got.slice(1))
+  })
+
+  // A mistyped address: the API does not serve it, and must not lose it.
+  const typo = (key: string, text: string, href = 'hhtps://x.no') =>
+    block(key, [span(`${text} `), span('here', 'strong', 'l1')], {
+      markDefs: [{ _type: 'link', _key: 'l1', href }],
+    })
+  const served = async (id: string) => {
+    const r = await gql(FULL, as('u_me'), { id })
+    expect(JSON.stringify(r.data)).not.toContain('hhtps')
+    return r.data.myProposal.description
+  }
+
+  it.each([
+    ['t_sub', UPDATE],
+    ['t_acc', UPDATE],
+    ['t_draft', UPDATE],
+    ['t_draft', SEND_DRAFT],
+  ])(
+    'a mistyped link stays stored in an unchanged paragraph: %s',
+    async (id, q) => {
+      const all = [typo('b1', 'One'), typo('b2', 'Two')]
+      const send = async (input: object) => {
+        doc(id).description = structuredClone(all)
+        if (id === 't_draft') doc(id).status = 'draft'
+        const r = await gql(q, as('u_me'), {
+          id,
+          input: { title: 'New', ...input },
+        })
+        expect(r.errors).toBeUndefined()
+        expect(doc(id).title).toBe('New')
+        await served(id)
+        return stored(id)
+      }
+      doc(id).description = structuredClone(all)
+      const seen = await served(id)
+      const edited = block('b2', [span('Two there')])
+      expect(await send({ description: seen })).toEqual(all)
+      expect(await send({ description: [seen[0], edited] })).toEqual([
+        all[0],
+        edited,
+      ])
+      // Moved, it is still the same paragraph.
+      expect(await send({ description: [seen[1], seen[0]] })).toEqual([
+        all[1],
+        all[0],
+      ])
+      const got = await send({ abstract: 'One here\n\nTwo there' })
+      expect(got[0]).toEqual(all[0])
+      expect(textOf(got[1])).toBe('Two there')
+      expect(got[1].markDefs).toEqual([])
+    },
+  )
+
+  it('a changed paragraph is stored as sent, also when only its marks or spaces changed', async () => {
+    for (const children of [
+      [span('One '), span('here')],
+      [span('One  '), span('here', 'strong')],
+    ]) {
+      doc('t_sub').description = [typo('b1', 'One')]
+      const sent = [block('b1', children)]
+      expect(await edit({ description: sent })).toEqual(sent)
+    }
+  })
+
+  it('paragraphs that look alike each keep their own link', async () => {
+    const all = [typo('b', 'One', 'hhtps://a.no'), typo('b', 'One')]
+    doc('t_sub').description = structuredClone(all)
+    const seen = await served('t_sub')
+    // The third is a copy: it gets no address that was not served.
+    const got = await edit({ description: [...seen, seen[0]] })
+    expect(
+      got.map((b) => b.markDefs.map((d: { href: string }) => d.href)),
+    ).toEqual([['hhtps://a.no'], ['hhtps://x.no'], []])
+    expect(new Set(got.map((b) => b._key)).size).toBe(3)
+  })
+
+  it('the stored address itself is refused when a client sends it', async () => {
+    doc('t_sub').description = [typo('b1', 'One')]
+    const r = await gql(UPDATE, as('u_me'), {
+      id: 't_sub',
+      input: { description: [typo('b1', 'One')] },
+    })
+    expect(errOf(r)?.[0].message).toMatch(/links must be/)
+  })
+
+  it('a description stored as plain text stays when null is sent back', async () => {
+    for (const id of ['t_acc', 't_draft']) {
+      doc(id).description = 'Legacy text'
+      expect(await served(id)).toBeNull()
+      expect(await edit({ title: 'New', description: null }, id)).toBe(
+        'Legacy text',
+      )
+    }
   })
 
   // The site's form reads here and saves every field back, also for a new title.
