@@ -139,6 +139,8 @@ function value(
           ? USER[t]
           : `${tbl}-${tag(t)}`
   if (fk.has(n)) return idOf(fk.get(n)!)
+  // #2022: speaker_record's parent is keyed by speaker_id, not id.
+  if (table === 'speaker_person' && n === 'speaker_id') return idOf(table)
   if (/^(org_id|orgId|organizationId)$/.test(n)) return ORG[t]
   if (/^(conference_id|conferenceId)$/.test(n)) return CONF[t]
   if (/^(user_id|userId|inviterId)$/.test(n)) return USER[t]

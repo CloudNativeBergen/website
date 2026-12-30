@@ -512,7 +512,8 @@ export function createMembers(env: AuthEnv & { DB: D1Database }) {
   /**
    * Deletes a login for good (docs/AUTHORIZATION.md §4, user.delete). The id
    * and the email must name the same user. Sessions, provider accounts,
-   * memberships, push subscriptions and the speaker profile cascade. The
+   * memberships, push subscriptions and the speaker profile cascade;
+   * speaker_person only loses its link to the login. The
    * pre-check only explains a refusal; every write repeats the guard.
    */
   async function deleteLogin(
