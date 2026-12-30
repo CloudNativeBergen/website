@@ -30,17 +30,22 @@ The target is kontroll on the API.
       cron. The cron (`services/conference/src/data/parity.ts`, daily at
       04:17 UTC) reads the D1 table directly through the Worker's `DB` binding,
       not the gateway, so it validates D1 whether or not `d1_override` is on.
-      It compares every column of every row (published or not) with the row
-      the backfill would write from Sanity today, with the backfill's
-      normalisation (trimmed, empty and absent are null, `social_links` as a
-      JSON array). It logs `conference.parity.drift` with the conference id
+      It compares every row (published or not) with what Sanity maps to
+      today, with the backfill's normalisation (trimmed, empty and absent are
+      null, lists as JSON). It compares only the columns the site still
+      writes to both stores (`PARITY_COLUMNS` in
+      `services/conference/src/data/parity-core.ts`): D1 owns the other
+      settings and may differ. `scripts/parity-d1.ts` compares every column.
+      Sanity has no draft, so an unpublished draft shows as drift on
+      `published`. That is expected until it goes live; do not repair it by
+      publishing the row. It logs `conference.parity.drift` with the conference id
       and column names, never values, and one `conference.parity.sweep`
       summary with `status: in_sync | drift`. A failed or empty D1 or Sanity
       read logs `conference.parity.error` with `status: unknown`, never
       `in_sync`. At most 50 conferences per run; more rotate by day. If the
       optional secret `SLACK_CONFERENCE_PARITY_WEBHOOK_URL` is set, drift and
       unknown also post to Slack; unset, it logs only.
-      What it proves: D1 matches what Sanity holds now, column by column. It
+      What it proves: D1 matches what Sanity holds now, in those columns. It
       does not prove the gateway serves those rows (rerun
       `scripts/parity-conference.ts` after the #1879 flip for that), and a
       Sanity edit that skipped the dual write shows up as drift, not as a D1
@@ -199,11 +204,32 @@ token, wrangler and gh.
    The script stops early with a fix hint if `SANITY_API_TOKEN_READ` is not
    set, and creates `--out` if needed. Writing needs `--only <phase>` or
    `--all-columns`. `--all-columns` overwrites every column of existing rows
-   with frozen Sanity values, which reverts D1-owned fields; avoid it.
-2. Review the printed conference count and `ON CONFLICT UPDATE columns` list.
+   except `published` with frozen Sanity values, which reverts D1-owned
+   fields; avoid it.
+2. Review the printed conference count and `ON CONFLICT UPDATE columns` list,
+   and decide which statements to apply. The file has one `INSERT`
+   statement for every edition of every organization:
+   - An edition that already has a row gets the listed columns overwritten
+     from Sanity. For `settings-phase3` those are all the ticketing and
+     workshop columns, including when the workshop reminder was last sent.
+     Edits that are only in D1 are lost.
+   - An edition without a row is inserted with every column, whichever phase
+     you chose.
+
+   To register one edition, delete every other statement from the file. Apply
+   the whole file only if Sanity is right about those columns for every
+   edition.
+
 3. Apply: `wrangler d1 execute <conference-db> --remote --file tmp/backfill/conference.sql`.
 4. Check: `pnpm tsx scripts/parity-conference.ts --all`.
 5. Delete `tmp/backfill/conference.sql`. It can hold Slack invite URLs.
+
+The backfill never publishes an edition and never takes one down (#2312).
+Sanity cannot tell a draft from a live edition; the tenant directory's
+`lifecycle` can. A new row is therefore inserted unpublished, also when the
+edition is live today, and an existing row keeps its `published`.
+`setConferenceLifecycle(status: live)` publishes the row, see
+[EDITION_LIFECYCLE.md](EDITION_LIFECYCLE.md#an-edition-d1-does-not-know-2312).
 
 ### Importing domain verification
 
@@ -238,8 +264,20 @@ by the domain router, `sync.ts` and the daily check) is followed by the
 tenant-directory `mirrorDomainVerification` mutation on the site server lane,
 with the same column rules as the import. It is best-effort: a D1 failure is
 logged and never fails the Sanity write. Sanity stays authoritative until
-phase 6; `--verify` catches drift. Without `KONF_SITE_SIGNING_KEY` or a
+phase 6; `--verify` catches drift. Removing a host from an edition's domain
+list is the exception, see below. Without `KONF_SITE_SIGNING_KEY` or a
 gateway URL (previews) nothing is sent.
+
+Removing a host (#2312): when an organizer saves a domain list without a host,
+`syncDomainVerifications` revokes that host's record in both stores. While the
+site reads D1 it starts from the edition's own D1 rows as well as from Sanity,
+because a platform host can have a row in D1 only. It leaves alone a host that
+another edition holds in D1 or lists in Sanity. If a record could not be
+revoked or checked, the list is still saved, and the organizer is told that the
+host may still be active and to save again. The next save of the list finishes
+the job. The site can keep serving a revoked host for up to 60 seconds (see
+phase 6). The legacy `verification` column does not change, so the API still
+resolves the host.
 
 Phase 6 (reader switch): every reader of "is this host proven?" goes through
 `src/lib/domain-verification/source.ts`: routing, the redirect allowlist (and

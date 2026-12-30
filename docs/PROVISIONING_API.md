@@ -182,9 +182,7 @@ and anonymous callers are refused before anything is read
 tenant-directory validates the input, checks `copyFrom` against its own
 `conferences` row (`COPY_FROM_NOT_IN_ORG` for another org's edition or an
 unknown id, `COPY_FROM_NOT_REGISTERED` for the org's own edition that is in
-Sanity but not in D1; an operator registers it with
-`services/tenant-directory/scripts/backfill.ts`, as a draft
-unless Sanity says it is cancelled or archived; nothing does so by itself) and a custom `domain` against its `domains` table, then calls
+Sanity but not in D1; an operator registers it, see below) and a custom `domain` against its `domains` table, then calls
 `POST /api/provisioning/service/conferences` under the same body-bound
 assertion, `SITE_URL` allowlist and keys as `createOrganization`. The site
 re-checks that `copyFrom` belongs to `orgId`, and runs the new-edition wizard's
@@ -193,6 +191,16 @@ with `copyFrom`, every clone family from that edition; without it, nothing but
 the identity of the org's latest edition. A `provisioningRequest` receipt in a
 separate keyspace (`receiptDocId(key, 'edition')`) with an input hash makes a
 retry return the first id and a changed input `IDEMPOTENCY_KEY_REUSED`.
+
+To register an edition that only Sanity knows, an operator runs the
+tenant-directory backfill; nothing does so by itself:
+
+1. `fnox exec -- pnpm tsx scripts/backfill-tenant-directory.ts --out tmp/backfill`.
+   It reads Sanity and writes `tenant-directory.sql` and `identity.sql`. The
+   edition is registered as a draft, unless Sanity says it is cancelled or
+   archived. The files cover every organization, so read the printed anomalies
+   and docs/EDITION_LIFECYCLE.md, "An edition D1 does not know", first.
+2. `wrangler d1 execute <tenant-directory-db> --remote --file tmp/backfill/tenant-directory.sql`.
 
 An edition always has a host. tenant-directory names the `<org>-<year>` host it
 will route, and without a custom `domain` the site refuses, before any write,
