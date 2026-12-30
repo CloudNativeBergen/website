@@ -21,7 +21,7 @@
  * `groq-js` over a two-tenant dataset (the domain-conference read is canned,
  * exactly as `message.reads.test.ts` does).
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 vi.mock('next/headers', () => ({
   headers: async () => new Map([['host', 'a.test']]),
@@ -51,7 +51,8 @@ vi.mock('@/lib/sanity/client', () => {
       append: () => chain,
       commit: async () => {
         patchCalls.push({ id, fields })
-        return { _id: id, ...fields }
+        // As Sanity does: the whole stored document, patched.
+        return { ...DATASET.find((d) => d._id === id), _id: id, ...fields }
       },
     }
     return chain
@@ -89,7 +90,7 @@ vi.mock('@/lib/cospeaker/server', async (importOriginal) => ({
 
 import { parse, evaluate } from 'groq-js'
 import { proposalRouter } from './proposal'
-import { Action } from '@/lib/proposal/types'
+import { Action, Audience, Format, Language, Level } from '@/lib/proposal/types'
 import type { Context } from '@/server/trpc'
 
 const ref = (id: string) => ({ _type: 'reference', _ref: id })
@@ -452,5 +453,127 @@ describe('speaker writes to a talk go through the domain conference only', () =>
       expect.objectContaining({ proposalId: 'talk-A', conferenceId: 'conf-A' }),
     )
     expect(sendInvitationMock).toHaveBeenCalled()
+  })
+})
+
+describe('talk changes return only what their callers use', () => {
+  const SLIDES = {
+    _key: 's-1',
+    _type: 'urlAttachment' as const,
+    url: 'https://slides.test/a',
+    attachmentType: 'slides' as const,
+  }
+  const talkA = DATASET.find((d) => d._id === 'talk-A') as Record<
+    string,
+    unknown
+  >
+  const before = { ...talkA }
+
+  // A complete confirmed talk without the optional fields (capacity, video,
+  // prerequisites, outline).
+  beforeEach(() => {
+    Object.assign(talkA, {
+      status: 'confirmed',
+      description: [
+        {
+          _type: 'block',
+          _key: 'b',
+          style: 'normal',
+          markDefs: [],
+          children: [{ _type: 'span', _key: 's', text: 'Text', marks: [] }],
+        },
+      ],
+      language: 'english',
+      level: 'beginner',
+      audiences: ['developer'],
+      tos: true,
+      topics: [ref('topic-1')],
+      attachments: [RECORDING, SLIDES],
+    })
+    DATASET.push({ _id: 'topic-1', _type: 'topic', title: 'T' } as never)
+  })
+  afterEach(() => {
+    DATASET.pop()
+    for (const key of Object.keys(talkA)) delete talkA[key]
+    Object.assign(talkA, before)
+  })
+
+  it('update returns the id, and writes only the fields it was sent', async () => {
+    const data = {
+      title: 'New',
+      description: talkA.description as never[],
+      language: Language.english,
+      format: Format.presentation_40,
+      level: Level.beginner,
+      audiences: [Audience.developer],
+      topics: [ref('topic-1') as never],
+      tos: true,
+    }
+    expect(await ownerOfTalkA().update({ id: 'talk-A', data })).toEqual({
+      _id: 'talk-A',
+    })
+    expect(patchCalls).toEqual([
+      { id: 'talk-A', fields: { ...data, topics: [expect.anything()] } },
+    ])
+  })
+
+  it('uploadAttachment returns the asset and all the attachments', async () => {
+    transferMock.mockResolvedValue({ asset: { _id: 'file-1' }, error: null })
+    const { proposal, asset } = await ownerOfTalkA().uploadAttachment({
+      id: 'talk-A',
+      blobUrl: 'https://blob.test/f.pdf',
+      filename: 'f.pdf',
+      attachmentType: 'slides',
+    })
+    expect(asset).toEqual({ _id: 'file-1' })
+    expect(proposal).toEqual({
+      _id: 'talk-A',
+      attachments: [
+        RECORDING,
+        SLIDES,
+        expect.objectContaining({ filename: 'f.pdf' }),
+      ],
+    })
+  })
+
+  it('uploadAttachment returns the same shape for a file already attached', async () => {
+    const attached = {
+      _key: 'f-1',
+      _type: 'fileAttachment',
+      file: { _type: 'file', asset: ref('file-1') },
+      filename: 'f.pdf',
+      attachmentType: 'slides',
+    }
+    talkA.attachments = [attached]
+    transferMock.mockResolvedValue({ asset: { _id: 'file-1' }, error: null })
+    const { proposal } = await ownerOfTalkA().uploadAttachment({
+      id: 'talk-A',
+      blobUrl: 'https://blob.test/f.pdf',
+      filename: 'f.pdf',
+      attachmentType: 'slides',
+    })
+    expect(proposal).toEqual({ _id: 'talk-A', attachments: [attached] })
+    expect(patchCalls).toEqual([])
+  })
+
+  it('updateAttachments returns the id and the attachments', async () => {
+    expect(
+      await ownerOfTalkA().updateAttachments({
+        id: 'talk-A',
+        attachments: [RECORDING as never, { ...SLIDES, title: 'Slides' }],
+      }),
+    ).toEqual({
+      _id: 'talk-A',
+      attachments: [RECORDING, { ...SLIDES, title: 'Slides' }],
+    })
+  })
+
+  it('deleteAttachment returns the id and the attachments left', async () => {
+    expect(
+      await ownerOfTalkA().deleteAttachment({
+        id: 'talk-A',
+        attachmentKey: 's-1',
+      }),
+    ).toEqual({ _id: 'talk-A', attachments: [RECORDING] })
   })
 })
