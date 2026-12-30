@@ -25,6 +25,10 @@ const docs = new Map<string, Doc>()
 /** `domains[]` of every conference, as Sanity has it after the save. */
 const lists = new Map<string, string[]>()
 const rows = new Map<string, Row>()
+/** The organization of a conference; each has its own unless set here. */
+const orgs = new Map<string, string>()
+/** Hosts the gateway does not route, such as those of a draft edition. */
+const unrouted = new Set<string>()
 /** Hosts the gateway was called from, per mirrored host. */
 const calls: { from: string; hostname: string; status: string }[] = []
 const readFails = vi.fn(() => false)
@@ -35,10 +39,13 @@ const patchFails = vi.fn<(key: string) => boolean>(() => false)
 vi.mock('@/lib/sanity/client', () => ({
   clientReadUncached: {
     fetch: async (q: string, p: Record<string, unknown>) => {
-      if (q.includes('.domains[]')) {
+      if (q.includes('defined(domains)')) {
         if (claimsFail()) throw new Error('sanity down')
-        const mine = p.excludeIds as string[]
-        return [...lists].flatMap(([id, d]) => (mine.includes(id) ? [] : d))
+        return [...lists].map(([_id, domains]) => ({
+          _id,
+          org: orgs.get(_id) ?? `org-of-${_id}`,
+          domains,
+        }))
       }
       if (q.includes('conference._ref == $conferenceId'))
         return [...docs.values()].filter(
@@ -106,6 +113,12 @@ const gateway = async (
     status: i.status,
   })
   if (writeFails(i.hostname)) return new Response('{}', { status: 503 })
+  if (unrouted.has(new URL(init.headers.origin).host))
+    return new Response(
+      JSON.stringify({
+        errors: [{ message: 'mirroring is for the site lane' }],
+      }),
+    )
   const row = rows.get(i.hostname)
   const mine = row && row.conferenceId === i.conferenceId && !row.claimed
   if (mine) rows.set(i.hostname, { ...row, status: i.status })
@@ -145,7 +158,7 @@ const status = (hostname: string) => rows.get(hostname)?.status
 const logged = vi.spyOn(console, 'error')
 
 beforeEach(() => {
-  for (const m of [docs, lists, rows]) m.clear()
+  for (const m of [docs, lists, rows, orgs, unrouted]) m.clear()
   calls.length = 0
   clearMissCache()
   for (const f of [readFails, writeFails, claimsFail, patchFails])
@@ -337,6 +350,76 @@ describe('removing a host', () => {
     lists.set(OURS, [MAIN])
     expect(await syncDomainVerifications(OURS, [MAIN])).toEqual(DONE)
     expect(status(HOST)).toBe('verified')
+  })
+
+  it('releases nothing for a caller that only adds a host', async () => {
+    // Allocating a short address passes that host alone, and no previous list.
+    lists.set(OURS, [MAIN])
+    expect(await syncDomainVerifications(OURS, [MAIN], [])).toEqual(DONE)
+    expect(status(HOST)).toBe('verified')
+  })
+
+  it("goes by the stored list when the caller's is out of date", async () => {
+    // Another save added both hosts after this one stored its own list.
+    row('conf.example.org', { method: 'dns-txt' })
+    doc('conf.example.org', { method: 'dns-txt' })
+    lists.set(OURS, [MAIN, HOST, 'conf.example.org'])
+    expect(
+      await syncDomainVerifications(OURS, [MAIN], [MAIN, 'older.konf.run']),
+    ).toEqual(DONE)
+    expect(status(HOST)).toBe('verified')
+    expect(status('conf.example.org')).toBe('verified')
+    expect(docs.get('domainVerification.conf.example.org')?.status).toBe(
+      'verified',
+    )
+  })
+
+  it('sees a host that is added while the D1 rows are read', async () => {
+    lists.set(OURS, [MAIN])
+    rows.delete(HOST)
+    readFails.mockImplementation(() => {
+      row(HOST)
+      lists.set(OURS, [MAIN, HOST])
+      return false
+    })
+    expect(
+      await syncDomainVerifications(OURS, [MAIN], [MAIN, 'older.konf.run']),
+    ).toEqual(DONE)
+    expect(status(HOST)).toBe('verified')
+  })
+
+  it('does not name a host that was listed again before the read-back', async () => {
+    writeFails.mockImplementation(() => {
+      lists.set(OURS, [MAIN, HOST])
+      return true
+    })
+    expect(await save([MAIN], [MAIN, HOST])).toEqual(DONE)
+  })
+
+  it("calls from the organization's other edition when a draft's hosts are not routed", async () => {
+    lists.set(THEIRS, ['live.konf.run'])
+    lists.set('conference-3', ['stranger.konf.run'])
+    orgs.set(OURS, 'org-1').set(THEIRS, 'org-1')
+    unrouted.add(HOST).add(MAIN)
+    expect(await save([MAIN], [MAIN, HOST])).toEqual(DONE)
+    expect(status(HOST)).toBe('revoked')
+    expect(calls.map((c) => c.from)).toEqual([HOST, MAIN, 'live.konf.run'])
+  })
+
+  it('never calls from the host of another organization, and names the host', async () => {
+    lists.set('conference-3', ['stranger.konf.run'])
+    unrouted.add(HOST).add(MAIN)
+    expect(await save([MAIN], [MAIN, HOST])).toEqual({
+      active: [HOST],
+      unchecked: false,
+    })
+    expect(calls.map((c) => c.from)).toEqual([HOST, MAIN])
+  })
+
+  it('does not try the next host when the gateway does not answer', async () => {
+    writeFails.mockReturnValue(true)
+    await save([MAIN], [MAIN, HOST])
+    expect(calls.map((c) => c.from)).toEqual([HOST])
   })
 
   it('does not ask D1 while Sanity is the source', async () => {

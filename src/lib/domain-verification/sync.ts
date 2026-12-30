@@ -13,9 +13,9 @@ import { normalizeDomain } from '@/lib/conference/domains'
 import { isDevOnlyHost, isWildcardEntry } from './challenge'
 import { isPlatformZoneHost, isReservedPlatformWildcard } from './platform'
 import {
-  domainsClaimedByOthers,
   ensureDomainVerification,
   listDomainVerificationsForConference,
+  readDomainLists,
   revokeDomainVerification,
   writeRecordToD1,
 } from './sanity'
@@ -45,7 +45,9 @@ const hostKey = (entry: string) =>
 
 /**
  * Ensure a record for every entry in `domains` and, when `removed` (the list
- * before the save) is given, revoke every host this conference no longer lists.
+ * before the save) names any host, revoke every host this conference no longer
+ * lists. A caller that only adds hosts passes none, and `domains` may then be
+ * just the added ones.
  *
  * `allocatePlatformHosts` is the platform's GRANT of a subdomain of its own zone
  * to this conference and belongs to the tenant-provisioning path alone
@@ -78,7 +80,7 @@ export async function syncDomainVerifications(
       error,
     )
   }
-  return removed
+  return removed?.length
     ? releaseDomains(conferenceId, [...claimed], removed)
     : { active: [], unchecked: false }
 }
@@ -89,6 +91,9 @@ export async function syncDomainVerifications(
  * host can have a D1 row and no Sanity record, and after a failed attempt the
  * list no longer names the host that is left.
  *
+ * What is listed comes from Sanity, not from the caller, whose list may be out of
+ * date by now. It is read AFTER the records each time: a host is stored on the
+ * list before it gets its record, so a record seen here has its claim seen too.
  * A host another conference lists is skipped: a short address moves in Sanity
  * before D1, so the D1 row can still name this conference.
  */
@@ -97,9 +102,9 @@ async function releaseDomains(
   domains: readonly string[],
   removed: readonly string[],
 ): Promise<DomainReleaseResult> {
-  const listed = new Set(domains.map(hostKey))
+  const kept = new Set(domains.map(hostKey))
   const gone = new Set(
-    removed.map(hostKey).filter((host) => host && !listed.has(host)),
+    removed.map(hostKey).filter((host) => host && !kept.has(host)),
   )
   const active = new Set<string>()
   const log = (what: string, error?: unknown) =>
@@ -109,16 +114,25 @@ async function releaseDomains(
     )
 
   try {
-    const others = new Set(
-      (await domainsClaimedByOthers(conferenceId)).map(hostKey),
-    )
-    const released = (record: DomainVerificationRecord) =>
-      record.conferenceId === conferenceId &&
-      record.status !== 'revoked' &&
-      !listed.has(hostKey(record.hostname)) &&
-      !others.has(hostKey(record.hostname))
+    const readLists = async () => {
+      const lists = await readDomainLists(conferenceId)
+      const own = lists.own ?? domains
+      const listed = new Set(own.map(hostKey))
+      const others = new Set(lists.others.map(hostKey))
+      return {
+        listed,
+        /** Hosts of this org, to call the gateway from. */
+        callers: [...own, ...lists.siblings],
+        released: (record: DomainVerificationRecord) =>
+          record.conferenceId === conferenceId &&
+          record.status !== 'revoked' &&
+          !listed.has(hostKey(record.hostname)) &&
+          !others.has(hostKey(record.hostname)),
+      }
+    }
 
     const stored = await listDomainVerificationsForConference(conferenceId)
+    const { released } = await readLists()
     for (const { hostname } of stored.filter(released)) {
       try {
         await revokeDomainVerification(hostname, conferenceId)
@@ -132,9 +146,9 @@ async function releaseDomains(
     // made by the revocation above is best-effort.
     if (domainVerificationSource() === 'd1') {
       const unsure = new Set<string>()
-      for (const record of await readConferenceDomainVerifications(
-        conferenceId,
-      )) {
+      const rows = await readConferenceDomainVerifications(conferenceId)
+      const { listed, callers, released } = await readLists()
+      for (const record of rows) {
         const host = hostKey(record.hostname)
         const release = released(record)
         // The allocation outlives a release, so listing the host again restores
@@ -158,9 +172,9 @@ async function releaseDomains(
         try {
           const written = await writeRecordToD1(
             { ...next, conferenceId },
-            // A platform row's own host resolves to the org that holds the row,
-            // also when it was the conference's only platform host.
-            record.method === 'platform-owned' ? [host] : domains,
+            // First a platform row's own host: it belongs to the org that holds
+            // the row, also when it was the conference's only platform host.
+            record.method === 'platform-owned' ? [host, ...callers] : callers,
           )
           // Left alone: moved meanwhile, or claimed through the API, which only
           // the API can release. The latter matters if it was removed here.
@@ -172,16 +186,16 @@ async function releaseDomains(
       }
       if (unsure.size > 0) {
         // Read again: a timeout may have landed, and a refused row have moved.
-        const still = await readConferenceDomainVerifications(
-          conferenceId,
-        ).then(
-          (rows) =>
-            new Set(rows.filter(released).map((r) => hostKey(r.hostname))),
-          (error: unknown) => {
-            log('failed to read the released domains back', error)
-            return unsure
-          },
-        )
+        let still = unsure
+        try {
+          const now = await readConferenceDomainVerifications(conferenceId)
+          const lists = await readLists()
+          still = new Set(
+            now.filter(lists.released).map((r) => hostKey(r.hostname)),
+          )
+        } catch (error) {
+          log('failed to read the released domains back', error)
+        }
         for (const host of unsure) if (still.has(host)) active.add(host)
       }
     }

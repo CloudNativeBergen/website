@@ -19,7 +19,7 @@ import {
 } from './challenge'
 import { isPlatformZoneHost } from './platform'
 import { findOutboundOrigin } from '@/lib/conference/baseUrl'
-import { konfApiUrl } from '@/lib/konf-api/client'
+import { KonfApiError, konfApiUrl } from '@/lib/konf-api/client'
 import { GRANDFATHER_GRACE_DAYS } from './policy'
 import type {
   ClaimingConference,
@@ -120,20 +120,34 @@ export async function listDomainVerificationsForConference(
 }
 
 /**
- * The hosts every OTHER conference lists in `domains[]`, normalized: a release
- * must leave them alone. Read fresh, after the save, because a short address
- * can move to another edition in between.
+ * Who lists which host right now, for a release: this conference's stored list
+ * (null when it has none), what every other conference lists, and the lists of
+ * the same organization's other conferences. Read fresh, because a list can
+ * change, or a short address move to another edition, while a release runs.
  */
-export async function domainsClaimedByOthers(
-  conferenceId: string,
-): Promise<string[]> {
+export async function readDomainLists(conferenceId: string): Promise<{
+  own: string[] | null
+  others: string[]
+  siblings: string[]
+}> {
   const id = conferenceId.replace(/^drafts\./, '')
-  const claimed = await clientReadUncached.fetch<string[] | null>(
-    // groq-global: hostnames are a GLOBAL namespace; only the released hosts are compared with it.
-    `*[_type == "conference" && defined(domains) && !(_id in $excludeIds)].domains[]`,
-    { excludeIds: [id, `drafts.${id}`] },
-  )
-  return (claimed ?? []).map(normalizeDomain)
+  const all =
+    (await clientReadUncached.fetch<
+      { _id: string; org: string | null; domains: string[] }[] | null
+    >(
+      // groq-global: hostnames are a GLOBAL namespace; the lists only decide which of this conference's own hosts are released.
+      `*[_type == "conference" && defined(domains)]{_id, "org": organization._ref, domains}`,
+    )) ?? []
+  const own = all.find((c) => c._id === id)
+  // This conference's own draft document claims nothing.
+  const rest = all.filter((c) => c._id !== id && c._id !== `drafts.${id}`)
+  return {
+    own: own?.domains ?? null,
+    others: rest.flatMap((c) => c.domains),
+    siblings: rest
+      .filter((c) => own?.org && c.org === own.org)
+      .flatMap((c) => c.domains),
+  }
 }
 
 /**
@@ -451,23 +465,35 @@ async function mirrorToD1(id: string): Promise<void> {
 }
 
 /**
- * Write one record onto its D1 row. The gateway names the org from the host, so
- * the call goes out on one of the conference's own hosts, the platform host
- * first (D1 mints it verified). False when D1 left the row alone; throws on
- * failure.
+ * Write one record onto its D1 row. The gateway names the org from the host the
+ * call comes from, and refuses a host it does not route: one of a draft edition,
+ * or one the API holds as unverified. So `domains`, all hosts of the record's
+ * own org, are tried in turn, platform hosts first (D1 mints them verified). A
+ * host of another org is refused too. False when D1 left the row alone; throws
+ * when no host was accepted, and at once when the gateway did not answer.
  */
 export async function writeRecordToD1(
   record: DomainVerificationRecord & { conferenceId: string },
   domains: readonly string[] | null | undefined,
 ): Promise<boolean> {
-  const platformHost = (domains ?? []).find(
-    (d) => !isWildcardEntry(d) && isPlatformZoneHost(normalizeDomain(d)),
+  const isPlatform = (d: string) => isPlatformZoneHost(normalizeDomain(d))
+  const all = domains ?? []
+  const hosts = new Set(
+    [...all.filter(isPlatform), ...all.filter((d) => !isPlatform(d))]
+      .map((d) => findOutboundOrigin({ domains: [d] }))
+      .filter((origin) => origin !== null)
+      .map((origin) => new URL(origin).host),
   )
-  const origin = findOutboundOrigin({
-    domains: platformHost ? [platformHost] : domains,
-  })
-  if (!origin) throw new Error('the conference has no host to call from')
   const { mirrorDomainVerificationViaApi } =
     await import('@/lib/konf-api/conference-write')
-  return mirrorDomainVerificationViaApi(new URL(origin).host, record)
+  let refusal: unknown = new Error('the conference has no host to call from')
+  for (const host of hosts) {
+    try {
+      return await mirrorDomainVerificationViaApi(host, record)
+    } catch (error) {
+      if (!(error instanceof KonfApiError)) throw error
+      refusal = error
+    }
+  }
+  throw refusal
 }
