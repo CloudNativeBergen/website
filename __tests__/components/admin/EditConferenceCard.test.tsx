@@ -299,6 +299,17 @@ describe('EditConferenceCard', () => {
       expect(sent()).toMatchObject({ partlySaved: ['checkinEventId'] })
     })
 
+    it('names what was sent, not what was typed while saving', () => {
+      answer.data = null
+      open()
+      type(/Checkin Event ID/, '88')
+      click('Save')
+      type(/Checkin Event ID/, '77')
+      act(() => answer.later!({ warning: 'Only partly saved: save again.' }))
+      click('Save')
+      expect(sent()).toMatchObject({ partlySaved: ['checkinEventId'] })
+    })
+
     it('lets an organizer save the old value back', () => {
       open(['checkinEventId'])
       type(/Checkin Customer ID/, '5')

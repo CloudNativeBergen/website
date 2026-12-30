@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   PencilSquareIcon,
@@ -1045,6 +1045,8 @@ export function EditConferenceCard({
   // The fields a partial save changed: D1 has them, Sanity and the page do not.
   // Null until a save answers with a warning.
   const [partlySaved, setPartlySaved] = useState<string[] | null>(null)
+  // Taken at Save: the inputs can still be edited while the answer is pending.
+  const sentChanges = useRef<string[]>([])
 
   const mutation = proc.useMutation({
     onSuccess: (data) => {
@@ -1053,10 +1055,7 @@ export function EditConferenceCard({
         // the form keeps the new values and Save sends them again. Reopened, it
         // could show the old ones, and an unchanged save writes those to D1.
         setSubmitError(data.warning)
-        const changed = fields
-          .map((f) => f.name)
-          .filter((name) => values[name] !== baseline[name])
-        setPartlySaved((before) => [...(before ?? []), ...changed])
+        setPartlySaved((before) => [...(before ?? []), ...sentChanges.current])
         // Closed while saving: nothing else will refresh the page.
         if (!isOpen) router.refresh()
       } else {
@@ -1226,6 +1225,9 @@ export function EditConferenceCard({
       def.resavable && partlySaved
         ? { partlySaved }
         : !isDirty && { resave: true }
+    sentChanges.current = fields
+      .map((f) => f.name)
+      .filter((name) => values[name] !== baseline[name])
     mutation.mutate({ ...buildPayload(), ...again })
   }
 
