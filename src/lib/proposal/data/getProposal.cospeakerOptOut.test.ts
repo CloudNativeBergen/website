@@ -39,6 +39,7 @@ const dataset: Doc[] = [
     _type: 'speaker',
     name: 'Ada',
     email: 'ada@example.com',
+    bio: 'Ada bio',
     organizations: [ref('org-A')],
     // Ada is opted out TOO, so "Ada sees null for Grace" cannot pass merely
     // because the dataset had nothing to leak in that direction.
@@ -50,6 +51,7 @@ const dataset: Doc[] = [
     _type: 'speaker',
     name: 'Grace',
     email: 'grace@example.com',
+    bio: 'Grace bio',
     organizations: [ref('org-A')],
     socialTagOptOut: true,
     socialTagOptOutAt: '2026-09-22T10:30:00.000Z',
@@ -146,6 +148,24 @@ describe('getProposal — the co-speaker payload (#1148)', () => {
     const grace = speakers.find((s) => s.name === 'Grace')!
     expect(grace._id).toBe('spk-grace')
     expect(grace.email).toBe('grace@example.com')
+  })
+
+  it('returns a co-speaker’s bio to an organizer only (#2310)', async () => {
+    const bios = async (opts: Parameters<typeof getProposal>[0]) =>
+      (await speakersSeenBy(opts)).map((s) => s.bio)
+
+    expect(await bios({ id: 'talk-1', speakerId: 'spk-ada' })).toEqual([
+      'Ada bio',
+      null,
+    ])
+    expect(
+      await bios({
+        id: 'talk-1',
+        speakerId: '',
+        isOrganizer: true,
+        organizerOrgId: 'org-A',
+      }),
+    ).toEqual(['Ada bio', 'Grace bio'])
   })
 
   it('withholds them from an ORGANIZER read of the same proposal too', async () => {

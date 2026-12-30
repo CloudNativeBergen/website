@@ -22,7 +22,8 @@ const memo = new Map<string, { at: number; same: Promise<boolean> }>()
 
 /**
  * GET from identity as the holder of session `token`. Null on 4xx, identity's
- * own answer (no such session); throws on anything else.
+ * own answer (no such session); throws on anything else, 408 and 429 included,
+ * so no caller caches them.
  */
 export async function identityGET<T>(
   path: string,
@@ -34,7 +35,10 @@ export async function identityGET<T>(
     signal: AbortSignal.timeout(5000),
   })
   if (res.ok) return (await res.json()) as T
-  if (res.status >= 400 && res.status < 500) return null
+  if (res.status >= 400 && res.status < 500) {
+    console.warn(`[identity] ${path} answered ${res.status}`)
+    if (res.status !== 408 && res.status !== 429) return null
+  }
   throw new Error(`identity ${res.status}`)
 }
 
@@ -106,9 +110,10 @@ async function matches(token: string, speakerId: string): Promise<boolean> {
     (s) =>
       s.providers?.some((p) => providers.includes(p)) ||
       s.knownEmails?.some((e) => {
-        const known = e.trim().toLowerCase()
+        const known = e?.trim().toLowerCase() // an entry can be null
         // An organizer added a granted address off a ticket; nobody proved it.
         return (
+          !!known &&
           emails.includes(known) &&
           !s.granted?.some((g) => g?.trim().toLowerCase() === known)
         )

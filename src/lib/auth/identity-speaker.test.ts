@@ -74,6 +74,7 @@ const DATASET = [
   // Two documents one user matches: ambiguous.
   { _id: 'dup-1', _type: 'speaker', providers: ['github:4'] },
   { _id: 'dup-2', _type: 'speaker', knownEmails: ['dup@example.com'] },
+  { _id: 'holey', _type: 'speaker', knownEmails: [null, 'holey@example.com'] },
 ]
 async function groq(q: string, params: Record<string, unknown>) {
   return (await evaluate(parse(q), { dataset: DATASET, params })).get()
@@ -174,6 +175,25 @@ describe('identityJwtForSpeaker', () => {
       expect(h.identityReads).toContain('/api/auth/token')
     },
   )
+
+  it.each([408, 429])(
+    'logs %i from identity, without the session, and asks again next time',
+    async (status) => {
+      h.identityStatus = status
+      expect(await identityJwtForSpeaker('ada')).toBeNull()
+      expect(console.warn).toHaveBeenCalledWith(
+        `[identity] /api/auth/get-session answered ${status}`,
+      )
+      h.identityStatus = 200
+      expect(await identityJwtForSpeaker('ada')).toBe('the-jwt')
+    },
+  )
+
+  it('matches past a null entry in knownEmails', async () => {
+    h.accounts = [gh('9')]
+    h.user = mail('holey@example.com')
+    expect(await identityJwtForSpeaker('holey')).toBe('the-jwt')
+  })
 
   it('refuses when the accounts are missing, though the email matches', async () => {
     h.user = mail('ada@example.com')
