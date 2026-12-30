@@ -19,7 +19,8 @@ export const Refused: Story = {
     preview: {
       ...sharedSpeakerPreview,
       refusals: [
-        'Speaker speaker-1: the erasure is blocked for 1 reason(s) that can concern records outside this organization. Send this line to the platform operator, who sees each reason with `pnpm erase-speaker speaker-1`.',
+        'Speaker speaker-1: they are the only organizer of Example Conference 2026. Add another organizer to that conference, then run the preview again.',
+        'Speaker speaker-1: the erasure is blocked for 1 other reason(s) that can concern records outside this organization. Send this line to the platform operator, who sees each reason with `pnpm erase-speaker speaker-1`.',
       ],
     },
   },

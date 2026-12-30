@@ -146,15 +146,17 @@ of this organization's conferences. The erase runs at
 Session Feedback wait.
 
 **The page refuses**, and the operator uses the CLI, when the dry run has a
-refusal (for example the sole organizer of a conference; the page shows how many
-reasons there are, and the CLI dry run and the log show each one), when a social handle
-of the person is also listed by another speaker (`--accept-shared-handles`), or
-when more than five speaker profiles match the address.
+refusal, when a social handle of the person is also listed by another speaker
+(`--accept-shared-handles`), or when more than five speaker profiles match the
+address. The page puts one kind of refusal in words: the person is the only
+organizer of a conference of this organization, which an organizer can fix by
+adding another organizer. Every other refusal is only counted, and the CLI dry run
+and the log show each one.
 
 The audit record is a `privacyErasureLog` document: organizer id,
 organization id, time, counts and outcome:
 `clean`, `residual` (not clean, also for a run that stopped after a write),
-`failed` (nothing was written) or `refused`. A write whose outcome is unknown
+`failed` (nothing was written, also when planning the run failed) or `refused`. A write whose outcome is unknown
 adds the count `outcomeUnknown`.
 It holds no address and no subject id, and the `cleanup-notifications` cron
 deletes it after three years. The `[privacy-erasure] started` and `finished` (or

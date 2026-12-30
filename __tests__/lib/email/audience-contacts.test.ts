@@ -20,18 +20,22 @@
  * reported about itself.
  */
 
-const h = vi.hoisted(() => ({ resolveEmailSender: vi.fn() }))
+const h = vi.hoisted(() => ({
+  resolveEmailSender: vi.fn(),
+  isRateLimitError: vi.fn(() => false),
+}))
 
 vi.mock('@/lib/email/config', () => ({
   resolveEmailSender: h.resolveEmailSender,
   retryWithBackoff: async (fn: () => unknown) => await fn(),
   delay: async () => {},
-  isRateLimitError: () => false,
+  isRateLimitError: h.isRateLimitError,
   EMAIL_CONFIG: { RATE_LIMIT_DELAY: 0, MAX_RETRIES: 3 },
 }))
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { Conference } from '@/lib/conference/types'
+import type { Speaker } from '@/lib/speaker/types'
 import {
   removeContactFromAudience,
   syncAudienceWithContacts,
@@ -449,14 +453,15 @@ describe('a truncated contact list refuses to conclude (#895)', () => {
     const lines = errors.mock.calls.map(([first]) => String(first))
     expect(lines).toHaveLength(1)
     expect(lines[0]).toContain('REFUSED')
-    expect(lines[0]).toContain('unsubscribe-me@example.test')
+    expect(lines[0]).toContain('<address>')
     expect(lines[0]).toContain('STILL SUBSCRIBED')
     errors.mockRestore()
   })
 
-  it('still names the contact when an ordinary removal failure is logged', async () => {
+  it('still marks where the contact was when an ordinary removal failure is logged', async () => {
     // The other half of the Copilot note: a non-refusal failure used to log
-    // without the email or the `[Audience]` prefix, which made it ambiguous.
+    // without the email field or the `[Audience]` prefix, which made it
+    // ambiguous. The address itself is masked.
     const audienceId = await liveAudience()
     account.fillWith(audienceId, emails(30))
     account.breakContactsList('Boom')
@@ -475,7 +480,7 @@ describe('a truncated contact list refuses to conclude (#895)', () => {
     expect(String(removalLines[0][0])).toContain('[Audience]')
     expect(removalLines[0][1]).toMatchObject({
       audienceId,
-      email: 'speaker-25@example.test',
+      email: '<address>',
     })
     errors.mockRestore()
   })
@@ -737,5 +742,101 @@ describe('the speaker audience keeps its opt-outs (#1715)', () => {
     expect(
       (listed.data!.data[0] as { unsubscribed?: boolean }).unsubscribed,
     ).toBe(true)
+  })
+})
+
+describe('no address reaches the log', () => {
+  const who = 'ada@example.test'
+  const resendSays = `rejected ${who}`
+
+  let spies: ReturnType<typeof vi.spyOn>[]
+  beforeEach(() => {
+    spies = (['error', 'warn'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {}),
+    )
+  })
+  afterEach(() => {
+    h.isRateLimitError.mockReturnValue(false)
+    vi.restoreAllMocks()
+  })
+  const logged = () => {
+    const text = JSON.stringify(spies.flatMap((spy) => spy.mock.calls))
+    expect(text).toContain('<address>')
+    return text
+  }
+
+  it('when Resend refuses an addition', async () => {
+    account.contactsCreate.mockResolvedValueOnce({
+      data: null,
+      error: { message: resendSays },
+    })
+
+    await addSpeakerToAudience(account.client, await liveAudience(), {
+      email: who,
+      name: 'Ada',
+    } as Speaker)
+
+    expect(logged()).not.toContain(who)
+  })
+
+  it('still returns the failure for a contact with no address', async () => {
+    const result = await addSpeakerToAudience(
+      account.client,
+      await liveAudience(),
+      { name: 'Ada' } as Speaker,
+    )
+
+    expect(result.error?.message).toBe('Contact email is required')
+  })
+
+  it('when an addition is rate limited', async () => {
+    h.isRateLimitError.mockReturnValue(true)
+    account.contactsCreate.mockRejectedValueOnce(new Error('429'))
+
+    await addSpeakerToAudience(account.client, await liveAudience(), {
+      email: who,
+      name: 'Ada',
+    } as Speaker)
+
+    expect(logged()).not.toContain(who)
+  })
+
+  it.each([false, true])(
+    'when a removal fails (rate limited: %s)',
+    async (limited) => {
+      const audienceId = await liveAudience()
+      account.fillWith(audienceId, [who])
+      h.isRateLimitError.mockReturnValue(limited)
+      account.contactsRemove.mockResolvedValueOnce({
+        data: null,
+        error: { message: resendSays },
+      })
+
+      await removeContactFromAudience(account.client, audienceId, who)
+
+      expect(logged()).not.toContain(who)
+    },
+  )
+
+  it('when a removal is refused on an incomplete list', async () => {
+    const audienceId = await liveAudience()
+    account.fillWith(audienceId, emails(30))
+    account.breakContactCursor()
+
+    await removeContactFromAudience(account.client, audienceId, who)
+
+    expect(logged()).not.toContain(who)
+  })
+
+  it('when a sync fails on one contact', async () => {
+    account.fillWith(await liveAudience(), [who])
+    account.contactsRemove.mockResolvedValueOnce({
+      data: null,
+      error: { message: resendSays },
+    })
+
+    await syncAudienceWithContacts(conference, 'speakers', [])
+
+    expect(logged()).not.toContain(who)
   })
 })
