@@ -13,7 +13,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { SpeakerManagementModal } from '@/components/admin/SpeakerManagementModal'
 import type { Speaker } from '@/lib/speaker/types'
 
-const { updateAsync, emailAsync, onErrors } = vi.hoisted(() => ({
+const { updateAsync, emailAsync, onErrors, lock } = vi.hoisted(() => ({
+  lock: { locked: false },
   updateAsync: vi.fn(),
   emailAsync: vi.fn(),
   onErrors: {} as Record<string, (e: Error) => void>,
@@ -57,6 +58,7 @@ vi.mock('@/lib/trpc/client', () => ({
   api: {
     speaker: {
       admin: {
+        profileLock: { useQuery: () => ({ data: lock, isLoading: false }) },
         create: { useMutation: mutation('create', vi.fn()) },
         update: { useMutation: mutation('update', updateAsync) },
         updateEmail: { useMutation: mutation('email', emailAsync) },
@@ -97,6 +99,7 @@ afterEach(() => {
   cleanup()
   updateAsync.mockReset()
   emailAsync.mockReset()
+  lock.locked = false
 })
 
 describe('SpeakerManagementModal email change', () => {
@@ -121,5 +124,23 @@ describe('SpeakerManagementModal email change', () => {
 
     expect(await screen.findByText('Email already in use')).toBeTruthy()
     expect(onClose).not.toHaveBeenCalled()
+  })
+})
+
+describe('SpeakerManagementModal shared speaker', () => {
+  it('explains the lock and sends the opt-outs only', async () => {
+    lock.locked = true
+    updateAsync.mockResolvedValue(speaker)
+    const { onClose } = setup()
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+    expect(updateAsync.mock.calls[0][0]).toStrictEqual({
+      id: 'sp-1',
+      data: { socialTagOptOut: undefined, talkPhotosOptOut: undefined },
+    })
+    expect(emailAsync).not.toHaveBeenCalled()
+    expect(
+      screen.getByText(/also belongs to another organization/),
+    ).toBeTruthy()
   })
 })

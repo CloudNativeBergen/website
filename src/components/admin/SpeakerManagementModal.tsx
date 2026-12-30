@@ -53,6 +53,13 @@ export function SpeakerManagementModal({
     speakerId: editingSpeaker?._id,
   })
 
+  // A speaker shared with another organization: only the opt-outs can be saved.
+  const lockQuery = api.speaker.admin.profileLock.useQuery(
+    { id: editingSpeaker?._id ?? '' },
+    { enabled: isOpen && !!editingSpeaker },
+  )
+  const profileLocked = !!editingSpeaker && lockQuery.data?.locked === true
+
   // tRPC mutations
   const createMutation = api.speaker.admin.create.useMutation({
     onSuccess: (speaker) => {
@@ -84,6 +91,8 @@ export function SpeakerManagementModal({
     updateMutation.isPending ||
     updateEmailMutation.isPending ||
     isUploading
+  // Saving waits until the form knows which fields it may send.
+  const isCheckingLock = !!editingSpeaker && lockQuery.isLoading
 
   // Snapshot the pristine form (mirrors the reset effect below) so the
   // dirty-close guard only fires once the organizer has actually edited a field.
@@ -155,7 +164,8 @@ export function SpeakerManagementModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
 
-    const errors = validateForm()
+    // Locked fields are not sent, so they are not validated.
+    const errors = profileLocked ? {} : validateForm()
     if (Object.keys(errors).length > 0) {
       setValidationErrors(errors)
       return
@@ -168,9 +178,14 @@ export function SpeakerManagementModal({
       try {
         const speaker = await updateMutation.mutateAsync({
           id: editingSpeaker._id,
-          data: speakerData,
+          data: profileLocked
+            ? {
+                socialTagOptOut: speakerData.socialTagOptOut,
+                talkPhotosOptOut: speakerData.talkPhotosOptOut,
+              }
+            : speakerData,
         })
-        if (email && email !== editingSpeaker.email) {
+        if (!profileLocked && email && email !== editingSpeaker.email) {
           await updateEmailMutation.mutateAsync({
             id: editingSpeaker._id,
             email,
@@ -202,7 +217,17 @@ export function SpeakerManagementModal({
     >
       <form onSubmit={handleSubmit}>
         <div className="pb-6">
-          <div className="mb-6">
+          {profileLocked && (
+            <p className="mb-6 text-sm text-gray-600 dark:text-gray-400">
+              This speaker also belongs to another organization. Only an
+              organization that holds a speaker alone can edit the profile. You
+              can still record photo and social tagging opt-outs.
+            </p>
+          )}
+          <fieldset
+            disabled={profileLocked}
+            className="mb-6 [&:disabled_input]:opacity-60"
+          >
             <Input
               name="email"
               label="Email Address"
@@ -217,7 +242,7 @@ export function SpeakerManagementModal({
               This email will be used to contact the speaker and for
               authentication.
             </p>
-          </div>
+          </fieldset>
 
           <SpeakerDetailsForm
             speaker={speakerData}
@@ -234,6 +259,7 @@ export function SpeakerManagementModal({
             showEmailField={false}
             showImageUpload={true}
             showLinks={true}
+            profileLocked={profileLocked}
             className=""
             onImageUpload={uploadImage}
             // An ORGANIZER editing someone else (#1148): the opt-out rides this
@@ -292,7 +318,7 @@ export function SpeakerManagementModal({
             type="submit"
             color="brand"
             size="md"
-            disabled={isPending}
+            disabled={isPending || isCheckingLock}
             className="min-h-11"
           >
             {isPending

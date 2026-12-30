@@ -1,5 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite'
+import { expect, waitFor, within } from 'storybook/test'
+import { http, HttpResponse } from 'msw'
 import { XMarkIcon } from '@heroicons/react/24/outline'
+import { SpeakerManagementModal } from './SpeakerManagementModal'
 
 const meta = {
   title: 'Systems/Speakers/Admin/SpeakerManagementModal',
@@ -171,5 +174,52 @@ export const EditExisting: Story = {
           'Edit mode with pre-populated fields from the speaker profile. Uses `api.speaker.admin.update` and optionally `api.speaker.admin.updateEmail` mutations.',
       },
     },
+  },
+}
+
+/** A speaker who also belongs to another organization: opt-outs only. */
+export const SharedSpeaker: Story = {
+  render: () => (
+    <SpeakerManagementModal
+      isOpen
+      onClose={() => {}}
+      editingSpeaker={{
+        _id: 'speaker-shared',
+        _rev: '1',
+        _createdAt: '2026-01-01T00:00:00Z',
+        _updatedAt: '2026-01-01T00:00:00Z',
+        name: 'Jane Doe',
+        title: 'Senior Engineer at CloudCorp',
+        bio: 'Works on distributed systems.',
+        email: 'jane.doe@example.com',
+        links: ['https://example.com/jane'],
+        consent: {
+          dataProcessing: { granted: true },
+          publicProfile: { granted: true },
+        },
+      }}
+    />
+  ),
+  parameters: {
+    layout: 'fullscreen',
+    msw: {
+      handlers: [
+        http.get('/api/trpc/speaker.admin.profileLock', () =>
+          HttpResponse.json({ result: { data: { locked: true } } }),
+        ),
+      ],
+    },
+  },
+  play: async () => {
+    const body = within(document.body)
+    await waitFor(() => expect(body.getByLabelText('Name')).toBeDisabled())
+    await expect(body.getByLabelText('Bio')).toBeDisabled()
+    await expect(body.getByLabelText(/Email Address/)).toBeDisabled()
+    await expect(
+      body.getByLabelText("Don't tag me in social posts"),
+    ).toBeEnabled()
+    await expect(
+      body.getByLabelText('Hide photos of my talks from public pages'),
+    ).toBeEnabled()
   },
 }

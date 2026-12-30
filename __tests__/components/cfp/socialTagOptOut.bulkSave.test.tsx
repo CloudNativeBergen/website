@@ -183,6 +183,9 @@ vi.mock('@/lib/trpc/client', () => {
           }),
         },
         admin: {
+          profileLock: {
+            useQuery: () => ({ data: { locked: false }, isLoading: false }),
+          },
           create: { useMutation: noopMutation },
           updateEmail: { useMutation: noopMutation },
           update: {
