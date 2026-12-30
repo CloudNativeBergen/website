@@ -39,7 +39,8 @@ export const bodyHash = (body: string) =>
  *
  * No jti store: the assertion is bound to the body, so a replay within 60 s is
  * the same request. Each route must make repeating a request harmless:
- * provisioning by its idempotency key, proposal effects by a fixed message id.
+ * provisioning by its idempotency key, proposal effects by fixed message ids,
+ * which refuse a repeat within 10 minutes.
  */
 export async function verifyServiceAssertion(
   token: string | null,

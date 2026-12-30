@@ -338,9 +338,9 @@ describe('addMessage with a fixed id posts once', () => {
     messageId,
   }
   const MINUTE = 60_000
-  const storedAt = (_createdAt?: string) =>
-    documents.set(messageId, {
-      _id: messageId,
+  const storedAt = (_createdAt?: string, _id = messageId) =>
+    documents.set(_id, {
+      _id,
       _type: 'message',
       body: 'Withdrawn: earlier',
       ...(_createdAt !== undefined && { _createdAt }),
@@ -448,11 +448,64 @@ describe('addMessage with a fixed id posts once', () => {
 
       const posted = await addMessage(withdrawal)
 
-      expect(posted._id).not.toBe(messageId)
+      expect(posted._id).toBe(`${messageId}.2`)
       expect(messages()).toMatchObject([
         { _id: messageId, body: 'Withdrawn: earlier' },
         { _id: posted._id, body: 'Withdrawn: Ill' },
       ])
+    })
+
+    it('refuses a repeat of a second withdrawal', async () => {
+      storedAt(ago(30 * MINUTE))
+      await addMessage(withdrawal)
+      const conversationAfter = documents.get('conversation-1')
+
+      await expect(addMessage(withdrawal)).rejects.toBeInstanceOf(
+        MessageExistsError,
+      )
+      expect(messages()).toHaveLength(2)
+      expect(documents.get('conversation-1')).toEqual(conversationAfter)
+    })
+
+    it('lets one of three overlapping second withdrawals post', async () => {
+      storedAt(ago(30 * MINUTE))
+      const results = await Promise.allSettled(
+        [1, 2, 3].map(() => addMessage(withdrawal)),
+      )
+
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+      for (const r of results)
+        if (r.status === 'rejected')
+          expect(r.reason).toBeInstanceOf(MessageExistsError)
+      expect(messages()).toHaveLength(2)
+    })
+
+    it('applies the same 10 minutes to a numbered id', async () => {
+      storedAt(ago(60 * MINUTE))
+      storedAt(ago(10 * MINUTE - 1), `${messageId}.2`)
+      await expect(addMessage(withdrawal)).rejects.toBeInstanceOf(
+        MessageExistsError,
+      )
+
+      storedAt(ago(10 * MINUTE), `${messageId}.2`)
+      await expect(addMessage(withdrawal)).resolves.toMatchObject({
+        _id: `${messageId}.3`,
+      })
+    })
+
+    it('posts a tenth message, then nothing more', async () => {
+      storedAt(ago(60 * MINUTE))
+      for (let n = 2; n <= 9; n++)
+        storedAt(ago(60 * MINUTE), `${messageId}.${n}`)
+      await expect(addMessage(withdrawal)).resolves.toMatchObject({
+        _id: `${messageId}.10`,
+      })
+
+      storedAt(ago(60 * MINUTE), `${messageId}.10`)
+      await expect(addMessage(withdrawal)).rejects.toThrow(
+        `No free message id left for ${messageId}`,
+      )
+      expect(messages()).toHaveLength(10)
     })
   })
 
@@ -467,7 +520,7 @@ describe('addMessage with a fixed id posts once', () => {
 
     const posted = await addMessage(withdrawal)
 
-    expect(posted._id).not.toBe(messageId)
+    expect(posted._id).toBe(`${messageId}.2`)
     expect(messages()).toHaveLength(2)
   })
 })
