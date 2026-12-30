@@ -120,6 +120,7 @@ describe('toOrganizerProposal', () => {
         'language',
         'level',
         'outline',
+        'prerequisites',
         'reviewSummary',
         'reviews',
         'speakers',

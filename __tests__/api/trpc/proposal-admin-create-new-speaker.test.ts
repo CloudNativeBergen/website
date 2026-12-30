@@ -117,6 +117,18 @@ describe('proposal.admin.create with a new primary speaker', () => {
     mockTransaction.commit.mockResolvedValue({})
   })
 
+  it('creates a workshop when the capacity field is left blank, storing none', async () => {
+    await createAdminCaller().proposal.admin.create({
+      ...PROPOSAL_INPUT,
+      format: Format.workshop_120,
+      newSpeaker: { name: 'Nina Keynote', email: 'nina@example.com' },
+    })
+
+    const [, talkDoc] = createdDocuments()
+    expect(talkDoc.format).toBe(Format.workshop_120)
+    expect(talkDoc.capacity).toBeUndefined()
+  })
+
   it('creates the speaker AND the proposal in one transaction', async () => {
     const proposal = await createAdminCaller().proposal.admin.create({
       ...PROPOSAL_INPUT,

@@ -89,6 +89,7 @@ export function ProposalManagementModal({
         audiences: editingProposal.audiences || [],
         topics: validTopics,
         outline: editingProposal.outline || '',
+        prerequisites: editingProposal.prerequisites,
         tos: true,
       }
     }
@@ -327,6 +328,7 @@ export function ProposalManagementModal({
               audiences: editingProposal.audiences || [],
               topics: validTopics,
               outline: editingProposal.outline || '',
+              prerequisites: editingProposal.prerequisites,
               tos: true,
             }
           : {
