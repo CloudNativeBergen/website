@@ -585,12 +585,14 @@ describe('POST /api/cfp/service/proposal-effects: push to organizers', () => {
     },
   )
 
-  it('a submission does nothing else but expire caches', async () => {
+  it('a submission sends the push and does nothing else', async () => {
     // A reason from an earlier withdrawal can still be stored.
     seedTalk({ status: 'submitted' })
     await call(SUBMITTED)
     await runTasks()
-    expect(h.revalidateTag).toHaveBeenCalledOnce()
+    expect(h.sendNotification).toHaveBeenCalled()
+    expect(h.revalidateTag).not.toHaveBeenCalled()
+    expect(h.expireFeedbackCodeIndex).not.toHaveBeenCalled()
     expect(h.removeSpeakersFromAudience).not.toHaveBeenCalled()
     expect(messages()).toEqual([])
     expect(h.notifyNewMessage).not.toHaveBeenCalled()

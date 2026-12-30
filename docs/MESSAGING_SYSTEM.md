@@ -476,8 +476,9 @@ through the API uses the same call, only for web push (#2220).
   tells nobody again. A call after that counts as a new withdrawal while the talk
   is withdrawn: it posts under the next numbered id and tells people once. After
   ten messages for one talk the answer is `500` and nothing is posted.
-- **Every accepted call** expires the conference's public reads and its Feedback
-  Code index at once, as a withdrawal on the site does. The next read goes through
+- **Every accepted `withdrawn` or `updated` call** expires the conference's public
+  reads and its Feedback Code index at once, as a withdrawal on the site does. A
+  `submitted` call does not, because a submitted talk is not public. The next read goes through
   Sanity's CDN with `cacheMode: 'noStale'`. If it runs before Sanity has purged the
   CDN, `/program` can still show the old talk for up to an hour.
 - **A conference without a domain** gets every effect. Links in the emails then use

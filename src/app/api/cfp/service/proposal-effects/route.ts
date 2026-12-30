@@ -174,8 +174,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
     // At once: `/program` caches its render around a cached read with the same
     // tag, so a background refresh could store the old talk for another hour.
-    revalidateTag(conferenceTag(conferenceId), { expire: 0 })
-    expireFeedbackCodeIndex(conferenceId)
+    // A submitted talk is not public, so nothing cached shows it.
+    if (event !== 'submitted') {
+      revalidateTag(conferenceTag(conferenceId), { expire: 0 })
+      expireFeedbackCodeIndex(conferenceId)
+    }
 
     // Both events are named after the status they need.
     if (event === 'updated' || talk.status !== event)
