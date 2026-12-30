@@ -3363,12 +3363,16 @@ export const sponsorRouter = router({
           input.sponsorForConferenceId,
           'sponsorForConference',
         )
-        const { conference, error: conferenceError } =
-          await getConferenceForCurrentDomain({
-            sponsors: true,
-            includeSponsorRegistrationLink: true,
-            includeTicketSetup: true,
-          })
+        const {
+          conference,
+          error: conferenceError,
+          settingsUnavailable,
+        } = await getConferenceForCurrentDomain({
+          sponsors: true,
+          includeSponsorRegistrationLink: true,
+          includeTicketSetup: true,
+          checkSettings: true,
+        })
         if (conferenceError || !conference) {
           throw new TRPCError({
             code: 'INTERNAL_SERVER_ERROR',
@@ -3421,6 +3425,7 @@ export const sponsorRouter = router({
           // Sponsor ticket types are hidden on the public store: without the
           // invite link the email points at a page with nothing to claim.
           hasSponsorInviteLink: !!conference.sponsorRegistrationLink,
+          settingsUnavailable,
         }
       }),
 

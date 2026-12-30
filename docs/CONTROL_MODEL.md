@@ -75,7 +75,7 @@ running the event.
 | everything else (talk, proposal, schedule, sponsor, review, notification, …) | this app only                                               | this app only | per-page, `conferenceTag`                      |
 
 > [!NOTE]
-> Under the D1 cutover ([DATA_OWNERSHIP.md](./DATA_OWNERSHIP.md)), conference core settings and lifecycle are written only to D1 with Sanity copies frozen (#2013, #2015), and settings phase 1 (#2023) writes 18 more fields to D1. Organizations and domains are authoritative in tenant-directory D1.
+> Under the D1 cutover ([DATA_OWNERSHIP.md](./DATA_OWNERSHIP.md)), conference core settings and lifecycle are written only to D1 with Sanity copies frozen (#2013, #2015), and so are most of settings phases 1 to 3 (#1997). Organizations and domains are authoritative in tenant-directory D1.
 
 The one type both applications write is `organization`, and it is the reason
 the whole cache-coherence section below exists.

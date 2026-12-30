@@ -491,7 +491,14 @@ describe('settings phase 3 read flip (#2080)', () => {
         ),
       )
       return new Response(
-        JSON.stringify({ data: { conference: { id: 'conf-1', ...asked } } }),
+        JSON.stringify({
+          data: {
+            conference: { id: 'conf-1', ...asked },
+            ...(query.includes('rolloutFlags') && {
+              rolloutFlags: { d1Write: false },
+            }),
+          },
+        }),
       )
     })
   const read = (includeTicketSetup = false) =>

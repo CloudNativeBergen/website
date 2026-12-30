@@ -428,3 +428,33 @@ export const Default: Story = {}
 export const Mobile: Story = {
   parameters: { viewport: { defaultViewport: 'mobile1' } },
 }
+
+/** The current values could not be read: no values and no way to edit them. */
+export const SettingsNotLoaded: Story = {
+  render: () => (
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <InfoCard
+        title="Communication"
+        icon={EnvelopeIcon}
+        editUrl={EDIT_URL}
+        action={<EditPencil />}
+        unavailable
+      >
+        <FieldRow label="Contact Email" value="old@example.com" type="email" />
+      </InfoCard>
+      <InfoCard
+        title="Venue"
+        icon={MapPinIcon}
+        editUrl={EDIT_URL}
+        action={<EditPencil />}
+      >
+        <FieldRow label="City" value="Bergen" />
+      </InfoCard>
+    </div>
+  ),
+}
+
+export const SettingsNotLoadedMobile: Story = {
+  ...SettingsNotLoaded,
+  parameters: { viewport: { defaultViewport: 'mobile1' } },
+}

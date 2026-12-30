@@ -125,6 +125,11 @@ const TICKET_FILTER_LABELS: Record<TicketFilterState, string> = {
   unclaimed: 'Not claimed (Chase list)',
 }
 
+/** As `volunteer.getById` returns it. */
+type EmailModalVolunteer = VolunteerWithConference & {
+  settingsUnavailable?: boolean
+}
+
 export default function VolunteerAdminPage() {
   const notify = useNotificationSafe()
   const [selectedVolunteerId, setSelectedVolunteerId] = useState<string | null>(
@@ -142,7 +147,7 @@ export default function VolunteerAdminPage() {
   // Ids the "remind to register ticket" confirm is about to send to.
   const [reminderTargets, setReminderTargets] = useState<string[] | null>(null)
   const [emailModalVolunteer, setEmailModalVolunteer] =
-    useState<VolunteerWithConference | null>(null)
+    useState<EmailModalVolunteer | null>(null)
   const [pendingApprovalReviewNotes, setPendingApprovalReviewNotes] =
     useState('')
   const [reviewNotes, setReviewNotes] = useState('')
@@ -630,7 +635,7 @@ export default function VolunteerAdminPage() {
     })
   }
 
-  const handleOpenApprovalModal = (volunteer: VolunteerWithConference) => {
+  const handleOpenApprovalModal = (volunteer: EmailModalVolunteer) => {
     setPendingApprovalReviewNotes(reviewNotes)
     setEmailModalVolunteer(volunteer)
     setEmailModalOpen(true)
@@ -678,7 +683,10 @@ export default function VolunteerAdminPage() {
       data.slackInviteUrl !== undefined &&
       nextSlack !== (conf?.volunteerSlackInviteUrl ?? '')
 
-    if (shouldSaveTicket || shouldSaveSlack) {
+    if (
+      !emailModalVolunteer.settingsUnavailable &&
+      (shouldSaveTicket || shouldSaveSlack)
+    ) {
       try {
         await updateVolunteerLinks.mutateAsync({
           ...(shouldSaveTicket
@@ -1686,6 +1694,7 @@ export default function VolunteerAdminPage() {
           onSend={handleSendApprovalEmail}
           onSaveLinks={handleSaveVolunteerLinks}
           isSavingLinks={updateVolunteerLinks.isPending}
+          settingsUnavailable={emailModalVolunteer.settingsUnavailable}
         />
       )}
 

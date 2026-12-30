@@ -109,6 +109,11 @@ export const WithoutConfiguredLinks: Story = {
   },
 }
 
+/** The current links could not be read: they cannot be saved from here. */
+export const LinksNotLoaded: Story = {
+  args: { settingsUnavailable: true },
+}
+
 export const Dark: Story = {
   parameters: {
     theme: 'dark',

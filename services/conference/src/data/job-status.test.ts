@@ -80,7 +80,7 @@ describe('conference parity status storage', () => {
     })
     // A dual-written column (#2064): frozen ones like city are not compared.
     sqlite.exec(
-      "UPDATE conferences SET contact_email = 'private@wrong.example'",
+      "UPDATE conferences SET analytics_pirsch_code = 'private@wrong.example'",
     )
     await run()
     expect(status()).toEqual({
@@ -91,7 +91,7 @@ describe('conference parity status storage', () => {
       affected: 1,
       granted: null,
       detail: JSON.stringify([
-        { conferenceId: 'conf-a', fields: ['contact_email'] },
+        { conferenceId: 'conf-a', fields: ['analytics_pirsch_code'] },
       ]),
     })
     expect(
@@ -145,7 +145,7 @@ describe('conference parity status storage', () => {
     async (outcome) => {
       if (outcome === 'drift')
         sqlite.exec(
-          "UPDATE conferences SET contact_email = 'private@wrong.example'",
+          "UPDATE conferences SET analytics_pirsch_code = 'private@wrong.example'",
         )
       if (outcome === 'unknown')
         sanity.fetch.mockRejectedValue(new Error('private failure text'))

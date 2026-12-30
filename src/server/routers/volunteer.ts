@@ -43,6 +43,7 @@ import type {
   VolunteerWithConference,
 } from '@/lib/volunteer/types'
 import { getConferenceForCurrentDomain } from '@/lib/conference/sanity'
+import { requestDomain } from '@/lib/conference/request-domain'
 import { sendVolunteerApprovalEmail } from '@/lib/email/volunteer'
 import {
   fetchRedeemedVolunteerEmails,
@@ -504,7 +505,11 @@ export const volunteerRouter = router({
           // OWNERSHIP (#730): a READ of the same unscoped lookup — volunteer
           // applications carry contact details, so scope it like the mutations.
           await requireDocumentInCurrentConference(input.id, 'volunteer')
-          const { volunteer, error } = await getVolunteerById(input.id)
+          const { volunteer, error, settingsUnavailable } =
+            await getVolunteerById(input.id, {
+              checkSettings: true,
+              requestHost: await requestDomain(),
+            })
 
           if (error) {
             throw new TRPCError({
@@ -521,7 +526,11 @@ export const volunteerRouter = router({
             })
           }
 
-          return volunteer
+          return {
+            ...volunteer,
+            /** The conference links may be old: do not offer to save them. */
+            ...(settingsUnavailable && { settingsUnavailable }),
+          }
         } catch (error) {
           if (error instanceof TRPCError) throw error
           throw new TRPCError({

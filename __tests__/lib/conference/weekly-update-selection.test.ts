@@ -108,7 +108,12 @@ describe('getConferencesForWeeklyUpdate — bounded cron selection', () => {
   it('still keeps a conference that ends TODAY (the JS filter is unchanged)', async () => {
     const today = new Date().toISOString().slice(0, 10)
     liveFetch.mockResolvedValue([
-      { _id: 'c-live', title: 'Live', endDate: today },
+      {
+        _id: 'c-live',
+        title: 'Live',
+        endDate: today,
+        salesNotificationChannel: '#sales',
+      },
     ])
     const result = await getConferencesForWeeklyUpdate()
     expect(result.map((c) => c._id)).toEqual(['c-live'])
@@ -116,16 +121,44 @@ describe('getConferencesForWeeklyUpdate — bounded cron selection', () => {
 
   it('still drops a conference that has ended, even if the query returned it', async () => {
     liveFetch.mockResolvedValue([
-      { _id: 'c-over', title: 'Over', endDate: '2020-01-01' },
-      { _id: 'c-future', title: 'Future', endDate: '2999-01-01' },
+      {
+        _id: 'c-over',
+        title: 'Over',
+        endDate: '2020-01-01',
+        salesNotificationChannel: '#sales',
+      },
+      {
+        _id: 'c-future',
+        title: 'Future',
+        endDate: '2999-01-01',
+        salesNotificationChannel: '#sales',
+      },
     ])
     const result = await getConferencesForWeeklyUpdate()
     expect(result.map((c) => c._id)).toEqual(['c-future'])
   })
 
-  it('still requires a non-empty sales notification channel', async () => {
-    await getConferencesForWeeklyUpdate()
-    expect(queryOf()).toContain('salesNotificationChannel != ""')
+  // Filtered after the D1 merge, never on Sanity's frozen copy (#1997).
+  it('drops a conference without a sales notification channel', async () => {
+    const endDate = '2999-01-01'
+    liveFetch.mockResolvedValue([
+      { _id: 'c-none', title: 'None', endDate },
+      {
+        _id: 'c-blank',
+        title: 'Blank',
+        endDate,
+        salesNotificationChannel: ' ',
+      },
+      {
+        _id: 'c-set',
+        title: 'Set',
+        endDate,
+        salesNotificationChannel: '#sales',
+      },
+    ])
+    const result = await getConferencesForWeeklyUpdate()
+    expect(result.map((c) => c._id)).toEqual(['c-set'])
+    expect(queryOf()).not.toContain('salesNotificationChannel')
   })
 })
 
@@ -139,6 +172,7 @@ describe('getConferencesForWeeklyUpdate — D1 merge', () => {
         title: 'Sanity Title',
         domains: ['live.example.com'],
         endDate: '2999-01-01',
+        salesNotificationChannel: '#sales',
       },
     ])
     const fetchMock = vi.fn().mockResolvedValue(
@@ -171,6 +205,7 @@ describe('getConferencesForWeeklyUpdate — D1 merge', () => {
         title: 'Sanity Title',
         domains: ['live.example.com'],
         endDate: '2999-01-01',
+        salesNotificationChannel: '#sales',
       },
     ])
     const fetchMock = vi.fn()
@@ -192,6 +227,7 @@ describe('getConferencesForWeeklyUpdate — D1 merge', () => {
         title: 'Sanity Title',
         domains: ['live.example.com'],
         endDate: '2999-01-01',
+        salesNotificationChannel: '#sales',
       },
     ])
     const fetchMock = vi
@@ -228,6 +264,7 @@ describe('getConferencesForWeeklyUpdate — drafts (#2332)', () => {
     title: id,
     organization: ORG,
     endDate: '2999-01-01',
+    salesNotificationChannel: '#sales',
     domains,
   })
 

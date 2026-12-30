@@ -195,7 +195,18 @@ describe('speaker briefing procedures', () => {
       uncached: true,
       includeSpeakerRegistrationLink: true,
       includeTicketSetup: true,
+      checkSettings: true,
     })
+  })
+
+  it('tells the page when the saved channel may be an old one', async () => {
+    getConferenceMock.mockResolvedValue({
+      conference: CONFERENCE,
+      domain: 'a.example.com',
+      error: null,
+      settingsUnavailable: true,
+    })
+    expect((await caller().briefingSpeakers()).settingsUnavailable).toBe(true)
   })
 
   it('passes mentionChannel into the Slack payload', async () => {

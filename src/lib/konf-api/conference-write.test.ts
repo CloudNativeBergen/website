@@ -47,6 +47,19 @@ describe('isMovedConferenceField (#1997)', () => {
     'visibility',
     'socialLinks',
     'theme',
+    'sponsorRegistrationLink',
+    'speakerRegistrationLink',
+    'volunteerRegistrationLink',
+    'contactEmail',
+    'cfpEmail',
+    'sponsorEmail',
+    'salesNotificationChannel',
+    'cfpNotificationChannel',
+    'speakerSlackChannel',
+    'speakerSlackInviteUrl',
+    'volunteerSlackInviteUrl',
+    'ticketCapacity',
+    'ticketTargets',
   ])('recognises %s as a moved field', (key) => {
     expect(isMovedConferenceField(key)).toBe(true)
   })
@@ -54,9 +67,8 @@ describe('isMovedConferenceField (#1997)', () => {
   it.each([
     'description',
     'organizerAddress',
-    'contactEmail',
-    'sponsorEmail',
-    'volunteerRegistrationLink',
+    'ticketingProvider',
+    'checkinCustomerId',
     'cateringInfo',
     'travelInfo',
     'announcement',
@@ -117,7 +129,7 @@ describe('movedConferencePatch settings phase 1 (#2019)', () => {
 })
 
 describe('movedConferencePatch settings phase 2 (#2038)', () => {
-  it('sends every phase 2 key to D1, keeps nulls, and leaves Sanity owning them', () => {
+  it('sends every phase 2 key to D1, keeps nulls, and moves them all (#1997)', () => {
     const input = {
       sponsorRegistrationLink: 'https://t.example/s',
       speakerRegistrationLink: 'https://t.example/sp',
@@ -132,9 +144,8 @@ describe('movedConferencePatch settings phase 2 (#2038)', () => {
       volunteerSlackInviteUrl: 'https://join.slack.com/v',
     }
     expect(movedConferencePatch({ ...input, description: 'x' })).toEqual(input)
-    // Not read from D1 yet, so Sanity still gets them.
     for (const k of Object.keys(input))
-      expect(isMovedConferenceField(k)).toBe(false)
+      expect(isMovedConferenceField(k)).toBe(true)
   })
 })
 
@@ -146,7 +157,9 @@ describe('parity columns agree with the write split (#1917)', () => {
   const camel = (col: string) =>
     col === 'organizer_name'
       ? 'organizer'
-      : col.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
+      : /^ticket_(sales_|target)/.test(col)
+        ? 'ticketTargets'
+        : col.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
   // Not a settings input key: the row's identity, lifecycleStatus's derived
   // gate, and showVanityMetrics (nested; the tickets router writes it to D1
   // only for d1_write tenants).
@@ -178,7 +191,7 @@ describe('parity columns agree with the write split (#1917)', () => {
 })
 
 describe('movedConferencePatch settings phase 3 (#2080)', () => {
-  it('sends every phase 3 key to D1, flattens ticketTargets, strips role keys, and leaves Sanity owning them', () => {
+  it('sends every phase 3 key to D1, flattens ticketTargets, strips role keys, and moves only capacity and targets', () => {
     const input = {
       ticketingProvider: 'checkin',
       checkinCustomerId: 1,
@@ -209,7 +222,8 @@ describe('movedConferencePatch settings phase 3 (#2080)', () => {
       ticketTargetMilestones: milestones,
       ticketTypeRoles: [{ typeName: 'X', admits: false }],
     })
+    const moved = ['ticketCapacity', 'ticketTargets']
     for (const k of [...Object.keys(input), 'ticketTargets', 'ticketTypeRoles'])
-      expect(isMovedConferenceField(k)).toBe(false)
+      expect(isMovedConferenceField(k), k).toBe(moved.includes(k))
   })
 })

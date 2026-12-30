@@ -80,12 +80,16 @@ const ok: TicketAnalysisOutcome = {
   },
 }
 
-function renderClient(analysisData: {
-  paidAnalysis: TicketAnalysisOutcome
-  allTicketsAnalysis: TicketAnalysisOutcome
-}) {
+function renderClient(
+  analysisData: {
+    paidAnalysis: TicketAnalysisOutcome
+    allTicketsAnalysis: TicketAnalysisOutcome
+  },
+  settingsUnavailable?: boolean,
+) {
   return render(
     <TicketAnalysisClient
+      settingsUnavailable={settingsUnavailable}
       ticketCounts={{ all: tickets.length, paid: tickets.length, free: 0 }}
       coverageNote={null}
       participantTally={{
@@ -118,6 +122,16 @@ function renderClient(analysisData: {
     />,
   )
 }
+
+describe('targets that could not be loaded (#1997)', () => {
+  it('offers no target editor, and says why', () => {
+    renderClient({ paidAnalysis: ok, allTicketsAnalysis: ok }, true)
+    expect(screen.queryByTestId('target-editor')).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /could not be loaded.*Reload the page/,
+    )
+  })
+})
 
 describe('a failed analysis', () => {
   it('renders as a failure, not as a zeroed analysis', () => {

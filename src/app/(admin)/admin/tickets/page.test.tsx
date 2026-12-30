@@ -302,3 +302,20 @@ describe('the page and the procedure cannot diverge', () => {
     }
   })
 })
+
+describe('targets that could not be loaded (#1997)', () => {
+  it.each([
+    [true, 0],
+    [false, 1],
+  ])('settingsUnavailable %s: %i target editors', async (value, editors) => {
+    h.getConference.mockResolvedValue({
+      ...(await h.getConference()),
+      settingsUnavailable: value,
+    })
+    render(await AdminTickets())
+    expect(h.getConference).toHaveBeenLastCalledWith(
+      expect.objectContaining({ checkSettings: true }),
+    )
+    expect(screen.queryAllByTestId('target-editor')).toHaveLength(editors)
+  })
+})

@@ -6,6 +6,7 @@ import { CheckIcon } from '@heroicons/react/24/solid'
 import type { PortableTextBlock } from '@portabletext/editor'
 import type { PortableTextBlock as PortableTextBlockForHTML } from '@portabletext/types'
 import { EmailModal } from '@/components/admin/EmailModal'
+import { SettingsUnavailable } from '@/components/admin/SettingsUnavailable'
 import { useNotification } from '@/components/admin/NotificationProvider'
 import { BroadcastTemplate } from '@/components/email/BroadcastTemplate'
 import { api } from '@/lib/trpc/client'
@@ -1465,10 +1466,17 @@ function SponsorSendComposer({
     ) : null
   const noInviteLinkHint =
     isDiscount && codesQuery.data && !codesQuery.data.hasSponsorInviteLink ? (
-      <SponsorInviteLinkPrompt
-        fallbackUrl={codesQuery.data.ticketUrl}
-        onSaved={() => utils.sponsor.crm.discountCodeOptions.invalidate()}
-      />
+      codesQuery.data.settingsUnavailable ? (
+        <SettingsUnavailable>
+          The current settings could not be loaded, so the email may miss the
+          sponsor ticket invite link. Reload the page before you send it.
+        </SettingsUnavailable>
+      ) : (
+        <SponsorInviteLinkPrompt
+          fallbackUrl={codesQuery.data.ticketUrl}
+          onSaved={() => utils.sponsor.crm.discountCodeOptions.invalidate()}
+        />
+      )
     ) : null
   const noCodeHint =
     isDiscount && sponsorCodeOptions.length > 0 && chosenCodes.length === 0 ? (

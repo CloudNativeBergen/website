@@ -122,7 +122,8 @@ import { buildBriefingSlackMessage } from '@/lib/slack/speaker-briefing'
 import { postSlackMessage } from '@/lib/slack/client'
 import { resolveConferenceSlackToken } from '@/lib/slack/token'
 import { conferenceBaseUrl } from '@/lib/conference/baseUrl'
-import { mergeConference } from '@/lib/conference/merge'
+import { mergeConference, settingsFrozen } from '@/lib/conference/merge'
+import { requestDomain } from '@/lib/conference/request-domain'
 import { osloTodayDateString } from '@/lib/time'
 import {
   redatePlanForConference,
@@ -131,20 +132,27 @@ import {
 
 /** The current domain's conference, for the speaker briefing procedures. */
 async function briefingConference() {
+  return (await readBriefingConference()).conference
+}
+
+/** {@link briefingConference}, and whether its channel can be edited. */
+async function readBriefingConference() {
   // Uncached: a send right after a save must see the saved info.
-  const { conference, error } = await getConferenceForCurrentDomain({
-    uncached: true,
-    // The speaker Slack invite (#164) is part of the briefing and its hash.
-    includeSpeakerRegistrationLink: true,
-    includeTicketSetup: true,
-  })
+  const { conference, error, settingsUnavailable } =
+    await getConferenceForCurrentDomain({
+      uncached: true,
+      // The speaker Slack invite (#164) is part of the briefing and its hash.
+      includeSpeakerRegistrationLink: true,
+      includeTicketSetup: true,
+      checkSettings: true,
+    })
   if (error || !conference?._id) {
     throw new TRPCError({
       code: 'NOT_FOUND',
       message: 'Could not resolve conference from domain',
     })
   }
-  return conference
+  return { conference, settingsUnavailable }
 }
 
 /**
@@ -386,9 +394,9 @@ async function applyConferencePatch(
   // through api.konf.app; Sanity copies are frozen and not updated. Non-moved fields
   // still go to Sanity as before. Tenants without d1_write write all fields to
   // Sanity unchanged. A failure writing D1 aborts before Sanity is touched.
-  // Settings phase 1 (#2019): the public fields are moved; the members-only
-  // ones still go to Sanity too (conference-write.ts). Prefixed (nested)
-  // fieldsets hold no moved fields.
+  // `isMovedConferenceField` says which fields are moved; the other D1 fields
+  // still go to Sanity too (conference-write.ts). Prefixed (nested) fieldsets
+  // hold no moved fields.
   const d1 =
     !pathPrefix &&
     (await writeMovedToD1(
@@ -554,6 +562,8 @@ export async function createEditionFromSource(
   receipt?: EditionReceipt,
   /** The host tenant-directory will route to it; checked when it is the only one. */
   expectedHost?: string,
+  /** The request's host, when the source was resolved from it. */
+  requestHost?: string,
 ): Promise<{
   conferenceId: string
   domains?: string[]
@@ -597,9 +607,24 @@ export async function createEditionFromSource(
       message: 'Could not resolve the source conference',
     })
   }
-  // #1997: D1 owns the moved fields, so clone from the merged values;
-  // editorial fields stay Sanity's. Unflagged or failing: Sanity as-is.
-  const source = await mergeConference(sanitySource)
+  // #1997: D1 owns the moved fields, the members-only channels included, so
+  // clone from the merged values; editorial fields stay Sanity's. Unflagged:
+  // Sanity as-is. If D1 cannot be read, Sanity's copy of those fields may be
+  // old, and the new edition would keep the old values: refuse before any write.
+  let fellBack = false
+  const source = await mergeConference(sanitySource, {
+    ticketSetup: true,
+    onFallback: () => {
+      fellBack = true
+    },
+  })
+  if (fellBack && (await settingsFrozen(sanitySource, requestHost))) {
+    throw new TRPCError({
+      code: 'SERVICE_UNAVAILABLE',
+      message:
+        'The current settings could not be loaded, so no edition was created. Wait a minute and try again.',
+    })
+  }
 
   // GLOBAL domain uniqueness — the authority. `input.domains` is already
   // normalized/validated for shape by the schema. Uniqueness is judged by
@@ -1147,7 +1172,7 @@ export const conferenceRouter = router({
    * confirmed speakers of THAT conference are loaded.
    */
   briefingSpeakers: adminProcedure.query(async () => {
-    const conference = await briefingConference()
+    const { conference, settingsUnavailable } = await readBriefingConference()
     const speakers = await loadBriefingSpeakers(conference)
     const version = briefingVersion(conference)
     const history = await getBriefingSendHistory(
@@ -1169,6 +1194,7 @@ export const conferenceRouter = router({
       version,
       history,
       slackChannel: conference.speakerSlackChannel ?? null,
+      settingsUnavailable,
       slackLastPostedAt: slack?.lastSentAt ?? null,
       ended: briefingClosed(conference),
     }
@@ -1939,7 +1965,13 @@ export const conferenceRouter = router({
   createEdition: adminProcedure
     .input(CreateEditionSchema)
     .mutation(async ({ input }) =>
-      createEditionFromSource(await resolveConferenceId(), input),
+      createEditionFromSource(
+        await resolveConferenceId(),
+        input,
+        undefined,
+        undefined,
+        await requestDomain(),
+      ),
     ),
 
   // === Homepage composer preview (E3) ======================================

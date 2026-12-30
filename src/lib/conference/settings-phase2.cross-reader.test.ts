@@ -131,7 +131,7 @@ vi.mock('@/lib/sanity/client', () => {
 let d1Extra: Record<string, unknown> = {}
 const gateway = vi.fn(async (_: unknown, init: RequestInit) => {
   const { query } = JSON.parse(String(init.body)) as { query: string }
-  if (query.includes('rolloutFlags'))
+  if (query.startsWith('{ rolloutFlags'))
     return new Response(
       JSON.stringify({ data: { rolloutFlags: { apiRead: true } } }),
     )
@@ -141,7 +141,14 @@ const gateway = vi.fn(async (_: unknown, init: RequestInit) => {
     ),
   )
   return new Response(
-    JSON.stringify({ data: { conference: { id: 'conf-1', ...asked } } }),
+    JSON.stringify({
+      data: {
+        conference: { id: 'conf-1', ...asked },
+        ...(query.includes('rolloutFlags') && {
+          rolloutFlags: { d1Write: true },
+        }),
+      },
+    }),
   )
 })
 
@@ -270,6 +277,20 @@ describe('every phase 2 settings reader sees each field from D1 (#2038)', () => 
     expect(merged.cfpEmail).toBe(D1.cfpEmail)
   })
 
+  // Sanity's copy is frozen (#1997): refusing a value the subgraph stored
+  // would show an old one. Its check is URL parsing plus the protocol.
+  it('a URL the subgraph accepts is taken from D1', async () => {
+    d1Extra = {
+      sponsorRegistrationLink: 'http://d1.example/a pass',
+      speakerSlackInviteUrl: 'HTTPS://d1.example/slack',
+    }
+    const { mergeConference } = await import('./merge')
+    const merged = await mergeConference(structuredClone(SANITY), {
+      ticketSetup: true,
+    })
+    expect(merged).toMatchObject(d1Extra)
+  })
+
   it('mergeConference without an option leaves the members-only fields on Sanity', async () => {
     const { mergeConference } = await import('./merge')
     const merged = await mergeConference(structuredClone(SANITY))
@@ -283,6 +304,15 @@ describe('every phase 2 settings reader sees each field from D1 (#2038)', () => 
     const { getConferencesForWeeklyUpdate } = await import('./sanity')
     const [c] = await getConferencesForWeeklyUpdate()
     expect(pick(c as never, ALL)).toEqual(EXPECTED)
+  })
+
+  it('the weekly update cron: a channel that only D1 has (#1997)', async () => {
+    sanityFetch.mockResolvedValueOnce([
+      { ...SANITY, salesNotificationChannel: null, endDate: '2999-01-01' },
+    ] as never)
+    const { getConferencesForWeeklyUpdate } = await import('./sanity')
+    const [c] = await getConferencesForWeeklyUpdate()
+    expect(c?.salesNotificationChannel).toBe(D1.salesNotificationChannel)
   })
 
   it('the sponsor portal: ticket link and emails', async () => {

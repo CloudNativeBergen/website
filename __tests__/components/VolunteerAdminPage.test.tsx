@@ -5,6 +5,7 @@
  * the manual "Mark Confirmed" and "Revert to Approved" actions, the reject
  * confirmation and the unsaved-review-notes warning on the volunteer admin page.
  */
+import type { ReactNode } from 'react'
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { VolunteerStatus } from '@/lib/volunteer/types'
 
@@ -17,6 +18,9 @@ const {
   ticketState,
   reminderMutate,
   bulkStatusMutate,
+  linksMutate,
+  sendEmailMutate,
+  settings,
 } = vi.hoisted(() => {
   const volunteers = [
     {
@@ -67,7 +71,13 @@ const {
   } = { data: undefined }
   const reminderMutate = vi.fn().mockResolvedValue({ sent: 1, failed: [] })
   const bulkStatusMutate = vi.fn().mockResolvedValue({ updated: 2, skipped: 0 })
+  const linksMutate = vi.fn().mockResolvedValue({ success: true })
+  const sendEmailMutate = vi.fn().mockResolvedValue({ success: true })
+  const settings = { unavailable: false }
   return {
+    linksMutate,
+    sendEmailMutate,
+    settings,
     bulkStatusMutate,
     volunteers,
     listState,
@@ -105,8 +115,9 @@ vi.mock('@/lib/trpc/client', () => ({
         },
         getById: {
           useQuery: (input: { id: string }) => {
+            const v = volunteers.find((x) => x._id === input.id)
             return {
-              data: volunteers.find((v) => v._id === input.id),
+              data: v && { ...v, settingsUnavailable: settings.unavailable },
               isLoading: false,
               error: null,
             }
@@ -118,7 +129,12 @@ vi.mock('@/lib/trpc/client', () => ({
             isPending: false,
           }),
         },
-        sendEmail: { useMutation: mutation },
+        sendEmail: {
+          useMutation: () => ({
+            mutateAsync: sendEmailMutate,
+            isPending: false,
+          }),
+        },
         sendBulkEmail: { useMutation: mutation },
         sendTicketReminder: {
           useMutation: () => ({
@@ -147,8 +163,27 @@ vi.mock('@/lib/trpc/client', () => ({
         },
       },
     },
-    conference: { updateVolunteerLinks: { useMutation: mutation } },
+    conference: {
+      updateVolunteerLinks: {
+        useMutation: () => ({ mutateAsync: linksMutate, isPending: false }),
+      },
+    },
   },
+}))
+
+// The editor and preview are not under test: the links field and Send are.
+vi.mock('@/components/admin/EmailModal', () => ({
+  EmailModal: (props: {
+    extraField: { content: ReactNode }
+    onSend: (data: { subject: string; message: never[] }) => void
+  }) => (
+    <div>
+      {props.extraField.content}
+      <button onClick={() => props.onSend({ subject: 'S', message: [] })}>
+        Send now
+      </button>
+    </div>
+  ),
 }))
 
 vi.mock('next/navigation', () => ({
@@ -181,6 +216,10 @@ afterEach(() => {
   ticketState.data = undefined
   reminderMutate.mockClear()
   bulkStatusMutate.mockClear()
+  linksMutate.mockClear()
+  sendEmailMutate.mockClear()
+  settings.unavailable = false
+  window.localStorage.clear()
 })
 
 describe('VolunteerAdminPage', () => {
@@ -442,5 +481,56 @@ describe('VolunteerAdminPage', () => {
         volunteerIds: ['v-approved'],
       }),
     )
+  })
+})
+
+describe('the links in the approval email', () => {
+  const LINK = 'https://example.com/new'
+  const editLink = async () => {
+    renderPage()
+    fireEvent.click(screen.getAllByText('Alice')[0])
+    fireEvent.click(
+      (await screen.findAllByRole('button', { name: /Approval Email/ }))[0],
+    )
+    fireEvent.change(await screen.findByLabelText('Ticket Link:'), {
+      target: { value: LINK },
+    })
+  }
+  const send = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Send now' }))
+    await waitFor(() =>
+      expect(sendEmailMutate).toHaveBeenCalledWith(
+        expect.objectContaining({ ticketUrl: LINK }),
+      ),
+    )
+  }
+
+  it('a changed link can be saved, and is saved on send', async () => {
+    await editLink()
+    expect(
+      screen.getByRole('button', { name: 'Save links to conference' }),
+    ).toBeInTheDocument()
+    await send()
+    expect(linksMutate).toHaveBeenCalledWith({
+      volunteerRegistrationLink: LINK,
+    })
+  })
+
+  it('links that may be old: no save button, and a notice (#1997)', async () => {
+    settings.unavailable = true
+    await editLink()
+    expect(
+      screen.queryByRole('button', { name: 'Save links to conference' }),
+    ).toBeNull()
+    expect(
+      screen.getByText(/current links could not be loaded/),
+    ).toBeInTheDocument()
+  })
+
+  it('links that may be old: sending does not save them (#1997)', async () => {
+    settings.unavailable = true
+    await editLink()
+    await send()
+    expect(linksMutate).not.toHaveBeenCalled()
   })
 })

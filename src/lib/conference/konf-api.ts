@@ -61,6 +61,9 @@ type QueryData = ResultOf<typeof QUERY_DOC>
  * server lane (`site:server`, minted by the gateway for a verified site
  * assertion alone), so this read only ever runs server-side with the signed
  * assertion, as its own request and its own cache entry.
+ *
+ * `rolloutFlags` tells an accepted assertion from an ignored one: the gateway
+ * then answers by Origin, with null in every members-only field and no error.
  */
 const PRIVATE_QUERY = `{ conference {
   id checkinCustomerId ticketCapacity
@@ -70,7 +73,7 @@ const PRIVATE_QUERY = `{ conference {
   sponsorRegistrationLink speakerRegistrationLink salesNotificationChannel
   cfpNotificationChannel speakerSlackChannel speakerSlackInviteUrl
   volunteerSlackInviteUrl
-} }` as const
+} rolloutFlags { d1Write } }` as const
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- typing only
 const PRIVATE_DOC = graphql(PRIVATE_QUERY)
 export type PrivateConference = NonNullable<
@@ -96,13 +99,17 @@ const PHASE3_CHECKS: Record<string, (v: unknown) => boolean> = {
 }
 
 // Settings phase 2 (#2038). The subgraph validates on write; these only keep
-// a malformed value from replacing Sanity's.
+// a malformed value from replacing Sanity's. They must accept all the subgraph
+// accepts (services/conference/src/subgraph.ts): Sanity's copy is frozen
+// (#1997), so a value refused here would show an old one.
 const isEmail = (v: unknown) =>
   typeof v === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)
-const isHttps = (v: unknown) =>
-  typeof v === 'string' && /^https:\/\/[^\s]+$/.test(v)
-const isUrl = (v: unknown) =>
-  typeof v === 'string' && /^https?:\/\/[^\s]+$/.test(v)
+const hasProtocol = (v: unknown, protocols: string[]) =>
+  typeof v === 'string' &&
+  URL.canParse(v) &&
+  protocols.includes(new URL(v).protocol)
+const isHttps = (v: unknown) => hasProtocol(v, ['https:'])
+const isUrl = (v: unknown) => hasProtocol(v, ['http:', 'https:'])
 const isChannel = (v: unknown) =>
   typeof v === 'string' && /^#?[A-Za-z0-9][A-Za-z0-9._-]*$/.test(v)
 /** Phase 2 public fields, in QUERY. */
@@ -357,13 +364,19 @@ async function readKonfApiConference(
  * The lifecycle (#1997) maps onto Sanity's `lifecycleStatus` override:
  * `cancelled` and `archived` set it, `live` clears it, and null (a draft, to
  * a non-member) or an unknown value keeps Sanity's.
+ *
+ * `onFallback` is called when the settings are still Sanity's: any failure,
+ * and the lifecycle-only answer for a cancelled or archived edition.
  */
 export async function mergeKonfApiConference(
   host: string,
   conference: Conference,
+  onFallback?: () => void,
 ): Promise<Conference> {
   try {
     const api = await fetchKonfApiConference(host, conference._id)
+    // The lifecycle-only answer has no settings.
+    if (!('contactEmail' in api)) onFallback?.()
     const {
       id,
       primaryColor,
@@ -408,6 +421,7 @@ export async function mergeKonfApiConference(
       `[konf-api] falling back to Sanity for ${host}:`,
       (err as Error).message,
     )
+    onFallback?.()
     return conference
   }
 }
@@ -445,6 +459,10 @@ export async function fetchKonfApiPrivate(
   if (json.errors?.length) throw new Error(JSON.stringify(json.errors))
   const c = json.data?.conference
   if (!c) throw new Error('conference is null')
+  // Never null for an accepted assertion that resolved a conference: the
+  // tenant's row carries the flags, and the columns are NOT NULL.
+  if (!json.data?.rolloutFlags)
+    throw new Error('the gateway did not accept the site assertion')
   if (c.id !== conferenceId) throw new Error(`conference id mismatch: ${c.id}`)
   return c
 }
@@ -477,12 +495,17 @@ export const TICKET_SETUP_FIELDS = [
  * ticketTargets and the reminder state; the binding and ticketTypeRoles stay
  * on Sanity (their writers serialise on Sanity's `_rev`). Each field is taken
  * only when D1 holds a valid value; null, a bad value or any failure keeps
- * Sanity's, which is still written for every one of them.
+ * Sanity's. For a d1_write tenant that copy is frozen for the phase 2 settings,
+ * ticketCapacity and ticketTargets (#1997), and still written for the rest.
+ * `onFallback` is called when the read failed.
  */
 export async function mergeTicketSetup<T extends { _id: string }>(
   host: string,
   conference: T,
-  { settingsOnly = false }: { settingsOnly?: boolean } = {},
+  {
+    settingsOnly = false,
+    onFallback,
+  }: { settingsOnly?: boolean; onFallback?: () => void } = {},
 ): Promise<T> {
   let p: PrivateConference
   try {
@@ -492,6 +515,7 @@ export async function mergeTicketSetup<T extends { _id: string }>(
       `[konf-api] members-only fields fall back to Sanity for ${host}:`,
       (err as Error).message,
     )
+    onFallback?.()
     return conference
   }
   const merged = { ...conference } as Record<string, unknown>

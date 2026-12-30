@@ -27,31 +27,50 @@ export type ConferenceCandidate = {
  * `settings` merges only those phase 2 members-only settings, and only the
  * keys the row already has (the caller projected them): for server-side
  * readers of a narrow projection.
+ *
+ * `onFallback` is called when the row, or the members-only part of it, still
+ * holds Sanity's values because D1 was not read. It is a callback so that
+ * nothing about it can end up on a conference a page or a cache gets. A caller
+ * that writes the values back asks {@link settingsFrozen} next.
  */
-export type MergeOptions = { ticketSetup?: boolean; settings?: boolean }
+export type MergeOptions = {
+  ticketSetup?: boolean
+  settings?: boolean
+  onFallback?: () => void
+}
 
 export async function mergeConference<T extends ConferenceCandidate>(
   conf: T,
-  { ticketSetup = false, settings = false }: MergeOptions = {},
+  { ticketSetup = false, settings = false, onFallback }: MergeOptions = {},
 ): Promise<T> {
   try {
     const origin = findOutboundOrigin(conf)
-    if (!origin) return conf
+    if (!origin) {
+      onFallback?.()
+      return conf
+    }
     const host = new URL(origin).host
     const flags = await rolloutFlags(host, {
       _id: conf._id,
       organization: conf.organization ?? undefined,
     })
-    if (!flags.apiRead) return conf
+    if (!flags.apiRead) {
+      onFallback?.()
+      return conf
+    }
     const merged = await mergeKonfApiConference(
       host,
       conf as unknown as Conference,
+      onFallback,
     )
     if (ticketSetup)
-      return (await mergeTicketSetup(host, merged)) as unknown as T
+      return (await mergeTicketSetup(host, merged, {
+        onFallback,
+      })) as unknown as T
     if (settings)
       return (await mergeTicketSetup(host, merged, {
         settingsOnly: true,
+        onFallback,
       })) as unknown as T
     return merged as unknown as T
   } catch (err) {
@@ -59,7 +78,32 @@ export async function mergeConference<T extends ConferenceCandidate>(
       `[conference/merge] falling back to Sanity for ${conf._id}:`,
       (err as Error).message,
     )
+    onFallback?.()
     return conf
+  }
+}
+
+/**
+ * Whether Sanity's copy of the moved settings may be an old one (#1997): the
+ * tenant saves them to D1 only, or that cannot be told now. The same answer a
+ * save gets (`isD1WriteTenant`). Ask it only after `onFallback`: then those
+ * values must not be offered for editing or copied. `requestHost` is asked
+ * about when the row has no usable domain of its own.
+ */
+export async function settingsFrozen(
+  conf: ConferenceCandidate,
+  requestHost: string | null = null,
+): Promise<boolean> {
+  try {
+    const origin = findOutboundOrigin(conf)
+    const flags = await rolloutFlags(
+      origin ? new URL(origin).host : requestHost,
+      { _id: conf._id, organization: conf.organization ?? undefined },
+      { verify: true },
+    )
+    return flags.d1Write || flags.unverified === true
+  } catch {
+    return true
   }
 }
 

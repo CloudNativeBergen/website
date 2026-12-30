@@ -12,6 +12,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { isValidElement, type ReactNode } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 
 const CONFERENCE = {
   _id: 'conference-1',
@@ -22,17 +23,26 @@ const CONFERENCE = {
   organizers: [],
 }
 
+const settings = vi.hoisted(() => ({
+  unavailable: false,
+  options: undefined as undefined | { checkSettings?: boolean },
+}))
+
 vi.mock('@/lib/authz/page-guard', () => ({
   denyNonOrganizer: async () => null,
 }))
 vi.mock('@/lib/auth', () => ({ getAuthSession: async () => null }))
 vi.mock('@/lib/conference/sanity', () => {
   const m = {
-    getConferenceForCurrentDomain: async () => ({
-      conference: CONFERENCE,
-      domain: '2026.cloudnativedays.no',
-      error: null,
-    }),
+    getConferenceForCurrentDomain: async (options?: object) => {
+      settings.options = options
+      return {
+        conference: CONFERENCE,
+        domain: '2026.cloudnativedays.no',
+        error: null,
+        settingsUnavailable: settings.unavailable,
+      }
+    },
   }
   // The explicit schedule seams (#1772) read through the same mock.
   const withSchedule = (o: object = {}) =>
@@ -83,6 +93,7 @@ vi.mock('@/lib/domain-verification', () => ({
 
 const { default: AdminSettings } =
   await import('@/app/(admin)/admin/settings/page')
+const { InfoCard } = await import('@/app/(admin)/admin/settings/settingsLayout')
 const { DomainVerificationCard } =
   await import('@/components/admin/DomainVerificationCard')
 
@@ -102,6 +113,8 @@ function elementsOf(
 
 beforeEach(() => {
   vi.clearAllMocks()
+  settings.unavailable = false
+  settings.options = undefined
 })
 
 describe('/admin/settings — domain card', () => {
@@ -122,5 +135,42 @@ describe('/admin/settings — domain card', () => {
     )
     expect(cards).toHaveLength(1)
     expect(cards[0].props.initialDomains).toBe(VIEWS)
+  })
+})
+
+describe('/admin/settings — settings that could not be loaded (#1997)', () => {
+  const cards = async () =>
+    elementsOf(await AdminSettings()).filter((e) => e.type === InfoCard)
+
+  it('blocks the cards with settings that are saved to D1 only, no other', async () => {
+    settings.unavailable = true
+    const blocked = (await cards()).filter((c) => c.props.unavailable)
+    expect(settings.options?.checkSettings).toBe(true)
+    expect(blocked.map((c) => c.props.id).sort()).toEqual([
+      'communication',
+      'registration',
+    ])
+  })
+
+  it('blocks nothing otherwise', async () => {
+    expect((await cards()).filter((c) => c.props.unavailable)).toEqual([])
+  })
+
+  it('a blocked card renders the notice, without values or a way to edit', () => {
+    const card = (unavailable: boolean) =>
+      renderToStaticMarkup(
+        <InfoCard
+          title="Communication"
+          icon={() => null}
+          editUrl="https://studio.example.com/edit"
+          action={<button>Edit</button>}
+          unavailable={unavailable}
+        >
+          old@example.com
+        </InfoCard>,
+      )
+    expect(card(false)).toMatch(/studio\.example\.com.*Edit.*old@example\.com/)
+    expect(card(true)).toContain('could not be loaded. Reload the page')
+    expect(card(true)).not.toMatch(/studio\.example|<button|old@example/)
   })
 })

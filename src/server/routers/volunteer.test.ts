@@ -3,6 +3,9 @@ import type { Context } from '@/server/trpc'
 import { Occupation } from '@/lib/volunteer/types'
 
 vi.mock('next/cache', () => ({ revalidateTag: vi.fn() }))
+vi.mock('@/lib/conference/request-domain', () => ({
+  requestDomain: async () => 'localhost',
+}))
 
 // adminProcedure resolves the REQUEST's org from the domain conference and grants
 // only when the caller's `organizerOrgIds` contains it, so the domain conference
@@ -456,5 +459,21 @@ describe('volunteer.declineAttendance', () => {
       message: 'Only approved or confirmed volunteers can decline attendance',
     })
     expect(declineVolunteerAttendanceMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('volunteer.admin.getById — conference links that may be old (#1997)', () => {
+  it.each([true, false])('settingsUnavailable %s', async (unavailable) => {
+    getVolunteerByIdMock.mockResolvedValue({
+      volunteer: { _id: 'vol-1', name: 'Ada' },
+      error: null,
+      settingsUnavailable: unavailable,
+    })
+    const res = await makeCaller().admin.getById({ id: 'vol-1' })
+    expect(getVolunteerByIdMock).toHaveBeenCalledWith('vol-1', {
+      checkSettings: true,
+      requestHost: 'localhost',
+    })
+    expect(res.settingsUnavailable ?? false).toBe(unavailable)
   })
 })

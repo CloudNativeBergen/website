@@ -134,7 +134,7 @@ export default async function AdminSettings() {
   // READ LIVE (#1345, as on the workshops page): this page reloads straight
   // after a save, and the cached read serves the old values once
   // (`revalidateTag(tag, 'default')` is stale-while-revalidate).
-  const { conference, domain, error } =
+  const { conference, domain, error, settingsUnavailable } =
     await getEditableScheduleForCurrentDomain({
       uncached: true,
       organizers: true,
@@ -145,6 +145,7 @@ export default async function AdminSettings() {
       includeSpeakerRegistrationLink: true,
       includeVolunteerRegistrationLink: true,
       includeTicketSetup: true,
+      checkSettings: true,
     })
 
   if (error) {
@@ -633,6 +634,7 @@ export default async function AdminSettings() {
           >
             <InfoCard
               id="registration"
+              unavailable={settingsUnavailable}
               title="Registration"
               icon={DocumentTextIcon}
               editUrl={editUrl}
@@ -887,6 +889,7 @@ export default async function AdminSettings() {
 
             <InfoCard
               id="communication"
+              unavailable={settingsUnavailable}
               title="Communication"
               icon={EnvelopeIcon}
               editUrl={editUrl}

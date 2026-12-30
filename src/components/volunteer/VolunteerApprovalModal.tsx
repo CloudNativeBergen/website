@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react'
 import { EmailModal } from '@/components/admin/EmailModal'
+import { SettingsUnavailable } from '@/components/admin/SettingsUnavailable'
 import { VolunteerWithConference } from '@/lib/volunteer/types'
 import { VolunteerApprovalTemplate } from '@/components/email/VolunteerApprovalTemplate'
 import { emailBrandColor } from '@/lib/branding/theme'
@@ -25,6 +26,8 @@ export interface VolunteerApprovalModalProps {
     slackInviteUrl: string
   }) => Promise<void>
   isSavingLinks?: boolean
+  /** The current links could not be read: use them for this email only. */
+  settingsUnavailable?: boolean
 }
 
 const LINKS_STORAGE_PREFIX = 'volunteer-links-'
@@ -92,6 +95,7 @@ export function VolunteerApprovalModal({
   onSend,
   onSaveLinks,
   isSavingLinks = false,
+  settingsUnavailable = false,
 }: VolunteerApprovalModalProps) {
   const conf = volunteer.conference
   const storedLinks = readStoredVolunteerLinks(conf?._id)
@@ -359,7 +363,14 @@ export function VolunteerApprovalModal({
               )}
             </div>
 
-            {onSaveLinks && linksChangedFromServer && (
+            {settingsUnavailable && (
+              <SettingsUnavailable>
+                The current links could not be loaded, so these may be old.
+                Changes apply to this email only. Reload the page to save links
+                to the conference.
+              </SettingsUnavailable>
+            )}
+            {onSaveLinks && !settingsUnavailable && linksChangedFromServer && (
               <div className="flex items-center justify-end pt-1">
                 <button
                   type="button"

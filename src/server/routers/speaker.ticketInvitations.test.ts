@@ -27,6 +27,8 @@ const h = vi.hoisted(() => ({
   storedLink: undefined as string | undefined,
   /** The conference read fails — a normalized empty conference plus an error. */
   conferenceReadFails: false,
+  /** D1 was not read, so the stored link may be an old one (#1997). */
+  settingsUnavailable: false,
   getProposals: vi.fn(),
   fetchRedeemedSpeakerEmails: vi.fn(),
   conferenceReadOptions: [] as Array<Record<string, unknown> | undefined>,
@@ -62,7 +64,15 @@ vi.mock('@/lib/conference/sanity', async (importOriginal) => ({
         status: 'unavailable',
       }
     }
-    return { conference, domain: 'a.test', error: null, status: 'resolved' }
+    return {
+      conference,
+      domain: 'a.test',
+      error: null,
+      status: 'resolved',
+      ...(opts?.checkSettings === true && {
+        settingsUnavailable: h.settingsUnavailable,
+      }),
+    }
   },
 }))
 
@@ -124,6 +134,7 @@ beforeEach(() => {
   h.conferenceReadOptions.length = 0
   h.storedLink = SPEAKER_LINK
   h.conferenceReadFails = false
+  h.settingsUnavailable = false
   h.getProposals.mockResolvedValue({
     proposals: [
       {
@@ -669,5 +680,23 @@ describe('a conference with no speaker registration link cannot sweep', () => {
     await expect(makeCaller().admin.ticketInvitationConfig()).rejects.toThrow(
       /Failed to fetch conference/,
     )
+  })
+
+  // On a "no" the client offers to save a link, over a current one it cannot see.
+  it.each(['ticketInvitationPreview', 'ticketInvitationConfig'] as const)(
+    '%s refuses rather than reporting "no link" when the settings may be old',
+    async (procedure) => {
+      h.storedLink = undefined
+      h.settingsUnavailable = true
+      await expect(makeCaller().admin[procedure]()).rejects.toMatchObject({
+        code: 'SERVICE_UNAVAILABLE',
+      })
+    },
+  )
+
+  it('still answers when the settings may be old but hold a link', async () => {
+    h.settingsUnavailable = true
+    const res = await makeCaller().admin.ticketInvitationConfig()
+    expect(res.hasRegistrationLink).toBe(true)
   })
 })

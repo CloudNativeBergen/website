@@ -1,10 +1,26 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-vi.mock('@/lib/conference/konf-api', async (orig) => ({
-  ...(await orig<object>()),
-  rolloutFlags: (await import('../../../__tests__/helpers/rolloutFlags'))
-    .fakeRolloutFlags,
+/** The hosts the flags were asked for, in order. */
+const flagHosts = vi.hoisted(() => [] as (string | null)[])
+vi.mock('@/lib/conference/konf-api', async (orig) => {
+  const { fakeRolloutFlags } =
+    await import('../../../__tests__/helpers/rolloutFlags')
+  return {
+    ...(await orig<object>()),
+    rolloutFlags: (...args: Parameters<typeof fakeRolloutFlags>) => {
+      flagHosts.push(args[0])
+      return fakeRolloutFlags(...args)
+    },
+  }
+})
+import {
+  flagTenants,
+  unverifyTenants,
+} from '../../../__tests__/helpers/rolloutFlags'
+// The members-only read signs its request; the signature is not under test.
+vi.mock('@/lib/konf-api/client', async (orig) => ({
+  ...(await orig<typeof import('@/lib/konf-api/client')>()),
+  konfApiHeaders: async (host: string) => ({ origin: `https://${host}` }),
 }))
-import { flagTenants } from '../../../__tests__/helpers/rolloutFlags'
 import type { Context } from '@/server/trpc'
 import { DEFAULT_CLONE_FLAGS } from '@/lib/conference/edition'
 
@@ -578,6 +594,33 @@ describe('createEdition — D1 merge of the source', () => {
     expect(created().city).toBe('Oslo')
   })
 
+  // Members-only settings come from a second read, which needs the opt-in.
+  it('flagged: clones the D1 notification channel (#1997)', async () => {
+    vi.stubEnv('KONF_SITE_SIGNING_KEY', 'k')
+    flagTenants('apiRead', SOURCE_ID)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+        const asked = String(init.body).includes('salesNotificationChannel')
+        return new Response(
+          JSON.stringify({
+            data: {
+              conference: {
+                id: SOURCE_ID,
+                ...(asked && { salesNotificationChannel: '#d1-sales' }),
+              },
+              ...(asked && { rolloutFlags: { d1Write: false } }),
+            },
+          }),
+        )
+      }),
+    )
+    await makeCaller({ isOrganizer: true }).createEdition(
+      input({ clone: { ...DEFAULT_CLONE_FLAGS, emailsAndChannels: true } }),
+    )
+    expect(created().salesNotificationChannel).toBe('#d1-sales')
+  })
+
   it('unflagged: Sanity city, gateway never called', async () => {
     flagTenants('apiRead', 'other-conf')
     const gw = vi.fn()
@@ -592,6 +635,57 @@ describe('createEdition — D1 merge of the source', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('D1 down')))
     await makeCaller({ isOrganizer: true }).createEdition(input())
     expect(created().city).toBe('Bergen')
+  })
+
+  // Sanity's copy is frozen for these tenants: a new edition must not get it.
+  it('gateway failure for a d1_write tenant: refuses, writes nothing (#1997)', async () => {
+    flagTenants('apiRead', SOURCE_ID)
+    flagTenants('d1Write', SOURCE_ID)
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('D1 down')))
+    await expect(
+      makeCaller({ isOrganizer: true }).createEdition(input()),
+    ).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
+    expect(createSpy).not.toHaveBeenCalled()
+  })
+
+  it('only the members-only read fails for a d1_write tenant: refuses (#1997)', async () => {
+    vi.stubEnv('KONF_SITE_SIGNING_KEY', 'k')
+    flagTenants('apiRead', SOURCE_ID)
+    flagTenants('d1Write', SOURCE_ID)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+        if (String(init.body).includes('salesNotificationChannel'))
+          throw new Error('D1 down')
+        return new Response(
+          JSON.stringify({
+            data: {
+              conference: { id: SOURCE_ID, contactEmail: 'a@d1.example' },
+            },
+          }),
+        )
+      }),
+    )
+    await expect(
+      makeCaller({ isOrganizer: true }).createEdition(input()),
+    ).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
+    expect(createSpy).not.toHaveBeenCalled()
+  })
+
+  it('a source with only a wildcard domain: the flags are asked for the request host (#1997)', async () => {
+    sourceDoc = { ...SOURCE_DOC, domains: ['*.cnb.no'] }
+    flagHosts.length = 0
+    await makeCaller({ isOrganizer: true }).createEdition(input())
+    expect(flagHosts).toEqual(['cloudnativebergen.no'])
+    expect(createSpy).toHaveBeenCalled()
+  })
+
+  it('flags that cannot be read: refuses, writes nothing (#1997)', async () => {
+    unverifyTenants(SOURCE_ID)
+    await expect(
+      makeCaller({ isOrganizer: true }).createEdition(input()),
+    ).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
+    expect(createSpy).not.toHaveBeenCalled()
   })
 })
 

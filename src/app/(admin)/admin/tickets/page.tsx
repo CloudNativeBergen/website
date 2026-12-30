@@ -35,11 +35,15 @@ import { DEFAULT_TARGET_CONFIG } from '@/lib/tickets/config'
  * copy costs.
  */
 export default async function AdminTickets() {
-  const { conference, error: conferenceError } =
-    await getConferenceForCurrentDomain({
-      sponsors: true,
-      includeTicketSetup: true,
-    })
+  const {
+    conference,
+    error: conferenceError,
+    settingsUnavailable,
+  } = await getConferenceForCurrentDomain({
+    sponsors: true,
+    includeTicketSetup: true,
+    checkSettings: true,
+  })
 
   // A failed conference read is the ONLY error case the summary cannot speak
   // for — without a conference there is nothing to summarise. "Not bound to an
@@ -125,6 +129,7 @@ export default async function AdminTickets() {
       {header}
 
       <TicketAnalysisClient
+        settingsUnavailable={settingsUnavailable}
         ticketCounts={summary.ticketCounts}
         participantTally={summary.participants}
         conference={{
