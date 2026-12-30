@@ -272,7 +272,7 @@ type EmailRecip = {
   email: string
   name: string
   isOrganizer: boolean
-  replyUrl: string
+  replyUrl?: string
   firstContact?: boolean
 }
 const isOrgContactCall = (c: [EmailRecip[], unknown]) =>
@@ -405,6 +405,26 @@ describe('EMAIL — audience-dependent default (S1b), thread-page links (S8)', (
 
     // sp-2 off; org-1 default-off. No INDIVIDUAL recipients (org-contact still fires).
     expect(individualRecipients()).toEqual([])
+  })
+})
+
+describe('EMAIL — conference with no domain', () => {
+  it.each([
+    ['no list', undefined],
+    ['an empty list', []],
+    ['a blank entry', ['']],
+  ])('with %s sends to the same people, without a link', async (_, domains) => {
+    await notifyNewMessage({
+      conversation: proposalConv,
+      message,
+      authorId: 'sp-1',
+      conference: { ...conference, domains } as unknown as Conference,
+    })
+
+    expect(individualRecipients().map((r) => r.email)).toEqual(['bob@x.no'])
+    expect(individualRecipients()[0].replyUrl).toBeUndefined()
+    expect(orgContactRecipient()?.email).toBe('cfp@cndn.no')
+    expect(orgContactRecipient()?.replyUrl).toBeUndefined()
   })
 })
 

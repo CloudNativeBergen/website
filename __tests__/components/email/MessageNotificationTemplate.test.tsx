@@ -70,4 +70,39 @@ describe('MessageNotificationTemplate copy', () => {
     // The standard "<author> sent you a new message" intro is replaced.
     expect(html).not.toContain('sent you a new message')
   })
+
+  describe('without links (conference with no domain)', () => {
+    const render = (isOrganizer: boolean) =>
+      renderToStaticMarkup(
+        <MessageNotificationTemplate
+          {...base}
+          replyUrl={undefined}
+          preferencesUrl={undefined}
+          eventUrl=""
+          isOrganizer={isOrganizer}
+        />,
+      )
+
+    it('renders no reply button', () => {
+      const html = render(false)
+      expect(html).not.toContain('Reply in app')
+      expect(html).not.toContain('<a ')
+    })
+
+    it('does not tell an organizer to reply in the app', () => {
+      const html = render(true)
+      expect(html).toContain('not the conversation.')
+      expect(html).not.toContain('Reply in the app')
+    })
+
+    it('does not tell a speaker to reply in the app', () => {
+      const html = render(false)
+      expect(html).toContain('shared inbox.')
+      expect(html).not.toContain('reply in the app')
+    })
+
+    it('does not mention a link below', () => {
+      expect(render(false)).not.toContain('The link below')
+    })
+  })
 })

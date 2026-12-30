@@ -4,7 +4,10 @@ import {
   getOrganizerSpeakerIdsForOrg,
 } from '@/lib/notification/sanity'
 import { resolveRoutedOrganizerIds } from '@/lib/teams'
-import { conferenceBaseUrl } from '@/lib/conference/baseUrl'
+import {
+  conferenceBaseUrl,
+  hasConferenceDomain,
+} from '@/lib/conference/baseUrl'
 import { clientReadUncached } from '@/lib/sanity/client'
 import {
   notifyNewSpeakerMessage,
@@ -50,12 +53,21 @@ export function messageExcerpt(body: string, max = EXCERPT_LENGTH): string {
  * `#messages` fragment, because a message email is often opened logged-out and
  * the auth redirect drops URL fragments. HUB/PUSH links keep using
  * `conversationLinkPath` (unchanged).
+ *
+ * Undefined for a conference with no domain: the platform host cannot open the
+ * thread, so the email carries no link.
  */
 function absoluteEmailLink(
   conversation: ConversationWithContext,
   isOrganizer: boolean,
   conference: Conference,
-): string {
+): string | undefined {
+  if (!hasConferenceDomain(conference)) {
+    console.warn(
+      `[messaging] conference ${conference._id} has no domain: email sent without a reply link`,
+    )
+    return undefined
+  }
   const path = conversationEmailLinkPath(conversation, isOrganizer)
   return `${conferenceBaseUrl(conference)}${path}`
 }

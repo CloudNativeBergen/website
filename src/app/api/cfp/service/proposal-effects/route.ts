@@ -73,8 +73,7 @@ const errorText = (error: unknown) =>
 
 /**
  * A published conference with no domain, which {@link getConferenceById} cannot
- * load. Null for any other, so a failed load still answers 500. Emails to its
- * speakers link to the platform host (`conferenceBaseUrl`).
+ * load. Null for any other, so a failed load still answers 500.
  */
 async function conferenceWithoutDomain(conferenceId: string) {
   const row = await clientReadUncached.fetch<Conference | null>(
@@ -86,7 +85,8 @@ async function conferenceWithoutDomain(conferenceId: string) {
     { conferenceId },
     { cache: 'no-store' },
   )
-  // Konf API finds a conference by its host, so this one keeps Sanity's values.
+  // Changes nothing: no `domains` is projected, so Sanity's values are kept.
+  // The call is what `lint:d1-fields` accepts for the D1-owned fields above.
   return row && mergeConference(row)
 }
 
