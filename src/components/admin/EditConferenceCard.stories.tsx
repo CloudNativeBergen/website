@@ -459,3 +459,44 @@ export const RegistrationFieldsetDark: Story = {
   },
   parameters: { theme: 'dark', backgrounds: { default: 'dark' } },
 }
+
+const ticketingInitial = {
+  ticketingProvider: 'checkin',
+  checkinCustomerId: 1234,
+  checkinEventId: 999999,
+}
+
+/**
+ * The Ticketing fieldset as a platform operator sees it. Save is enabled
+ * without a change: saving the values shown repairs a new database that differs.
+ */
+export const TicketingFieldset: Story = {
+  args: {
+    fieldset: 'ticketingIds',
+    initialValues: ticketingInitial,
+    defaultOpen: true,
+  },
+  play: async () => {
+    await expect(
+      await screen.findByRole('button', { name: 'Save' }),
+    ).toBeEnabled()
+  },
+}
+
+export const TicketingFieldsetDark: Story = {
+  ...TicketingFieldset,
+  parameters: { theme: 'dark', backgrounds: { default: 'dark' } },
+}
+
+/** The same fieldset for an organizer, who cannot change the event IDs. */
+export const TicketingFieldsetReadOnly: Story = {
+  args: {
+    ...TicketingFieldset.args,
+    readOnlyFields: ['checkinEventId', 'titoAccountSlug', 'titoEventSlug'],
+  },
+  play: async () => {
+    await expect(
+      await screen.findByRole('button', { name: 'Save' }),
+    ).toBeDisabled()
+  },
+}
