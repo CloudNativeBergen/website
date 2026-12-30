@@ -11,7 +11,7 @@ A coherent multi-tenant SaaS. `api.konf.app` is the only door (site, Kontroll, C
 - The gateway and the identity, tenant-directory, content, conference, program, sponsors, cfp and ticketing subgraphs.
 - `konf-notifications`, a separate Worker (phase 1).
 - Most public reads on the site go through the API.
-- Kontroll runs on identity login and the API.
+- Kontroll runs on identity login and the API, but still uses Sanity for some reads and writes.
 - The site reads domain verification from D1 since 2026-12-29 (#2207).
 - The site asks the API which source an organization's roles come from before it opens `/admin` (#2305, #2314, #2128). No organization has switched.
 - Erasing a speaker also clears the profile copies kept on talks (#2304).
@@ -20,7 +20,8 @@ A coherent multi-tenant SaaS. `api.konf.app` is the only door (site, Kontroll, C
 - Weekly Slack updates and the tenant directory backfill treat a draft edition as a draft (#2334).
 - A draft edition sends no workshop reminders and cannot take the short address (#2343). Cancelling or archiving an edition refreshes the site (#2339), and removing a `konf.run` address switches it off in D1 (#2341).
 - The API accepts proposal drafts, late-submission links and `utm` (#2336). Nothing uses them yet, and it refuses late links until `LATE_SUBMISSION_KEY` is set (SECRETS.md). It refuses session formats the conference does not offer (#2342, #2345).
-- Conference settings phases 1 to 3 are in D1. Phases 4 and 5 remain (see [DATA_OWNERSHIP.md](./DATA_OWNERSHIP.md)).
+- The identity database has two empty speaker tables; nothing reads or writes them yet (#2022, #2398).
+- Conference settings phases 1 to 3 are in D1. For `d1_write` tenants, phase 2 and the sales targets are written to D1 only (#2395). Phases 4 and 5 remain (see [DATA_OWNERSHIP.md](./DATA_OWNERSHIP.md)).
 
 **Not moved yet:**
 
@@ -41,27 +42,27 @@ C Onboarding  2027 draft -> go-live #2308 -> 2027 CFP (late January)
               #2179 -> self-serve sign-up
               Stripe keys -> #2129 checkout
 D Operations  alerts #1895 | Workers Paid #1929 -> crons #1769
-F Data        settings phase 4, #2091, #1868
+F Data        #2022 speakers, settings phase 4, #2091, #1868
 G Retire Sanity for structured data: needs A, B, D and F
 ```
 
 A, B, C and D run in parallel. E can start when a lane is free. F fills a free lane.
 
-| Stream                 | Now                                               | Next                                                           | Waiting for                                          | Milestones         |
-| ---------------------- | ------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------- | ------------------ |
-| A. Access              | #2108; the hourly drift check runs                | First organization switches (owner decides); #2110 after #2108 | The 2027 edition is live                             | Platform 7         |
-| B. CFP                 | Rehearse a real submission and withdrawal (#2308) | Submit, edit and withdraw together (#2210), then #2079         | The 2027 CFP closes; Slack bot token                 | Platform 8, 9      |
-| C. Onboarding, revenue | 2027 draft and #2308, top priority                | #2312, #2325, #2332, #2179, #2254, then checkout (#2129)       | Dates for the next edition; Stripe keys for checkout | Platform 3, 10, 14 |
-| D. Operations          | Uptime and Sanity-fallback alerts (#1895)         | First cron moves (#1769)                                       | Workers Paid                                         | Platform 4, 5, 12  |
-| E. API clients         | Not started                                       | #2115, then MCP and konfctl                                    | A free lane                                          | Platform 11        |
-| F. Data                | Not started                                       | Settings phase 4, #2091, #1868                                 | A free lane                                          | Platform 2, 13     |
-| G. Retire Sanity       | Not started                                       | Remove remaining structured reads and writes                   | A, B, D and F                                        | Platform 13        |
+| Stream                 | Now                                                                                                                         | Next                                                                           | Waiting for                                          | Milestones         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------------------------------- | ------------------ |
+| A. Access              | #2108; the hourly drift check runs                                                                                          | First organization switches (owner decides); #2110 after #2108                 | The 2027 edition is live                             | Platform 7         |
+| B. CFP                 | Rehearse a real submission and withdrawal (#2308); organizer proposal reads in the API are in review (#2396)                | Submit, edit and withdraw together (#2210), then #2079                         | The 2027 CFP closes; Slack bot token                 | Platform 8, 9      |
+| C. Onboarding, revenue | 2027 draft and #2308, top priority                                                                                          | #2312, #2325, #2332, #2179, #2254, then checkout (#2129)                       | Dates for the next edition; Stripe keys for checkout | Platform 3, 10, 14 |
+| D. Operations          | Uptime and Sanity-fallback alerts (#1895)                                                                                   | First cron moves (#1769)                                                       | Workers Paid                                         | Platform 4, 5, 12  |
+| E. API clients         | Not started                                                                                                                 | #2115, then MCP and konfctl                                                    | A free lane                                          | Platform 11        |
+| F. Data                | Speaker tables (#2398) and D1-only settings writes (#2395) are done; a scheduled speaker copy is being built (#2022 step B) | Run the copy in production, counting only; then settings phase 4, #2091, #1868 | -                                                    | Platform 2, 13     |
+| G. Retire Sanity       | Not started                                                                                                                 | Remove remaining structured reads and writes                                   | A, B, D and F; #2405                                 | Platform 13        |
 
 ### Who does what
 
 - **Øyvind (`randax`):** stream D (#1895, #1870, #2307, then #1769 after Workers Paid) and the remaining Sanity reads in stream F (#1868).
 - **Hans (`Starefossen`):** streams A, B and C, then E. The rest of stream F has no owner yet.
-- `api/src/gateway.ts` and the generated schema files belong to #2302. Draft and go-live code in `services/conference` and `services/tenant-directory` belongs to #2308.
+- Draft and go-live code in `services/conference` and `services/tenant-directory` belongs to #2308.
 
 ### Taking the 2027 edition live (#2308)
 
@@ -80,6 +81,7 @@ Fallback: the site can open a CFP on the draft's own address. It is rehearsed on
 ### Where the streams meet
 
 - Cloud Native Days switches role source only after its 2027 edition is live. After a switch, nobody has an organizer role on the address of a draft (AUTHORIZATION.md §5.1), so organizers could not prepare the draft or see its proposals. The same goes for any organization that is preparing a draft.
+- #2207 phase 7 waits until the 2027 CFP has opened.
 - The speaker editor does not need stream A. Organizer review can start on organization roles, but reviewers from outside the organization need #2110.
 - The API does not do everything that follows when a proposal is submitted, edited or withdrawn: web push to organizers, the message thread, co-speakers, the email audience and feedback codes. The site keeps that code, and `konf-cfp` calls it through a signed route (#2302). This has been live since 30 December 2026. A real submission and withdrawal through the API must still be tested before the speaker editor moves.
 - The 2027 CFP opens on the current speaker editor, expected in late January. The editor moves to the API after that CFP closes.
