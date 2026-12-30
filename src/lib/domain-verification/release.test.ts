@@ -28,9 +28,9 @@ const rows = new Map<string, Row>()
 /** Hosts the gateway was called from, per mirrored host. */
 const calls: { from: string; hostname: string; status: string }[] = []
 const readFails = vi.fn(() => false)
-const writeFails = vi.fn((_hostname: string) => false)
+const writeFails = vi.fn<(key: string) => boolean>(() => false)
 const claimsFail = vi.fn(() => false)
-const patchFails = vi.fn((_id: string) => false)
+const patchFails = vi.fn<(key: string) => boolean>(() => false)
 
 vi.mock('@/lib/sanity/client', () => ({
   clientReadUncached: {
