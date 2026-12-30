@@ -18,7 +18,10 @@ import { evaluate, parse } from 'groq-js'
 import { exportJWK, exportSPKI, generateKeyPair } from 'jose'
 import type { CustomHostnames } from './data/cloudflare'
 import { createData, hashSignupCode } from './data'
-import { verifyServiceAssertion } from '../../../src/lib/provisioning/service'
+import {
+  TENANT_DIRECTORY_CALLER,
+  verifyServiceAssertion,
+} from '../../../src/lib/provisioning/service'
 
 // vitest.config.ts stubs `jose`; load the real one so signatures are checked.
 vi.mock('jose', async () => {
@@ -195,6 +198,7 @@ async function fakeSite(req: Request): Promise<Response> {
     req.headers.get('x-konf-service'),
     sitePublicKeys,
     raw,
+    TENANT_DIRECTORY_CALLER,
   )
   if (!op) return Response.json({ error: 'unauthorized' }, { status: 401 })
   site.operators.push(op)

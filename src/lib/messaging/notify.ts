@@ -86,17 +86,24 @@ function absoluteEmailLink(
  *   link. MUTE-INDEPENDENT (like Slack — it's the shared org record), and
  *   independent of any individual organizer's opt-in.
  * - SLACK: only when the author is NOT an organizer (speaker-authored).
+ *
+ * `organizersAlreadyNotified`: another service has told the ROUTED organizers
+ * (CFP team, else all) in the hub and on Slack, so both are skipped for them. An
+ * organizer outside the CFP team who is a co-speaker still gets a hub item, and
+ * every email goes out as usual.
  */
 export async function notifyNewMessage({
   conversation,
   message,
   authorId,
   conference,
+  organizersAlreadyNotified = false,
 }: {
   conversation: ConversationWithContext
   message: Message
   authorId: string
   conference: Conference
+  organizersAlreadyNotified?: boolean
 }): Promise<void> {
   try {
     // ACCESS vs ROUTING split (TEAMS-2). `organizerSet` is the FULL organizer
@@ -168,7 +175,10 @@ export async function notifyNewMessage({
       // HUB (+ push): the per-conversation collapse upsert derives the title
       // from the accumulated unread count; we pass the raw ingredients and the
       // per-recipient audience link.
-      const items: MessageNotificationInput[] = active.map((id) => ({
+      const hubRecipientIds = organizersAlreadyNotified
+        ? active.filter((id) => !routedOrganizerIds.includes(id))
+        : active
+      const items: MessageNotificationInput[] = hubRecipientIds.map((id) => ({
         recipientId: id,
         conversationId: conversation._id,
         conferenceId: conversation.conferenceId,
@@ -254,15 +264,17 @@ export async function notifyNewMessage({
         )
       }
 
-      await notifyNewSpeakerMessage(
-        {
-          authorName,
-          subject: conversation.subject,
-          excerpt,
-          adminPath: conversationLinkPath(conversation, true),
-        },
-        conference,
-      )
+      if (!organizersAlreadyNotified) {
+        await notifyNewSpeakerMessage(
+          {
+            authorName,
+            subject: conversation.subject,
+            excerpt,
+            adminPath: conversationLinkPath(conversation, true),
+          },
+          conference,
+        )
+      }
     }
   } catch (error) {
     console.error('Failed to fan out new-message notifications:', error)
