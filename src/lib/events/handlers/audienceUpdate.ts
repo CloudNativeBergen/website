@@ -5,7 +5,12 @@ import {
   removeSpeakerFromAudience,
   ListTruncatedError,
 } from '@/lib/email/audience'
+import type { Conference } from '@/lib/conference/types'
+import { PUBLISHED_ONLY } from '@/lib/feedback/sanity'
 import { Action, Status } from '@/lib/proposal/types'
+import { clientReadUncached } from '@/lib/sanity/client'
+import { scopedFetch } from '@/lib/sanity/scoped'
+import type { Speaker } from '@/lib/speaker/types'
 
 const isRateLimitError = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') {
@@ -56,6 +61,64 @@ function logRefusal(
   return true
 }
 
+const emailKey = (email?: string | null) => email?.trim().toLowerCase()
+
+/**
+ * The speakers without ANOTHER confirmed, published talk at the conference.
+ * `talkId` is left out of the lookup, so it does not matter whether its own
+ * change is visible yet. A speaker matches by id or by address: the audience
+ * holds addresses, and two profiles can share one. Throws when the lookup
+ * fails, which must never read as "no other talk".
+ */
+async function withoutOtherConfirmedTalk(
+  conferenceId: string,
+  speakers: Speaker[],
+  talkId: string,
+): Promise<Speaker[]> {
+  const talks = await scopedFetch<
+    { speakers: { id?: string; email?: string | null }[] | null }[]
+  >(
+    clientReadUncached,
+    { conferenceId },
+    `*[_type == "talk" && status == "${Status.confirmed}" && _id != $talkId && ${PUBLISHED_ONLY}]{
+      "speakers": speakers[]{ "id": _ref, "email": @->email }
+    }`,
+    { talkId },
+    { cache: 'no-store' },
+  )
+  const staying = talks.flatMap((talk) => talk.speakers ?? [])
+  const ids = new Set(staying.map((s) => s.id))
+  const emails = new Set(staying.map((s) => emailKey(s.email)))
+  return speakers.filter(
+    (s) => !ids.has(s._id) && !(s.email && emails.has(emailKey(s.email))),
+  )
+}
+
+/**
+ * Take speakers of `talkId`, which is no longer confirmed or no longer theirs,
+ * out of the conference's audience. Whoever has another confirmed talk there
+ * stays. When that cannot be looked up nobody is removed: the sync before each
+ * speaker broadcast corrects a missed removal.
+ */
+export async function removeSpeakersFromAudience(
+  conference: Conference,
+  speakers: Speaker[],
+  talkId: string,
+): Promise<void> {
+  let leaving: Speaker[]
+  try {
+    leaving = await withoutOtherConfirmedTalk(conference._id, speakers, talkId)
+  } catch (error) {
+    console.error(
+      '[Audience] No speaker was removed: could not look up their other confirmed talks',
+      { conferenceId: conference._id, talkId, error },
+    )
+    return
+  }
+  if (leaving.length === 0) return
+  await changeAudience(conference, leaving, 'remove')
+}
+
 export async function handleAudienceUpdate(
   event: ProposalStatusChangeEvent,
 ): Promise<void> {
@@ -86,22 +149,39 @@ export async function handleAudienceUpdate(
     return
   }
 
+  console.log(
+    `Updating audience due to status change: ${event.previousStatus} → ${event.newStatus}`,
+  )
+  if (isNowConfirmed) {
+    await changeAudience(event.conference, event.speakers, 'add')
+  } else {
+    await removeSpeakersFromAudience(
+      event.conference,
+      event.speakers,
+      event.proposal._id,
+    )
+  }
+}
+
+async function changeAudience(
+  conference: Conference,
+  speakers: Speaker[],
+  action: 'add' | 'remove',
+): Promise<void> {
   const {
     audienceId,
     client,
     error: audienceError,
-  } = await getOrCreateConferenceAudience(event.conference)
-
-  const action = isNowConfirmed ? 'add' : 'remove'
+  } = await getOrCreateConferenceAudience(conference)
 
   if (audienceError || !audienceId) {
     const refused = logRefusal(
       `no speaker was ${action === 'add' ? 'added to' : 'removed from'} the audience — Resend returned an incomplete audience list`,
       audienceError,
       {
-        conferenceId: event.conference._id,
+        conferenceId: conference._id,
         action,
-        speakers: event.speakers.length,
+        speakers: speakers.length,
       },
     )
     if (!refused) {
@@ -115,11 +195,11 @@ export async function handleAudienceUpdate(
   }
 
   console.log(
-    `${action === 'add' ? 'Adding' : 'Removing'} ${event.speakers.length} speaker(s) ${action === 'add' ? 'to' : 'from'} audience due to status change: ${event.previousStatus} → ${event.newStatus}`,
+    `${action === 'add' ? 'Adding' : 'Removing'} ${speakers.length} speaker(s) ${action === 'add' ? 'to' : 'from'} audience`,
   )
 
-  for (let i = 0; i < event.speakers.length; i++) {
-    const speaker = event.speakers[i]
+  for (let i = 0; i < speakers.length; i++) {
+    const speaker = speakers[i]
 
     try {
       if (!speaker.email) {
@@ -127,7 +207,7 @@ export async function handleAudienceUpdate(
         continue
       }
 
-      if (isNowConfirmed) {
+      if (action === 'add') {
         const result = await addSpeakerToAudience(client, audienceId, speaker)
         if (result.success) {
           console.log(`Added speaker ${speaker.name} to audience`)
@@ -156,7 +236,7 @@ export async function handleAudienceUpdate(
             `speaker ${speaker.name} is STILL SUBSCRIBED — Resend returned an incomplete contact list, so the removal was refused rather than reported as done`,
             result.error,
             {
-              conferenceId: event.conference._id,
+              conferenceId: conference._id,
               audienceId,
               speaker: speaker.name,
             },
@@ -181,12 +261,12 @@ export async function handleAudienceUpdate(
       )
     }
 
-    if (i < event.speakers.length - 1) {
+    if (i < speakers.length - 1) {
       await new Promise((resolve) => setTimeout(resolve, 1000))
     }
   }
 
   console.log(
-    `Audience ${action} operation completed for ${event.speakers.length} speaker(s)`,
+    `Audience ${action} operation completed for ${speakers.length} speaker(s)`,
   )
 }

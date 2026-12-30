@@ -48,6 +48,7 @@ import {
   sponsorConversationId,
   conversationLinkPath,
   truncateToGraphemeBoundary,
+  MessageExistsError,
   ORGANIZERS_LABEL,
 } from './links'
 import { SPEAKER_IMAGE_URL } from '@/lib/speaker/image-groq'
@@ -1659,6 +1660,33 @@ export async function createGeneralConversation({
   return id
 }
 
+/** Overlapping requests and retries land within minutes; anything later is a new event. */
+const REPEAT_WINDOW_MS = 10 * 60 * 1000
+
+/**
+ * What a fixed message id holds: nothing (`free`), a message posted within
+ * {@link REPEAT_WINDOW_MS} (`repeat`), or an older one (`spent`). Reads the
+ * document endpoint, which does not wait for the query index, so it sees a
+ * message another request just wrote. A failed read or an unreadable
+ * `_createdAt` is `spent`: telling people twice beats not telling them.
+ */
+async function fixedIdState(
+  messageId: string,
+): Promise<'free' | 'repeat' | 'spent'> {
+  try {
+    const doc = await clientReadUncached.getDocument(messageId)
+    // getDocument('a,b') reads a list; validate the returned identity too.
+    if (doc?._id !== messageId) return 'free'
+    // An unreadable date gives NaN, which is never below the limit.
+    return Date.now() - Date.parse(doc._createdAt) < REPEAT_WINDOW_MS
+      ? 'repeat'
+      : 'spent'
+  } catch (error) {
+    console.error(`Could not check for message ${messageId}:`, error)
+    return 'spent'
+  }
+}
+
 /**
  * Append a message AND bump the parent conversation's `lastMessageAt` in ONE
  * transaction (the two must never drift apart). Returns the created message.
@@ -1670,8 +1698,15 @@ export async function createGeneralConversation({
  * window where the message exists but the thread is still resolved). Organizer
  * replies never pass it (an organizer answering a resolved thread keeps it
  * resolved).
+ *
+ * POST ONCE: pass `messageId` for an event that several requests may report.
+ * When that message was stored less than {@link REPEAT_WINDOW_MS} ago nothing is
+ * written, the conversation included, and this throws
+ * {@link MessageExistsError}. An older one belongs to an earlier event, so the
+ * new message is posted under a random id.
  */
 export async function addMessage({
+  messageId: fixedId,
   conversationId,
   authorId,
   sponsorAuthor,
@@ -1685,6 +1720,8 @@ export async function addMessage({
   | { origin?: 'person'; category?: never }
   | { origin: 'system'; category: Category }
 ) & {
+  /** A fixed id, for an event that several requests may report. */
+  messageId?: string
   conversationId: string
   /**
    * The SPEAKER/organizer author id. Provide this OR {@link sponsorAuthor},
@@ -1717,7 +1754,7 @@ export async function addMessage({
   }
 }): Promise<Message> {
   const now = new Date().toISOString()
-  const messageId = `message.${nanoid()}`
+  let messageId = fixedId ?? `message.${nanoid()}`
 
   // DENORMALIZED tenant key (CaaS T1-1): a message has no conference key of its
   // own, so copy the organization down from the parent conversation's conference
@@ -1805,7 +1842,19 @@ export async function addMessage({
     try {
       await transaction.commit()
     } catch (error) {
-      if (first && (error as { statusCode?: number })?.statusCode === 409) {
+      const statusCode = (error as { statusCode?: number })?.statusCode ?? 0
+      // Sanity documents that `create` fails on a taken id, but not the status,
+      // and a revision conflict is a 409 too: ask whether the message is there.
+      // Not after a 5xx or a lost answer, where it may be this call's own.
+      if (messageId === fixedId && statusCode >= 400 && statusCode < 500) {
+        const state = await fixedIdState(messageId)
+        if (state === 'repeat') throw new MessageExistsError(messageId)
+        if (state === 'spent') {
+          messageId = `message.${nanoid()}`
+          continue
+        }
+      }
+      if (first && statusCode === 409) {
         const latest = await readConversationOpening(conversationId)
         // An outreach Task also has a revision precondition. Only retry a
         // changed PARENT, never a stale Task revision (which must still refuse).

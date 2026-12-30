@@ -4,6 +4,10 @@ vi.mock('@/lib/auth', () => ({
 
 vi.mock('@/lib/events/registry', () => ({}))
 
+vi.mock('@/lib/events/handlers/audienceUpdate', () => ({
+  handleAudienceUpdate: vi.fn(async () => undefined),
+}))
+
 vi.mock('@/lib/events/bus', () => ({
   eventBus: { publish: vi.fn(async () => undefined) },
 }))
@@ -15,11 +19,13 @@ vi.mock('@/lib/sanity/client', () => ({
     getDocument: vi.fn(async () => ({ _id: 'p1', _type: 'talk' })),
     patch: vi.fn(() => ({ set: vi.fn(() => ({ commit: vi.fn() })) })),
     delete: vi.fn(),
+    transaction: vi.fn(),
   },
   // OWNERSHIP PROBE (#730): the admin proposal mutations now resolve the
   // target's tenant first. Report it as a `talk` of this org; the cross-tenant
   // REFUSALS live in `src/server/routers/tenancy.writes.test.ts`.
   clientReadUncached: {
+    getDocument: vi.fn(),
     fetch: vi.fn(
       async (query: string, params: Record<string, unknown> = {}) => {
         if (query.includes('"memberOrgIds"')) {
@@ -114,7 +120,7 @@ vi.mock('@/server/runAfterResponse', () => ({
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { revalidateTag } from 'next/cache'
-import { feedbackCodeIndexTag } from '@/lib/cache/tags'
+import { conferenceTag, feedbackCodeIndexTag } from '@/lib/cache/tags'
 import { TRPCError } from '@trpc/server'
 import {
   createAnonymousCaller,
@@ -131,11 +137,13 @@ import {
   getProposal,
   getProposals,
   createProposal,
+  updateProposal,
   deleteProposal,
   ProposalDeletionBlockedError,
 } from '@/lib/proposal/data/sanity'
 import { getProposalSanity, updateProposalStatus } from '@/lib/proposal/server'
 import { eventBus } from '@/lib/events/bus'
+import { handleAudienceUpdate } from '@/lib/events/handlers/audienceUpdate'
 import { runAfterResponse } from '@/server/runAfterResponse'
 import { notifyNewProposal } from '@/lib/slack/notify'
 import {
@@ -148,6 +156,7 @@ import {
   addMessage,
   getConversationById,
 } from '@/lib/messaging/sanity'
+import { MessageExistsError } from '@/lib/messaging/links'
 import { notifyNewMessage } from '@/lib/messaging/notify'
 import {
   Status,
@@ -889,6 +898,7 @@ describe('proposal router', () => {
           reason: 'Ill',
         })
         expect(addMessage).toHaveBeenCalledWith({
+          messageId: 'message.withdrawn.proposal-1',
           conversationId: 'conv-1',
           authorId: regularSpeaker._id,
           body: 'Withdrawn: Ill',
@@ -899,6 +909,105 @@ describe('proposal router', () => {
         expect(published().metadata.postedToThread).toBe(true)
         expect(published().metadata.shouldNotify).toBe(false)
       })
+
+      it('two withdrawals at once post one message and alert organizers once', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+        vi.mocked(handleAudienceUpdate).mockResolvedValue(undefined)
+        vi.mocked(eventBus.publish).mockResolvedValue(undefined)
+        const stored = new Set<string>()
+        vi.mocked(addMessage).mockImplementation(async ({ messageId }) => {
+          const _id = messageId ?? `message.${stored.size}`
+          if (stored.has(_id)) throw new MessageExistsError(_id)
+          stored.add(_id)
+          return { _id } as any
+        })
+        const withdraw = () =>
+          createAuthenticatedCaller(regularSpeaker._id).proposal.action({
+            id: 'proposal-1',
+            action: Action.withdraw,
+            reason: 'Ill',
+          })
+
+        // Both read the talk as confirmed, so both reach the thread.
+        const results = await Promise.all([withdraw(), withdraw()])
+
+        expect(results).toEqual([
+          { proposalStatus: Status.withdrawn },
+          { proposalStatus: Status.withdrawn },
+        ])
+        expect(stored.size).toBe(1)
+        expect(notifyNewMessage).toHaveBeenCalledTimes(1)
+        expect(eventBus.publish).toHaveBeenCalledTimes(1)
+        // The audience is still brought in line; that tells nobody anything.
+        expect(handleAudienceUpdate).toHaveBeenCalledTimes(1)
+        expect(handleAudienceUpdate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            previousStatus: Status.confirmed,
+            newStatus: Status.withdrawn,
+          }),
+        )
+      })
+
+      // The real addMessage, on a store that holds an earlier withdrawal.
+      it.each([
+        ['a month', true, 30 * 24 * 60 * 60_000],
+        ['a minute', false, 60_000],
+      ])(
+        'a forced withdrawal %s after the last one tells people: %s',
+        async (_name, tells, age) => {
+          vi.spyOn(console, 'warn').mockImplementation(() => {})
+          vi.mocked(eventBus.publish).mockResolvedValue(undefined)
+          vi.mocked(handleAudienceUpdate).mockResolvedValue(undefined)
+          const fixedId = 'message.withdrawn.proposal-1'
+          const stored = new Map<string, unknown>([
+            [
+              fixedId,
+              {
+                _id: fixedId,
+                _createdAt: new Date(Date.now() - age).toISOString(),
+              },
+            ],
+          ])
+          const { clientWrite, clientReadUncached } =
+            (await import('@/lib/sanity/client')) as any
+          clientReadUncached.getDocument.mockImplementation(
+            async (id: string) => stored.get(id),
+          )
+          clientWrite.transaction.mockImplementation(() => {
+            let doc: { _id: string }
+            const transaction = {
+              create: (created: { _id: string }) => {
+                doc = created
+                return transaction
+              },
+              patch: () => transaction,
+              commit: async () => {
+                if (stored.has(doc._id))
+                  throw Object.assign(new Error('taken'), { statusCode: 409 })
+                stored.set(doc._id, doc)
+              },
+            }
+            return transaction
+          })
+          const real = await vi.importActual<
+            typeof import('@/lib/messaging/sanity')
+          >('@/lib/messaging/sanity')
+          vi.mocked(addMessage).mockImplementation(real.addMessage)
+
+          await createAdminCaller().proposal.action({
+            id: 'proposal-1',
+            action: Action.withdraw,
+            reason: 'Ill',
+            notify: true,
+            forceEmail: true,
+          })
+
+          expect(stored.size).toBe(tells ? 2 : 1)
+          expect(eventBus.publish).toHaveBeenCalledTimes(tells ? 1 : 0)
+          // `shouldNotify` is what sends the forced email.
+          if (tells) expect(published().metadata.shouldNotify).toBe(true)
+        },
+      )
 
       it('keeps the organizer alerts when an organizer withdraws their own talk', async () => {
         vi.mocked(getProposalSanity).mockResolvedValue({
@@ -1984,6 +2093,37 @@ describe('proposal router', () => {
       expect(expired()).toEqual([
         [feedbackCodeIndexTag('conf-of-the-talk'), { expire: 0 }],
       ])
+    })
+
+    it.each([
+      [Status.confirmed, true],
+      [Status.submitted, false],
+    ])('an edit of a %s talk expires both caches: %s', async (status, both) => {
+      const talk = {
+        ...mockProposal,
+        status,
+        conference: { _type: 'reference', _ref: 'conf-of-the-talk' },
+      } as any
+      vi.mocked(getProposal).mockResolvedValue({
+        proposal: talk,
+        proposalError: null,
+      })
+      vi.mocked(updateProposal).mockResolvedValue({ proposal: talk, err: null })
+
+      await createAuthenticatedCaller(regularSpeaker._id).proposal.update({
+        id: 'proposal-1',
+        data: { ...validProposalData, title: 'A new title' } as any,
+      })
+
+      expect(updateProposal).toHaveBeenCalled()
+      expect(vi.mocked(revalidateTag).mock.calls).toEqual(
+        both
+          ? [
+              [conferenceTag('conf-of-the-talk'), 'default'],
+              [feedbackCodeIndexTag('conf-of-the-talk'), { expire: 0 }],
+            ]
+          : [],
+      )
     })
 
     it('a failed status change expires nothing', async () => {
