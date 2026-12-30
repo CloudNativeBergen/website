@@ -1,7 +1,8 @@
+import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import { router, adminProcedure } from '../trpc'
 import { requireCurrentOrgId } from '../tenancy'
-import { planOrgErasure } from '@/lib/privacy/org-erasure'
+import { logDetail, planOrgErasure } from '@/lib/privacy/org-erasure'
 
 // One address per request, bounded like any address field (RFC 5321: 254).
 const EmailInput = z.object({ email: z.string().trim().email().max(254) })
@@ -16,6 +17,15 @@ const EmailInput = z.object({ email: z.string().trim().email().max(254) })
 export const privacyRouter = router({
   preview: adminProcedure.input(EmailInput).mutation(async ({ input }) => {
     const orgId = await requireCurrentOrgId()
-    return (await planOrgErasure(input.email, orgId)).preview
+    try {
+      return (await planOrgErasure(input.email, orgId)).preview
+    } catch (error) {
+      // The text can name another organization's documents.
+      logDetail('preview failed', input.email, error, { orgId })
+      throw new TRPCError({
+        code: 'INTERNAL_SERVER_ERROR',
+        message: 'The preview could not be made. Try again.',
+      })
+    }
   }),
 })

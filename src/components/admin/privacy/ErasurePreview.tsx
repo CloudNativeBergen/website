@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/Button'
 import type {
   OrgErasurePreview,
@@ -31,13 +31,24 @@ export function ErasurePreview({
   const matches = confirm.trim().toLowerCase() === preview.email
   const blocked = preview.refusals.length > 0 || preview.nothingFound
 
+  // The result replaces the form that had the focus, so without this a screen
+  // reader says nothing of how an irreversible erasure ended.
+  const resultHeading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (result) resultHeading.current?.focus()
+  }, [result])
+
   if (result) {
     return (
       <section
         aria-label="Verification"
         className="space-y-2 rounded-lg border border-gray-200 p-4 dark:border-gray-700"
       >
-        <h2 className="text-lg font-semibold">
+        <h2
+          ref={resultHeading}
+          tabIndex={-1}
+          className="text-lg font-semibold focus:outline-2 focus:outline-offset-2 focus:outline-gray-600 dark:focus:outline-gray-300"
+        >
           Verification: {result.clean ? 'CLEAN' : 'NOT CLEAN'}
         </h2>
         <ul className="font-mono text-sm">
@@ -48,9 +59,10 @@ export function ErasurePreview({
         {!result.clean && (
           <p className="text-sm text-red-700 dark:text-red-400">
             Something is left or could not be checked. If a speaker line above
-            says so, send that line to the platform operator, who finishes with
-            the CLI: the address is erased, so this page cannot find the speaker
-            again. For any other line, run the preview again.
+            says RESIDUAL DATA FOUND, NOT VERIFIED or OUTCOME UNKNOWN, send that
+            line to the platform operator, who finishes with the CLI: the
+            address may be erased, so this page may not find the speaker again.
+            For any other line, do what it says or run the preview again.
           </p>
         )}
       </section>
@@ -81,8 +93,8 @@ export function ErasurePreview({
             </p>
           )}
           <ul className="mt-2 space-y-1 text-sm">
-            {group.items.map((item) => (
-              <li key={item.id + item.label}>
+            {group.items.map((item, i) => (
+              <li key={i}>
                 {item.label}{' '}
                 <span className="font-mono text-xs text-gray-500">
                   {item.id}

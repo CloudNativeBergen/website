@@ -28,7 +28,8 @@ import { mergeConferences } from '@/lib/conference/merge'
 import { getSigningProvider } from '@/lib/contract-signing'
 import { logSignatureStatusChange } from '@/lib/sponsor-crm/activity'
 import { COUNT_API_VERSION } from '@/lib/sanity/orphaned-asset'
-import { canonicalEmail } from '@/lib/speaker/email'
+import { commitWasRejected } from '@/lib/sanity/status'
+import { canonicalEmail, maskAddresses, maskedError } from '@/lib/speaker/email'
 import type { ErasureDocumentPatch } from '@/lib/speaker/erasure'
 import {
   fetchSponsorRecipientDocs,
@@ -77,6 +78,8 @@ export interface EraseSponsorContactResult {
    */
   residual: number | null
   err: Error | null
+  /** With `err`: a revocation or the commit was sent and may have landed. */
+  outcomeUnknown?: boolean
   /**
    * Sponsor audiences (Resend) the address could NOT be removed from, as
    * `conferenceId: reason`. Best effort: logged, never fails the erasure.
@@ -246,9 +249,11 @@ export async function eraseSponsorContactSendRecords(
     return { ...base, err: new Error('No email address given') }
   }
 
+  let written: 'none' | 'unknown' | 'committed' = 'none'
+  let result = base
   try {
     let plan = await planAll(emails, options.organizationId)
-    const result = { ...base, ...plan }
+    result = { ...base, ...plan }
     if (plan.refusals.length > 0) {
       return {
         ...result,
@@ -262,6 +267,7 @@ export async function eraseSponsorContactSendRecords(
     // signer. The revocation bumps the record's revision, so plan again for
     // the guarded transaction below.
     if (plan.revocations.length > 0) {
+      written = 'unknown'
       await revokeAgreements(plan.revocations, options.actor)
       plan = await planAll(emails, options.organizationId)
       // The provider leaves a contract signed in the meantime alone; then the
@@ -289,7 +295,13 @@ export async function eraseSponsorContactSendRecords(
           return patch.rev ? applied.ifRevisionId(patch.rev) : applied
         })
       }
-      await tx.commit()
+      const before = written
+      written = 'unknown'
+      await tx.commit().catch((error: unknown) => {
+        if (commitWasRejected(error)) written = before
+        throw error
+      })
+      written = 'committed'
     }
 
     // The commit is done: a failure from here on must not hide it, or the
@@ -323,7 +335,12 @@ export async function eraseSponsorContactSendRecords(
     }
   } catch (error) {
     return {
-      ...base,
+      ...(written === 'committed' ? result : base),
+      // Thrown between the commit and the check: from the list removal.
+      audienceFailures:
+        written === 'committed' ? ['*: the removal did not finish'] : [],
+      committed: written === 'committed',
+      outcomeUnknown: written === 'unknown',
       err: error instanceof Error ? error : new Error(String(error)),
     }
   }
@@ -345,7 +362,12 @@ async function revokeAgreements(
       'rejected',
       organizer,
     )
-    if (error) console.error('[contact-erasure] activity log failed:', error)
+    if (error) {
+      console.error(
+        '[contact-erasure] activity log failed:',
+        maskedError(error),
+      )
+    }
   }
 }
 
@@ -385,7 +407,10 @@ async function removeFromSponsorAudiences(
         { ids: ids ?? [] },
       )) ?? []
   } catch (error) {
-    console.warn('[contact-erasure] listing conferences failed:', error)
+    console.warn(
+      '[contact-erasure] listing conferences failed:',
+      maskedError(error),
+    )
     return ['*: could not list conferences']
   }
   return removeFromAudiences(conferences, emails, failures)
@@ -417,7 +442,7 @@ async function removeFromAudiences(
       const reason = error instanceof Error ? error.message : String(error)
       console.warn('[contact-erasure] sponsor audience removal failed:', {
         conferenceId: conference._id,
-        reason,
+        reason: maskAddresses(reason),
       })
       failures.push(`${conference._id}: ${reason}`)
     }

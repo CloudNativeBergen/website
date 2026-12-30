@@ -15,10 +15,15 @@ async function postErase(body: {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
-  })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(data.error ?? 'Erasure failed')
-  return data as OrgErasureResult
+  }).catch(() => null)
+  const data = await response?.json().catch(() => null)
+  if (response?.ok && data) return data as OrgErasureResult
+  // No answer of ours (a timeout, a lost connection): it may have erased.
+  throw new Error(
+    typeof data?.error === 'string'
+      ? data.error
+      : 'No answer from the server. The person may or may not be erased. Send the platform operator the speaker id from the preview above, then run the preview again.',
+  )
 }
 
 /**

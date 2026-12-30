@@ -39,6 +39,7 @@ vi.mock('@/lib/conference/sanity', async (importOriginal) => ({
 // The two erasure cores the CLI scripts run.
 const eraseSpeakerInPlace = vi.fn()
 vi.mock('@/lib/speaker/erasure', () => ({
+  ERASED_NOT_VERIFIED: 'ERASED, NOT VERIFIED.',
   eraseSpeakerInPlace: (o: unknown) => eraseSpeakerInPlace(o),
 }))
 const eraseSponsor = vi.fn()
@@ -415,6 +416,86 @@ describe('privacy router', () => {
     await expect(
       erase({ email: EMAIL, confirmEmail: EMAIL }),
     ).rejects.toMatchObject({ code: 'CONFLICT' })
+  })
+
+  it('keeps the ids in a failed read off the page, on preview and erase', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    world({})
+    const answer = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (q: string, p?: unknown) => {
+      if (q.includes('"invitations"')) throw new Error('talk-elsewhere failed')
+      return answer(q, p)
+    })
+
+    await expect(caller().preview({ email: EMAIL })).rejects.toMatchObject({
+      code: 'INTERNAL_SERVER_ERROR',
+      message: 'The preview could not be made. Try again.',
+    })
+    await expect(
+      erase({ email: EMAIL, confirmEmail: EMAIL }),
+    ).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+      message: 'The erasure failed before it wrote anything. Try again.',
+    })
+    expect(
+      log.mock.calls.filter((c) =>
+        JSON.stringify(c).includes('talk-elsewhere'),
+      ),
+    ).toHaveLength(2)
+    log.mockRestore()
+  })
+
+  it('answers 200 NOT CLEAN, with one audit record, when a run stops after a speaker', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    world({ speakers: [{ _id: 'sp-1', name: 'Ada' }] })
+    eraseSponsor.mockImplementation(async (o: { dryRun?: boolean }) => ({
+      patches: [],
+      refusals: [],
+      revocations: [],
+      residual: null,
+      err: o.dryRun
+        ? null
+        : Object.assign(new Error('revision act-elsewhere'), {
+            statusCode: 409,
+          }),
+    }))
+
+    const result = await erase({ email: EMAIL, confirmEmail: EMAIL })
+
+    expect(result.clean).toBe(false)
+    expect(result.verification[0]).toBe('Speaker sp-1: CLEAN')
+    expect(JSON.stringify(result)).not.toContain('act-elsewhere')
+    expect(createMock).toHaveBeenCalledTimes(1)
+    const record = createMock.mock.calls[0][0]
+    expect(record.status).toBe('residual')
+    expect(record.counts).toContainEqual(
+      expect.objectContaining({ kind: 'speakers', count: 1 }),
+    )
+    log.mockRestore()
+  })
+
+  it('says erased, not verified, when the core fails after its commit', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    world({ speakers: [{ _id: 'sp-1', name: 'Ada' }] })
+    eraseSpeakerInPlace.mockImplementation(async (o: { dryRun: boolean }) => ({
+      plan: plan(),
+      verification: null,
+      ...(o.dryRun
+        ? { err: null, committed: false }
+        : { err: new Error('late'), committed: true }),
+    }))
+
+    const result = await erase({ email: EMAIL, confirmEmail: EMAIL })
+
+    expect(result.clean).toBe(false)
+    expect(result.verification[0]).toBe('Speaker sp-1: ERASED, NOT VERIFIED.')
+    // The removal was skipped, and a new preview cannot find the profile.
+    expect(result.verification[1]).toContain(
+      'Speaker mailing list: NOT UPDATED. The run stopped',
+    )
+    expect(createMock).toHaveBeenCalledTimes(1)
+    expect(createMock.mock.calls[0][0].status).toBe('residual')
+    log.mockRestore()
   })
 
   it('refuses without the typed confirmation', async () => {

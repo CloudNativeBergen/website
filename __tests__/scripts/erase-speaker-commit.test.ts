@@ -36,6 +36,8 @@ const seen: Seen[] = []
 let speaker: Record<string, unknown> = {}
 /** Refuse the merge-trail read once the erasure has been written. */
 let failVerification = false
+/** Apply the erasure, but answer it with this status. */
+let commitStatus = 200
 
 function answer(query: string): unknown {
   if (query.includes('releases::all()')) return []
@@ -86,7 +88,10 @@ const server = createServer(async (req, res) => {
   })
   res.setHeader('content-type', 'application/json')
   if (url.pathname.includes('/data/mutate/')) {
-    applyMutations(body as { mutations?: [] })
+    if (commitStatus < 400 || commitStatus >= 500) {
+      applyMutations(body as { mutations?: [] })
+    }
+    res.statusCode = commitStatus
     res.end(JSON.stringify({ transactionId: 'tx-1', results: [] }))
     return
   }
@@ -139,6 +144,7 @@ afterAll(() => {
 beforeEach(() => {
   seen.length = 0
   failVerification = false
+  commitStatus = 200
   speaker = {
     _id: SPEAKER,
     _type: 'speaker',
@@ -226,6 +232,30 @@ describe('erase-speaker --commit', () => {
     )
     expect(result.stdout).not.toContain('CLEAN')
     expect(result.stdout).not.toContain('document not found')
+    expect(result.code).toBe(1)
+  }, 90_000)
+
+  it('exits 1 and says the outcome is unknown when the commit gets no clear answer', async () => {
+    commitStatus = 502
+
+    const result = await run()
+
+    expect(speaker.name).toBe('Deleted speaker')
+    expect(result.stderr).toContain('OUTCOME UNKNOWN')
+    expect(result.stderr).not.toContain('FAILED')
+    expect(result.code).toBe(1)
+    // The commit is sent once: a retry could answer 409 for our own write.
+    expect(seen.filter((s) => s.path.includes('/data/mutate/'))).toHaveLength(1)
+  }, 90_000)
+
+  it('exits 1 and says FAILED when Sanity refuses the commit', async () => {
+    commitStatus = 409
+
+    const result = await run()
+
+    expect(speaker.name).toBe('Ada Lovelace')
+    expect(result.stderr).toContain('FAILED: ')
+    expect(result.stderr).not.toContain('UNKNOWN')
     expect(result.code).toBe(1)
   }, 90_000)
 })

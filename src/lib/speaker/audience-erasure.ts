@@ -1,6 +1,7 @@
 import { clientReadUncached } from '@/lib/sanity/client'
 import type { Conference } from '@/lib/conference/types'
 import { mergeConferences } from '@/lib/conference/merge'
+import { maskAddresses, maskedError } from './email'
 import {
   getOrCreateConferenceAudienceByType,
   removeContactFromAudience,
@@ -28,7 +29,10 @@ export async function removeFromSpeakerAudiences(
         { orgId },
       )) ?? []
   } catch (error) {
-    console.warn('[speaker-erasure] listing conferences failed:', error)
+    console.warn(
+      '[speaker-erasure] listing conferences failed:',
+      maskedError(error),
+    )
     return ['*: could not list conferences']
   }
   // The title is only a label in the audience name written on create; the
@@ -46,7 +50,7 @@ export async function removeFromSpeakerAudiences(
       const reason = error instanceof Error ? error.message : String(error)
       console.warn('[speaker-erasure] speaker audience removal failed:', {
         conferenceId: conference._id,
-        reason,
+        reason: maskAddresses(reason),
       })
       failures.push(`${conference._id}: ${reason}`)
     }

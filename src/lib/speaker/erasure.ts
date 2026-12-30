@@ -108,7 +108,8 @@ import {
   deleteImageAssetIfOrphaned,
   type OrphanedAssetDeletion,
 } from '@/lib/sanity/orphaned-asset'
-import { normalizeEmail } from './email'
+import { commitWasRejected } from '@/lib/sanity/status'
+import { maskedError, normalizeEmail } from './email'
 import {
   fetchSpeakerAssetInputs,
   planSpeakerAssetErasure,
@@ -1424,7 +1425,10 @@ export interface EraseSpeakerResult {
    * for the DSR record. Their variants still carry the handle.
    */
   acceptedSharedHandles: ErasurePlan['sharedByLinkOnly']
+  /** With `committed`, the erasure was written and a later step failed. */
   err: Error | null
+  /** With `err`: the transaction was sent, and nobody knows if it landed. */
+  outcomeUnknown?: boolean
 }
 
 /** What happened to one talk's fold after the erasure transaction. */
@@ -1789,6 +1793,7 @@ export async function eraseSpeakerInPlace(
     acceptedSharedHandles: [],
     err: null,
   }
+  let transaction: 'none' | 'sent' | 'committed' = 'none'
 
   try {
     const inputs = await fetchErasureInputs(speakerId, new Date().toISOString())
@@ -1886,7 +1891,11 @@ export async function eraseSpeakerInPlace(
 
       // A run that only RETRIES a recorded file (#1162) has no document to
       // write, and an empty transaction is not sent.
-      if (tx.serialize().length > 0) await tx.commit()
+      if (tx.serialize().length > 0) {
+        transaction = 'sent'
+        await tx.commit()
+        transaction = 'committed'
+      }
     }
 
     // --- phase 3: the files -------------------------------------------------
@@ -1945,7 +1954,10 @@ export async function eraseSpeakerInPlace(
     // failed, since the address no longer finds the speaker for a retry.
     const first = await verify(inputs.mentions.identity).catch(
       (error: unknown) => {
-        console.error('[speaker-erasure] verification failed', error)
+        console.error(
+          '[speaker-erasure] verification failed',
+          maskedError(error),
+        )
         return null
       },
     )
@@ -1968,7 +1980,10 @@ export async function eraseSpeakerInPlace(
         inputs.speaker?.links,
         first.identity,
       ).catch((error: unknown) => {
-        console.error('[speaker-erasure] post-variant repair failed', error)
+        console.error(
+          '[speaker-erasure] post-variant repair failed',
+          maskedError(error),
+        )
         return null
       })
       if (repaired) {
@@ -1977,7 +1992,10 @@ export async function eraseSpeakerInPlace(
         // are the only record of a variant the repair had to leave.
         last =
           (await verify(repaired.identity).catch((error: unknown) => {
-            console.error('[speaker-erasure] re-verification failed', error)
+            console.error(
+              '[speaker-erasure] re-verification failed',
+              maskedError(error),
+            )
             return null
           })) ?? first
       }
@@ -2041,9 +2059,14 @@ export async function eraseSpeakerInPlace(
     }
   } catch (error) {
     if (!(error instanceof ErasureValidationError)) {
-      console.error('Error erasing speaker:', error)
+      console.error('Error erasing speaker:', maskedError(error))
     }
-    return { ...empty, err: error as Error }
+    return {
+      ...empty,
+      committed: transaction === 'committed',
+      outcomeUnknown: transaction === 'sent' && !commitWasRejected(error),
+      err: error as Error,
+    }
   }
 }
 
@@ -2206,7 +2229,7 @@ async function settleAndFoldFeedback(
       } catch (error) {
         console.error(
           '[speaker-erasure] unsetting a Feedback Code that came back failed or lost its reply; looking again',
-          error,
+          maskedError(error),
         )
       }
     }
@@ -2437,7 +2460,10 @@ async function dropMergedIds({
       .commit()
     return true
   } catch (error) {
-    console.error('[speaker-erasure] dropping the merged ids failed', error)
+    console.error(
+      '[speaker-erasure] dropping the merged ids failed',
+      maskedError(error),
+    )
     return false
   }
 }
