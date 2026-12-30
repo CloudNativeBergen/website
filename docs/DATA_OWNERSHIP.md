@@ -271,9 +271,13 @@ gateway URL (previews) nothing is sent.
 Removing a host (#2312): when an organizer saves a domain list without a host,
 `syncDomainVerifications` revokes that host's record in both stores. While the
 site reads D1 it starts from the edition's own D1 rows as well as from Sanity,
-because a platform host can have a row in D1 only. It leaves alone a host that
-another edition holds in D1 or lists in Sanity. If a record could not be
-revoked or checked, the list is still saved, and the organizer is told that the
+because a platform host can have a row in D1 only. It goes by the edition's list
+as Sanity has it at that moment, and leaves alone a host that another edition
+holds in D1 or lists in Sanity. The write needs a host the gateway routes, and
+it routes none of a draft edition's, so the site also tries the hosts of the
+organization's other editions. If the organization has no routed host, the
+removed host stays active until an edition is live and the list is saved again.
+If a record could not be revoked or checked, the list is still saved, and the organizer is told that the
 host may still be active and to save again. The next save of the list finishes
 the job. The site can keep serving a revoked host for up to 60 seconds (see
 phase 6). The legacy `verification` column does not change, so the API still
