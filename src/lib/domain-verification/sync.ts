@@ -12,18 +12,40 @@
 import { normalizeDomain } from '@/lib/conference/domains'
 import { isDevOnlyHost, isWildcardEntry } from './challenge'
 import { isPlatformZoneHost, isReservedPlatformWildcard } from './platform'
-import { ensureDomainVerification, revokeDomainVerification } from './sanity'
-import { readConferenceDomainVerifications } from './source'
+import {
+  domainsClaimedByOthers,
+  ensureDomainVerification,
+  listDomainVerificationsForConference,
+  revokeDomainVerification,
+  writeRecordToD1,
+} from './sanity'
+import {
+  domainVerificationSource,
+  readConferenceDomainVerifications,
+} from './source'
 import { workshopSignInStanding } from './sign-in-standing'
 import {
   isWorkshopsEnabledForConference,
   type WorkshopConference,
 } from '@/lib/features/workshops'
+import type { DomainVerificationRecord } from './types'
 import { toDomainVerificationView, type DomainVerificationView } from './view'
 
+/** What a release left behind. Nothing did when both are empty/false. */
+export interface DomainReleaseResult {
+  /** Removed hosts that are, or may be, still active. */
+  active: string[]
+  /** The records could not be read, so nothing is known about other hosts. */
+  unchecked: boolean
+}
+
+/** The host D1 keys an entry by: no port, no trailing dot. */
+const hostKey = (entry: string) =>
+  normalizeDomain(entry).replace(/\.?(:\d+)?$/, '')
+
 /**
- * Ensure a record for every entry in `domains`, and revoke the ones in
- * `removed` that are no longer claimed.
+ * Ensure a record for every entry in `domains` and, when `removed` (the list
+ * before the save) is given, revoke every host this conference no longer lists.
  *
  * `allocatePlatformHosts` is the platform's GRANT of a subdomain of its own zone
  * to this conference and belongs to the tenant-provisioning path alone
@@ -31,18 +53,18 @@ import { toDomainVerificationView, type DomainVerificationView } from './view'
  * tenant-facing mutation passes — an unallocated host under the platform suffix
  * simply gets no record, which fails closed.
  *
- * BEST-EFFORT, like the notification hub: a verification bookkeeping failure
- * must never roll back the domain mutation that triggered it. A missing record
- * fails CLOSED downstream (unrouted under enforcement, never allowlisted) and is
- * repaired by the next admin re-check or backfill run, so swallowing the error
- * cannot silently grant anything.
+ * Never throws: a verification bookkeeping failure must not roll back the domain
+ * mutation that triggered it. A MISSING record fails CLOSED downstream (unrouted
+ * under enforcement, never allowlisted) and is repaired by the next admin
+ * re-check or backfill run, so that half is only logged. A host that was NOT
+ * revoked fails open, so the result names it and the caller must pass it on.
  */
 export async function syncDomainVerifications(
   conferenceId: string,
   domains: readonly string[],
-  removed: readonly string[] = [],
+  removed?: readonly string[],
   options: { allocatePlatformHosts?: boolean } = {},
-): Promise<void> {
+): Promise<DomainReleaseResult> {
   const claimed = new Set(domains.map(normalizeDomain).filter(Boolean))
   try {
     for (const hostname of claimed) {
@@ -50,15 +72,123 @@ export async function syncDomainVerifications(
         allocatePlatformHost: options.allocatePlatformHosts === true,
       })
     }
-    for (const hostname of removed.map(normalizeDomain).filter(Boolean)) {
-      if (claimed.has(hostname)) continue
-      await revokeDomainVerification(hostname, conferenceId)
-    }
   } catch (error) {
     console.error(
       `[domain-verification] failed to sync records for conference ${conferenceId}:`,
       error,
     )
+  }
+  return removed
+    ? releaseDomains(conferenceId, [...claimed], removed)
+    : { active: [], unchecked: false }
+}
+
+/**
+ * Revoke what this conference holds but no longer lists, in both stores. Starts
+ * from the stored records and not from `removed`, for two reasons: a platform
+ * host can have a D1 row and no Sanity record, and after a failed attempt the
+ * list no longer names the host that is left.
+ *
+ * A host another conference lists is skipped: a short address moves in Sanity
+ * before D1, so the D1 row can still name this conference.
+ */
+async function releaseDomains(
+  conferenceId: string,
+  domains: readonly string[],
+  removed: readonly string[],
+): Promise<DomainReleaseResult> {
+  const listed = new Set(domains.map(hostKey))
+  const gone = new Set(
+    removed.map(hostKey).filter((host) => host && !listed.has(host)),
+  )
+  const active = new Set<string>()
+  const log = (what: string, error?: unknown) =>
+    console.error(
+      `[domain-verification] ${what} for conference ${conferenceId}:`,
+      error,
+    )
+
+  try {
+    const others = new Set(
+      (await domainsClaimedByOthers(conferenceId)).map(hostKey),
+    )
+    const released = (record: DomainVerificationRecord) =>
+      record.conferenceId === conferenceId &&
+      record.status !== 'revoked' &&
+      !listed.has(hostKey(record.hostname)) &&
+      !others.has(hostKey(record.hostname))
+
+    const stored = await listDomainVerificationsForConference(conferenceId)
+    for (const { hostname } of stored.filter(released)) {
+      try {
+        await revokeDomainVerification(hostname, conferenceId)
+      } catch (error) {
+        log(`failed to revoke ${hostname}`, error)
+        active.add(hostKey(hostname))
+      }
+    }
+
+    // D1 is what the site reads, so it is checked rather than assumed: the copy
+    // made by the revocation above is best-effort.
+    if (domainVerificationSource() === 'd1') {
+      const unsure = new Set<string>()
+      for (const record of await readConferenceDomainVerifications(
+        conferenceId,
+      )) {
+        const host = hostKey(record.hostname)
+        const release = released(record)
+        // The allocation outlives a release, so listing the host again restores
+        // it, as `ensureDomainVerification` does from a Sanity record.
+        const restore =
+          record.conferenceId === conferenceId &&
+          record.status === 'revoked' &&
+          record.method === 'platform-owned' &&
+          listed.has(host)
+        if (!release && !restore) continue
+        const next = release
+          ? { ...record, status: 'revoked' as const }
+          : {
+              ...record,
+              status: 'verified' as const,
+              consecutiveFailures: 0,
+              consecutiveSoftFailures: 0,
+              firstFailureAt: null,
+              lastError: null,
+            }
+        try {
+          const written = await writeRecordToD1(
+            { ...next, conferenceId },
+            // A platform row's own host resolves to the org that holds the row,
+            // also when it was the conference's only platform host.
+            record.method === 'platform-owned' ? [host] : domains,
+          )
+          // Left alone: moved meanwhile, or claimed through the API, which only
+          // the API can release. The latter matters if it was removed here.
+          if (release && !written && gone.has(host)) unsure.add(host)
+        } catch (error) {
+          log(`failed to write ${host} to D1`, error)
+          if (release) unsure.add(host)
+        }
+      }
+      if (unsure.size > 0) {
+        // Read again: a timeout may have landed, and a refused row have moved.
+        const still = await readConferenceDomainVerifications(
+          conferenceId,
+        ).then(
+          (rows) =>
+            new Set(rows.filter(released).map((r) => hostKey(r.hostname))),
+          (error: unknown) => {
+            log('failed to read the released domains back', error)
+            return unsure
+          },
+        )
+        for (const host of unsure) if (still.has(host)) active.add(host)
+      }
+    }
+    return { active: [...active], unchecked: false }
+  } catch (error) {
+    log('failed to check released domains', error)
+    return { active: [...new Set([...gone, ...active])], unchecked: true }
   }
 }
 

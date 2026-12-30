@@ -469,6 +469,12 @@ export const EDITION_HOST_UNAVAILABLE =
 export const PLATFORM_DOMAINS_UNCHECKED =
   'We could not check the platform addresses right now, so nothing was saved. Try again in a few minutes.'
 
+/** The list is saved, but a removed address may still be active. */
+export const domainsNotReleased = (hosts: readonly string[]) =>
+  hosts.length > 0
+    ? `Your list is saved, but these removed addresses may still be active: ${hosts.join(', ')}. Save again in a few minutes to finish removing them.`
+    : 'Your list is saved, but we could not check that earlier removed addresses are switched off. Save again in a few minutes.'
+
 /**
  * Refuse platform hosts not allocated to the conference, before any write. A
  * failed read refuses too: its detail is logged, never shown to the organizer.
@@ -1362,6 +1368,10 @@ export const conferenceRouter = router({
    * still succeed — only OTHER conferences' claims can collide.
    *
    * Both guards run BEFORE any write: a rejection patches nothing.
+   *
+   * The one error AFTER the write is SERVICE_UNAVAILABLE when a removed address
+   * could not be switched off (#2312): the list is saved, and saving again
+   * finishes the removal.
    */
   updateDomains: adminProcedure
     .input(UpdateDomainsSchema)
@@ -1413,11 +1423,17 @@ export const conferenceRouter = router({
       const result = await applyConferencePatch(conferenceId, {
         domains: input.domains,
       })
-      await syncDomainVerifications(
+      const { active, unchecked } = await syncDomainVerifications(
         conferenceId,
         input.domains,
         (previous ?? []).map(normalizeDomain),
       )
+      // The list is stored either way; the details are in the log.
+      if (active.length > 0 || unchecked)
+        throw new TRPCError({
+          code: 'SERVICE_UNAVAILABLE',
+          message: domainsNotReleased(active),
+        })
       return result
     }),
 

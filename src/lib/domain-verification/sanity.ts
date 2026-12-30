@@ -120,6 +120,23 @@ export async function listDomainVerificationsForConference(
 }
 
 /**
+ * The hosts every OTHER conference lists in `domains[]`, normalized: a release
+ * must leave them alone. Read fresh, after the save, because a short address
+ * can move to another edition in between.
+ */
+export async function domainsClaimedByOthers(
+  conferenceId: string,
+): Promise<string[]> {
+  const id = conferenceId.replace(/^drafts\./, '')
+  const claimed = await clientReadUncached.fetch<string[] | null>(
+    // groq-global: hostnames are a GLOBAL namespace; only the released hosts are compared with it.
+    `*[_type == "conference" && defined(domains) && !(_id in $excludeIds)].domains[]`,
+    { excludeIds: [id, `drafts.${id}`] },
+  )
+  return (claimed ?? []).map(normalizeDomain)
+}
+
+/**
  * Speaker ids to alert when a conference's domain proof breaks — its
  * `organizers[]`, which is the canonical organiser set for /admin access.
  */
@@ -405,8 +422,8 @@ export async function getClaimingConference(
  * hub: it never throws, and a failure is only logged. Drift is caught by
  * `mise run domains:import -- production --verify`.
  *
- * The gateway names the org from the host, so the call goes out on one of the
- * conference's own hosts, the platform host first (D1 mints it verified).
+ * A release does not stop here: `syncDomainVerifications` checks afterwards that
+ * D1 has let go of the host, and tells its caller when it has not.
  */
 async function mirrorToD1(id: string): Promise<void> {
   try {
@@ -424,20 +441,33 @@ async function mirrorToD1(id: string): Promise<void> {
     const record = hydrate(rest)
     if (isWildcardEntry(record.hostname) || isDevOnlyHost(record.hostname))
       return
-    const platformHost = (domains ?? []).find(
-      (d) => !isWildcardEntry(d) && isPlatformZoneHost(normalizeDomain(d)),
+    await writeRecordToD1(
+      { ...record, conferenceId: raw.conferenceId },
+      domains,
     )
-    const origin = findOutboundOrigin({
-      domains: platformHost ? [platformHost] : domains,
-    })
-    if (!origin) throw new Error('the conference has no host to call from')
-    const { mirrorDomainVerificationViaApi } =
-      await import('@/lib/konf-api/conference-write')
-    await mirrorDomainVerificationViaApi(new URL(origin).host, {
-      ...record,
-      conferenceId: raw.conferenceId,
-    })
   } catch (error) {
     console.error(`[domain-verification] D1 mirror failed for ${id}:`, error)
   }
+}
+
+/**
+ * Write one record onto its D1 row. The gateway names the org from the host, so
+ * the call goes out on one of the conference's own hosts, the platform host
+ * first (D1 mints it verified). False when D1 left the row alone; throws on
+ * failure.
+ */
+export async function writeRecordToD1(
+  record: DomainVerificationRecord & { conferenceId: string },
+  domains: readonly string[] | null | undefined,
+): Promise<boolean> {
+  const platformHost = (domains ?? []).find(
+    (d) => !isWildcardEntry(d) && isPlatformZoneHost(normalizeDomain(d)),
+  )
+  const origin = findOutboundOrigin({
+    domains: platformHost ? [platformHost] : domains,
+  })
+  if (!origin) throw new Error('the conference has no host to call from')
+  const { mirrorDomainVerificationViaApi } =
+    await import('@/lib/konf-api/conference-write')
+  return mirrorDomainVerificationViaApi(new URL(origin).host, record)
 }
