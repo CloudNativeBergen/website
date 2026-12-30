@@ -1,7 +1,7 @@
-// The Sanity source: plain types and SanityCfpSource. Only type imports from
-// tenancy, so a site test can load it.
+// The Sanity source: plain types and SanityCfpSource. No tenancy import
+// (bar the type-only `/push` entry), so a site test can load it.
 import type { SanityClient } from '@sanity/client'
-import type { OperatorReadEvent } from '@runkonf/tenancy'
+import type { OperatorReadEvent } from '@runkonf/tenancy/push'
 
 /** Bindings the data layer needs; the generated WorkerEnv extends it. */
 export interface DataEnv {
