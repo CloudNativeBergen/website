@@ -278,8 +278,10 @@ it routes none of a draft edition's, so the site also tries the hosts of the
 organization's other editions. If the organization has no routed host, the
 removed host stays active until an edition is live and the list is saved again.
 If a record could not be revoked or checked, the list is still saved, and the organizer is told that the
-host may still be active and to save again. The next save of the list finishes
-the job. The site can keep serving a revoked host for up to 60 seconds (see
+host may still be active and to save again. The next save of the list tries
+again. It cannot release a host claimed through the API (`claimed_at` is set):
+the organizer is told once, when the host is removed, and only the API can
+release it. The site can keep serving a revoked host for up to 60 seconds (see
 phase 6). The legacy `verification` column does not change, so the API still
 resolves the host.
 
