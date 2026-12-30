@@ -436,7 +436,7 @@ describe('the site call after commit (#2302)', () => {
 
   it('the mutation answers the same when the site hangs, fails or is not configured', async () => {
     dataset.push(talk('t_conf', 'conf_a', 'confirmed', ['sp_me']))
-    let release = (_: Response) => {}
+    let release: (r: Response) => void = () => {}
     site.mockImplementationOnce(() => new Promise((r) => (release = r)))
     const hangs = await edit('t_conf')
     await vi.waitFor(() => expect(site).toHaveBeenCalledTimes(1))
