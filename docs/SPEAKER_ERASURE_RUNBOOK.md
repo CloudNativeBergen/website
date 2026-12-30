@@ -147,8 +147,9 @@ person's address, not to a tenant, and a live token is a way into their account.
 of this organization's conferences, together with the person's other known
 addresses. An unsubscribed contact is removed too. This is also done when no
 speaker profile is found, because an opt-out stays on the list after the talk is
-gone. It is not done when a shared profile is kept: the next sync could add the
-person again, as subscribed. The erase runs at
+gone. It is not done when the only profile found is a shared one that is kept:
+the next sync could add the person again, as subscribed. When one profile is
+erased and another with the same address is kept, the address is removed. The erase runs at
 `POST /api/admin/privacy/erase`, which has its own 300-second limit for the
 Session Feedback wait.
 
@@ -273,9 +274,10 @@ profile is the likeliest case), the whole transaction fails with a 409 and
 nothing lands. Re-run it: the operation is idempotent, so re-running is always
 safe.
 
-After the commit the tool removes the person's addresses from the speaker
-audiences on Resend, for every organization's conferences, opt-outs included. If
-it prints `NOT REMOVED from these speaker audiences`, remove the listed addresses
+After the commit the tool prints the person's addresses and removes them from the
+speaker audiences on Resend, for every organization's conferences, opt-outs
+included. If the run stops before it is done, remove the printed addresses by
+hand. If it prints `NOT REMOVED from these speaker audiences`, remove the listed addresses
 there by hand. The tool exits 1, and a re-run cannot do it: the erased profile no
 longer has the addresses. After `OUTCOME UNKNOWN` it does not touch the
 audiences. Re-run it, and if the re-run says `already erased`, remove the printed

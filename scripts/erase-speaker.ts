@@ -181,6 +181,10 @@ async function main(): Promise<number> {
   const emails = result.plan?.emails ?? []
   let audienceFailures: string[] = []
   if (audiences && result.committed) {
+    // Before the calls, so that a run stopped halfway still leaves them.
+    console.log(
+      `\nRemoving from the speaker audiences: ${emails.join(', ') || 'no address'}`,
+    )
     audienceFailures = await audiences.removeFromSpeakerAudiences(emails, null)
     if (audienceFailures.length > 0) {
       console.log(

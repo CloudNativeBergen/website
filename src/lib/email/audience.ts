@@ -581,28 +581,29 @@ async function pageToExhaustion<T extends { id: string }>(
 
   while (pages < options.pageCap) {
     const listStart = Date.now()
-    const response = await retryWithBackoff(() =>
-      fetchPage(
+    pages++
+    // Thrown in here so a rate limit, which Resend answers as a result, is
+    // retried.
+    const response = await retryWithBackoff(async () => {
+      const page = await fetchPage(
         after === undefined
           ? { limit: options.pageSize }
           : { limit: options.pageSize, after },
-      ),
-    )
-    const listDuration = Date.now() - listStart
-    pages++
-
-    if (response.error) {
-      console.error(`[Audience] Failed to list ${options.what}:`, {
-        ...failureCode(response.error),
-        ...options.logContext,
-        page: pages,
-        durationMs: listDuration,
-      })
-      throw new Error(
-        `Failed to list ${options.what}: ${response.error.message}`,
-        { cause: response.error },
       )
-    }
+      if (page.error) {
+        console.error(`[Audience] Failed to list ${options.what}:`, {
+          ...failureCode(page.error),
+          ...options.logContext,
+          page: pages,
+          durationMs: Date.now() - listStart,
+        })
+        throw new Error(
+          `Failed to list ${options.what}: ${page.error.message}`,
+          { cause: page.error },
+        )
+      }
+      return page
+    })
 
     if (!response.data) {
       // Neither an error nor a payload. `Response<T>` says this cannot happen —

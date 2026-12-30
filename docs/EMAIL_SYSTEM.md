@@ -204,11 +204,12 @@ await syncConferenceAudience(conference, eligibleSpeakers)
   confirmed talk at the conference. If that lookup fails nobody is
   removed, and the sync before the next speaker broadcast corrects the list
 - A speaker who has unsubscribed stays in that conference's audience, marked as
-  unsubscribed, also when they have no talk left there. Every removal reads the
-  contact again first and stops if they have unsubscribed or if the read fails.
-  Adding or syncing an address that is already there never changes its status.
-  Only an erasure, or deleting the speaker, takes the contact out
-  ([runbook](./SPEAKER_ERASURE_RUNBOOK.md))
+  unsubscribed, also when they have no talk left there. Only an
+  erasure, or deleting the speaker, takes the contact out
+  ([runbook](./SPEAKER_ERASURE_RUNBOOK.md)). Every other removal of a speaker
+  reads the contact again first and stops if they have unsubscribed or if the
+  read fails. Adding or syncing an address that is already there never changes
+  its status
 - Rate-limited operations for large audiences
 - Duplicate handling and cleanup
 

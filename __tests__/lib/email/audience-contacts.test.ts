@@ -23,11 +23,12 @@
 const h = vi.hoisted(() => ({
   resolveEmailSender: vi.fn(),
   isRateLimitError: vi.fn(() => false),
+  retryWithBackoff: vi.fn(),
 }))
 
 vi.mock('@/lib/email/config', () => ({
   resolveEmailSender: h.resolveEmailSender,
-  retryWithBackoff: async (fn: () => unknown) => await fn(),
+  retryWithBackoff: h.retryWithBackoff,
   delay: async () => {},
   isRateLimitError: h.isRateLimitError,
   EMAIL_CONFIG: { RATE_LIMIT_DELAY: 0, MAX_RETRIES: 3 },
@@ -59,6 +60,7 @@ let account: FakeAccount
 
 beforeEach(() => {
   vi.clearAllMocks()
+  h.retryWithBackoff.mockImplementation(async (fn: () => unknown) => await fn())
   account = fakeAccount()
   h.resolveEmailSender.mockResolvedValue({ client: account.client })
 })
@@ -194,6 +196,29 @@ describe('a removal must find the contact wherever it is (#895)', () => {
     expect(error?.message).toContain('Failed to list contacts')
     expect(account.contactsRemove).not.toHaveBeenCalled()
     expect(account.contactsIn(audienceId)).toHaveLength(30)
+  })
+
+  it('lists again when Resend answers a list call with a rate limit', async () => {
+    const real =
+      await vi.importActual<typeof import('@/lib/email/config')>(
+        '@/lib/email/config',
+      )
+    h.retryWithBackoff.mockImplementation(real.retryWithBackoff)
+    const audienceId = await liveAudience()
+    account.fillWith(audienceId, emails(3))
+    account.contactsList.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Too many requests' },
+    } as never)
+
+    const { success } = await removeContactFromAudience(
+      account.client,
+      audienceId,
+      'speaker-1@example.test',
+    )
+
+    expect(success).toBe(true)
+    expect(account.contactsIn(audienceId)).toHaveLength(2)
   })
 
   it('treats a failure on a LATER page as a failure, not as a short list', async () => {

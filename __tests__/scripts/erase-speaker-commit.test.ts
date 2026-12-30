@@ -254,6 +254,12 @@ describe('erase-speaker --commit', () => {
     expect(result.stdout).toContain(
       'NOT REMOVED from these speaker audiences (remove ada@example.com, ada@old.example by hand',
     )
+    // Printed before the calls: a run stopped halfway must leave them.
+    expect(
+      result.stdout.indexOf(
+        'Removing from the speaker audiences: ada@example.com, ada@old.example',
+      ),
+    ).toBeGreaterThan(-1)
     expect(result.stdout).toContain('  - conf-a: ')
     expect(result.code).toBe(1)
   }, 90_000)
