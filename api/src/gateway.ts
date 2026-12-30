@@ -624,6 +624,11 @@ export function createGateway(supergraph: string) {
     // with @cost/@listSize in the subgraphs once real queries exist.
     demandControl: { maxCost: 1000, listSize: 20 },
     transports: { http: httpTransport },
+    // One subgraph request per caller. The transport's own key for reusing a
+    // request in flight does not include the envelope, which subgraphFetch adds.
+    transportEntries: {
+      '*.http': { options: { deduplicateInflightRequests: false } },
+    },
     progressiveOverride: (label, context) =>
       progressiveOverride(label, context),
     // Kept from the skeleton: `{ health }` answers without any subgraph.
