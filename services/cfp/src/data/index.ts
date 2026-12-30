@@ -31,7 +31,7 @@ import {
   type SpeakerLink,
   type Writer,
 } from './mine'
-import { getProposal, listProposals } from './organizer'
+import { getProposal, listProposals, type OrganizerWho } from './organizer'
 
 export * from './source'
 export type * from './organizer'
@@ -198,8 +198,7 @@ class Mine extends ScopedRepository {
     )
   }
 }
-/** speakerId is null for a platform operator, who has none to look up. */
-type Who = { orgId: string; conferenceId: string; speakerId: string | null }
+type Who = { orgId: string; conferenceId: string; speakerId: string }
 
 const forbidden = (message: string) =>
   createGraphQLError(message, { extensions: { code: 'FORBIDDEN' } })
@@ -223,7 +222,7 @@ class Organizer extends ScopedRepository {
   private async as(
     proposalId: string | null,
     ...actions: Action[]
-  ): Promise<Who> {
+  ): Promise<OrganizerWho> {
     const { userId, orgRole, scopes } = this.tenant
     const { org_id, conference_id } = this.columns
     if (scopes.includes(OPERATOR_SCOPE)) {

@@ -259,11 +259,13 @@ const toBase = (r: Row, speakerId: string | null, now: Date): ProposalBase => ({
 })
 
 type Reader = Pick<Writer, 'fetch'>
+/** speakerId is null for a platform operator, who has none to look up. */
+export type OrganizerWho = Omit<Who, 'speakerId'> & { speakerId: string | null }
 
 /** The submitted proposals of the caller's conference, newest first. */
 export async function listProposals(
   sanity: Reader,
-  { orgId, conferenceId, speakerId }: Who,
+  { orgId, conferenceId, speakerId }: OrganizerWho,
 ): Promise<OrganizerProposal[]> {
   const found = rows(
     await sanity.fetch<unknown>(ORGANIZER_LIST, { orgId, conferenceId }),
@@ -281,7 +283,7 @@ export async function listProposals(
 /** One talk of the caller's organization, or null for every other id. */
 export async function getProposal(
   sanity: Reader,
-  { orgId, speakerId }: Who,
+  { orgId, speakerId }: OrganizerWho,
   id: string,
 ): Promise<OrganizerProposalDetail | null> {
   const r = await sanity.fetch<Row | null>(ORGANIZER_ONE, { id, orgId })
