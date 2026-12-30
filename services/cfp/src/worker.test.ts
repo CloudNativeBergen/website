@@ -104,7 +104,7 @@ const env = {
   SANITY_DATASET: 'd',
   SANITY_API_TOKEN_READ: 't',
   SANITY_API_TOKEN_WRITE: 'w',
-  IDENTITY: { link: vi.fn() },
+  IDENTITY: { link: vi.fn(), audit: vi.fn() },
   CONFERENCE: { cfpWindow: vi.fn() },
 }
 const tenant = (orgId: string, conferenceId: string | null): Envelope => ({

@@ -51,7 +51,8 @@ interface ProposalBase {
   coSpeakerInvitations: Invitation[]
   attachments: Attachment[]
   reviewStats: ReviewStats
-  reviewedByMe: boolean
+  /** Null when the caller's speaker is not known (platform operators). */
+  reviewedByMe: boolean | null
 }
 export interface OrganizerProposal extends ProposalBase {
   speakers: OrganizerSpeaker[]
@@ -236,7 +237,7 @@ function speakerRows(r: Row): Row[] {
 }
 
 // Allowlist mapping: nothing Sanity returns beyond these reaches the schema.
-const toBase = (r: Row, speakerId: string, now: Date): ProposalBase => ({
+const toBase = (r: Row, speakerId: string | null, now: Date): ProposalBase => ({
   id: String(r._id),
   title: s(r.title),
   status: s(r.status),
@@ -251,7 +252,10 @@ const toBase = (r: Row, speakerId: string, now: Date): ProposalBase => ({
   coSpeakerInvitations: toInvitations(r.coSpeakerInvitations, now),
   attachments: toAttachments(r.attachments),
   reviewStats: toReviewStats(rows(r.reviews), r.reviewSummary),
-  reviewedByMe: rows(r.reviews).some((x) => x.reviewerId === speakerId),
+  reviewedByMe:
+    speakerId === null
+      ? null
+      : rows(r.reviews).some((x) => x.reviewerId === speakerId),
 })
 
 type Reader = Pick<Writer, 'fetch'>

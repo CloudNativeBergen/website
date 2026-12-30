@@ -575,9 +575,9 @@ type OrganizerProposal {
   reviewStats: ReviewStats!
 
   """
-  Whether the caller has a review here. False once it is deleted after the retention period.
+  Whether the caller has a review here. False once it is deleted after the retention period. Null for a platform operator: not known.
   """
-  reviewedByMe: Boolean!
+  reviewedByMe: Boolean
   speakers: [OrganizerProposalSpeaker!]!
 
   """As stored, also a value this API does not list."""
@@ -604,9 +604,9 @@ type OrganizerProposalDetail {
   reviewStats: ReviewStats!
 
   """
-  Whether the caller has a review here. False once it is deleted after the retention period.
+  Whether the caller has a review here. False once it is deleted after the retention period. Null for a platform operator: not known.
   """
-  reviewedByMe: Boolean!
+  reviewedByMe: Boolean
 
   """Newest first."""
   reviews: [OrganizerProposalReview!]!
@@ -718,7 +718,7 @@ type Query {
   proposal(id: ID!): OrganizerProposalDetail!
 
   """
-  Every proposal of the request's conference except drafts, newest first. For the site acting for a signed-in owner or admin of the organization; anyone else gets FORBIDDEN. More than 500 is an error, never a shorter list.
+  Every proposal of the request's conference except drafts, newest first. For the site acting for a signed-in owner or admin of the organization, and for a platform operator, whose every read is recorded; anyone else gets FORBIDDEN. More than 500 is an error, never a shorter list.
   """
   proposals: [OrganizerProposal!]!
 

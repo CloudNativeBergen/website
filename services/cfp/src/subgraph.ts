@@ -535,9 +535,9 @@ const proposalFields = (t: Fields<Omit<OrganizerProposal, 'speakers'>>) => ({
     resolve: (x) => x.reviewStats,
   }),
   reviewedByMe: t.exposeBoolean('reviewedByMe', {
-    ...req,
+    nullable: true,
     description:
-      'Whether the caller has a review here. False once it is deleted after the retention period.',
+      'Whether the caller has a review here. False once it is deleted after the retention period. Null for a platform operator: not known.',
   }),
 })
 const OrganizerProposalType = builder
@@ -734,7 +734,7 @@ builder.queryType({
       ...req,
       directives: size(50),
       description:
-        "Every proposal of the request's conference except drafts, newest first. For the site acting for a signed-in owner or admin of the organization; anyone else gets FORBIDDEN. More than 500 is an error, never a shorter list.",
+        "Every proposal of the request's conference except drafts, newest first. For the site acting for a signed-in owner or admin of the organization, and for a platform operator, whose every read is recorded; anyone else gets FORBIDDEN. More than 500 is an error, never a shorter list.",
       resolve: (_, __, ctx) => ctx.data.organizer().list(),
     }),
     proposal: t.field({

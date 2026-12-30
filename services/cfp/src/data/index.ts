@@ -6,10 +6,12 @@
 import { createClient } from '@sanity/client'
 import { createGraphQLError } from 'graphql-yoga'
 import {
+  OPERATOR_SCOPE,
   SITE_SCOPE,
   ScopedRepository,
   can,
   platformBatch,
+  principalOf,
   principalOfRole,
   type Action,
   type Envelope,
@@ -196,15 +198,17 @@ class Mine extends ScopedRepository {
     )
   }
 }
-type Who = { orgId: string; conferenceId: string; speakerId: string }
+/** speakerId is null for a platform operator, who has none to look up. */
+type Who = { orgId: string; conferenceId: string; speakerId: string | null }
 
 const forbidden = (message: string) =>
   createGraphQLError(message, { extensions: { code: 'FORBIDDEN' } })
 
 /**
  * Organizer reads of proposals (#2079), for the site acting for a signed-in
- * owner or admin (docs/AUTHORIZATION.md §4). Every check runs before the
- * first fetch, and a refusal is always an error, never an empty answer.
+ * owner or admin, and for platform operators, whose reads are audited
+ * (docs/AUTHORIZATION.md §4). Every check runs before the first fetch, and a
+ * refusal is always an error, never an empty answer.
  */
 class Organizer extends ScopedRepository {
   constructor(
@@ -215,9 +219,30 @@ class Organizer extends ScopedRepository {
     super(envelope)
   }
 
-  private async as(...actions: Action[]): Promise<Who> {
+  /** proposalId is the one asked for, null for the list. */
+  private async as(
+    proposalId: string | null,
+    ...actions: Action[]
+  ): Promise<Who> {
     const { userId, orgRole, scopes } = this.tenant
     const { org_id, conference_id } = this.columns
+    if (scopes.includes(OPERATOR_SCOPE)) {
+      // The operator column alone: a role in the organization adds nothing.
+      const operator = principalOf({ ...this.tenant, orgRole: null })
+      if (!userId || !actions.every((a) => can(operator, a)))
+        throw forbidden('Sign in as a platform operator')
+      if (!conference_id) throw forbidden('No conference on this request')
+      // Before any fetch. No audit row, no data: a failure here is the answer.
+      await this.identity.audit({
+        type: 'operator.read',
+        actorId: userId,
+        organizationId: org_id,
+        conferenceId: conference_id,
+        operation: proposalId === null ? 'proposals' : 'proposal',
+        proposalId,
+      })
+      return { orgId: org_id, conferenceId: conference_id, speakerId: null }
+    }
     if (!scopes.includes(SITE_SCOPE)) throw forbidden('Site requests only')
     if (!userId) throw forbidden('Sign in as an organizer')
     // The role alone, not principalOf: here a scope narrows and never grants.
@@ -233,11 +258,11 @@ class Organizer extends ScopedRepository {
   }
 
   async list() {
-    return listProposals(this.sanity, await this.as('proposal.read'))
+    return listProposals(this.sanity, await this.as(null, 'proposal.read'))
   }
 
   async get(id: string) {
-    const who = await this.as('proposal.read', 'proposal.read_reviews')
+    const who = await this.as(id, 'proposal.read', 'proposal.read_reviews')
     const found = await getProposal(this.sanity, who, id)
     if (!found)
       throw createGraphQLError(NOT_FOUND, { extensions: { code: 'NOT_FOUND' } })

@@ -15,6 +15,7 @@ import {
   createSigner,
   generateEnvelopeKeyPair,
   type Envelope,
+  type OperatorReadEvent,
   type TenantEnvelope,
 } from '@runkonf/tenancy'
 import { summarizeReviews } from '../../../src/lib/review/summary'
@@ -161,6 +162,7 @@ const ORGANIZER: SpeakerLink = {
   profile: null,
 }
 const link = vi.fn<(u: string) => Promise<SpeakerLink>>()
+const audit = vi.fn<(e: OperatorReadEvent) => Promise<void>>()
 const keys = await generateEnvelopeKeyPair()
 const signer = await createSigner(keys.privatePem)
 const env = {
@@ -169,7 +171,7 @@ const env = {
   SANITY_DATASET: 'd',
   SANITY_API_TOKEN_READ: 'read-token',
   SANITY_API_TOKEN_WRITE: 'write-token',
-  IDENTITY: { link },
+  IDENTITY: { link, audit },
   CONFERENCE: { cfpWindow: async () => null },
 }
 const organizer = (over: Partial<TenantEnvelope> = {}): Envelope => ({
@@ -181,6 +183,14 @@ const organizer = (over: Partial<TenantEnvelope> = {}): Envelope => ({
   scopes: [SITE_SCOPE],
   ...over,
 })
+/** A platform operator on the operator lane, without a role in org_a. */
+const operator = (over: Partial<TenantEnvelope> = {}) =>
+  organizer({
+    userId: 'u_op',
+    orgRole: null,
+    scopes: [OPERATOR_SCOPE],
+    ...over,
+  })
 async function gql(query: string, who = organizer(), variables = {}) {
   const res = await worker.fetch(
     new Request('http://cfp/graphql', {
@@ -220,11 +230,13 @@ beforeEach(() => {
   fetch.mockClear()
   link.mockReset()
   link.mockResolvedValue(structuredClone(ORGANIZER))
+  audit.mockReset()
+  audit.mockResolvedValue(undefined)
   // Yoga logs an unexpected error.
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
-describe.each(QUERIES)('%s: who may read', (_, query) => {
+describe.each(QUERIES)('%s: who may read', (name, query) => {
   it.each([['admin'], ['owner'], ['member,admin']])('serves %s', async (r) => {
     expect((await gql(query, organizer({ orgRole: r }))).errors).toBeUndefined()
   })
@@ -235,13 +247,17 @@ describe.each(QUERIES)('%s: who may read', (_, query) => {
     ['a direct API caller with an admin role', organizer({ scopes: [] })],
     // The gateway never signs a role without a user; the login is still asked for.
     ['the site without a login', organizer({ userId: null })],
+    ['the site for a login without a role', organizer({ orgRole: null })],
+    // The gateway gives a member there their role and no scope (#1956).
     [
-      'an operator without a role',
-      organizer({ orgRole: null, scopes: [SITE_SCOPE, OPERATOR_SCOPE] }),
+      'an owner on the operator lane who is not an operator',
+      organizer({ orgRole: 'owner', scopes: [] }),
     ],
+    ['an operator without a login', operator({ userId: null })],
+    ['an operator with no conference', operator({ conferenceId: null })],
     [
-      'an operator on the operator lane',
-      organizer({ scopes: [OPERATOR_SCOPE] }),
+      'an operator without a tenant',
+      { typ: 'platform', userId: 'u_op', platformRole: 'operator' } as Envelope,
     ],
     ['a request with no conference', organizer({ conferenceId: null })],
     [
@@ -254,6 +270,52 @@ describe.each(QUERIES)('%s: who may read', (_, query) => {
     expect(code(r)).toEqual(['FORBIDDEN'])
     expect(r.data ?? null).toBeNull()
     expect(link).not.toHaveBeenCalled()
+    expect(audit).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('writes no audit row for an organizer', async () => {
+    expect((await gql(query)).errors).toBeUndefined()
+    expect(audit).not.toHaveBeenCalled()
+  })
+
+  it.each([[null], ['member'], ['owner']])(
+    'serves an operator with org role %s, after one audit row',
+    async (orgRole) => {
+      let stored = () => {}
+      audit.mockReturnValue(new Promise((done) => (stored = done)))
+      const answer = gql(query, operator({ orgRole }))
+      await vi.waitFor(() => expect(audit).toHaveBeenCalled())
+      // Long enough for a read that does not wait for the row.
+      await new Promise((r) => setTimeout(r, 20))
+      expect(fetch).not.toHaveBeenCalled()
+      stored()
+      const r = await answer
+      expect(r.errors).toBeUndefined()
+      expect(JSON.stringify(r.data)).toContain('t_1')
+      // Ids and the query's name, nothing else.
+      expect(audit.mock.calls).toEqual([
+        [
+          {
+            type: 'operator.read',
+            actorId: 'u_op',
+            organizationId: 'org_a',
+            conferenceId: 'conf_a',
+            operation: name,
+            proposalId: name === 'proposal' ? 't_1' : null,
+          },
+        ],
+      ])
+      expect(link).not.toHaveBeenCalled()
+    },
+  )
+
+  it('gives an operator no data when the audit row is not stored', async () => {
+    audit.mockRejectedValue(new Error('PRIVATE d1 down'))
+    const r = await gql(query, operator())
+    expect(r.data ?? null).toBeNull()
+    expect(r.errors).toHaveLength(1)
+    expect(JSON.stringify(r)).not.toContain('PRIVATE')
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -524,6 +586,35 @@ describe('proposal', () => {
       ]),
     )
     expect(await gql(ONE, organizer(), { id: 't_1' })).toEqual(before)
+  })
+})
+
+describe('an operator', () => {
+  it('gets what an organizer gets, but reviewedByMe is unknown', async () => {
+    const list = await gql(LIST)
+    expect(list.data.proposals).toHaveLength(2)
+    for (const p of list.data.proposals) p.reviewedByMe = null
+    expect(await gql(LIST, operator())).toEqual(list)
+    const one = await gql(ONE, organizer(), { id: 't_1' })
+    expect(one.data.proposal.reviews).toHaveLength(2)
+    one.data.proposal.reviewedByMe = null
+    expect(await gql(ONE, operator(), { id: 't_1' })).toEqual(one)
+  })
+
+  it('reads one organization at a time, and a miss is audited too', async () => {
+    const r = await gql(ONE, operator(), { id: 't_b' })
+    expect(code(r)).toEqual(['NOT_FOUND'])
+    expect(audit.mock.calls.map(([e]) => e.proposalId)).toEqual(['t_b'])
+  })
+
+  it('writes one audit row per read in a request', async () => {
+    const q =
+      '{ a: proposal(id: "t_1") { id } b: proposal(id: "t_old") { id } }'
+    expect((await gql(q, operator())).errors).toBeUndefined()
+    expect(audit.mock.calls.map(([e]) => e.proposalId).sort()).toEqual([
+      't_1',
+      't_old',
+    ])
   })
 })
 

@@ -377,19 +377,31 @@ accepted or confirmed talk it changes only the title and the abstract, and only 
 program is published (decision 9 in §9). A client may still send the whole form: a field
 that equals the stored value is ignored, any other change refuses the whole edit.
 
-Organizer proposal reads (`proposal.read`, `proposal.read_reviews`, #2079): the cfp queries
-`proposals` (the envelope's conference, without drafts, review averages only) and `proposal`
-(any conference of the envelope's organization, with its reviews, so it needs both actions).
-Both ask for more than the matrix row: the `site:server` scope, a signed-in user, and `owner`
-or `admin` in the envelope's own org role. The scope only narrows a role here and never
-grants one. The reason is that organizer roles still come from the site's own organizer list
-(#2101), which the site checks on every request before it asks the API. Drop the scope
-requirement when identity is the source for every organization. The user must also have
-exactly one linked speaker profile, because the answer says which proposals they have
-reviewed. Everything is checked before the first Sanity read of a proposal, and a refusal is
-always FORBIDDEN. For an allowed caller, a proposal of another organization answers NOT_FOUND
-exactly like a missing one. Review averages of a speaker's talk in another organization are
-null. The matrix allows operators, but both queries are not yet open to operators.
+Organizer proposal reads (`proposal.read`, `proposal.read_reviews`, #2079): the cfp
+queries `proposals` (the envelope's conference, without drafts, review averages only) and
+`proposal` (any conference of the envelope's organization, with its reviews, so it needs
+both actions). For an organizer both ask for more than the matrix row: the `site:server`
+scope, a signed-in user, and `owner` or `admin` in the envelope's own org role. The scope
+only narrows a role here and never grants one. The reason is that organizer roles still
+come from the site's own organizer list (#2101), which the site checks on every request
+before it asks the API. Drop the scope requirement when identity is the source for every
+organization. The organizer must also have exactly one linked speaker profile, because the
+answer says which proposals they have reviewed. A platform operator with a login may use
+both queries on the operator lane, as the matrix says, for the organization and conference
+selected there; without a conference both refuse. A member or organizer on that lane is
+refused. `reviewedByMe` is null for an operator, since their speaker is not known.
+Everything is checked before the first Sanity read of a proposal, and a refusal is always
+FORBIDDEN. For an allowed caller, a proposal of another organization answers NOT_FOUND
+exactly like a missing one. Review averages of a speaker's talk in another organization
+are null.
+
+Each operator read is one `operator.read` row in identity's `audit_event`: the operator's
+user id, and in `detail` the organization, the conference selected, the query (`proposals`
+or `proposal`) and, for `proposal`, the id asked for. konf-cfp waits for identity to store
+the row before it reads any proposal. If that fails, the answer is an error with no
+proposal data; identity also refuses an id that cannot be a Sanity id, so no free text is
+stored. The row records the request, so it is also there when the id does not exist or the
+read then fails. Organizer reads are not audited.
 
 Domains (`domain.manage`, #2207): the tenant-directory `domains` query and the
 `claimDomain`, `recheckDomain` and `removeDomain` mutations, on the tenant lane for the
