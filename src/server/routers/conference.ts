@@ -450,7 +450,8 @@ async function applyConferencePatch(
       return {
         success: true,
         updated: null,
-        warning: 'Saved, but the legacy copy did not update.',
+        warning:
+          'Only partly saved: the new database has your change, the old one does not, so the old value may still be shown. Save again to finish.',
       }
     }
     throw new TRPCError({
@@ -904,7 +905,7 @@ export const conferenceRouter = router({
   updateTicketingIds: adminProcedure
     .use(requireFeatureNotDenied('ticketing'))
     .input(UpdateTicketingIdsSchema)
-    .mutation(async ({ input, ctx }) => {
+    .mutation(async ({ input: { resave, ...input }, ctx }) => {
       const conferenceId = await resolveConferenceId()
       const current = await clientReadUncached.fetch<{
         ticketingProvider?: 'checkin' | 'tito' | null
@@ -942,11 +943,20 @@ export const conferenceRouter = router({
         (effective.titoAccountSlug || null) !==
           (current?.titoAccountSlug || null) ||
         (effective.titoEventSlug || null) !== (current?.titoEventSlug || null)
-      if (bindingChanged && !(await isPlatformOperator(ctx.session?.speaker))) {
+      const operator = await isPlatformOperator(ctx.session?.speaker)
+      if ((bindingChanged || resave) && !operator) {
         throw new TRPCError({
           code: 'FORBIDDEN',
           message:
             'Only a platform operator can change the ticketing event binding',
+        })
+      }
+      // The form changed nothing, so someone else did after it was opened.
+      if (bindingChanged && resave) {
+        throw new TRPCError({
+          code: 'CONFLICT',
+          message:
+            'The ticketing settings have changed since you opened this form. Reload the page and try again.',
         })
       }
       // Billing (#2141): binding a vendor event makes the edition sell
@@ -966,8 +976,32 @@ export const conferenceRouter = router({
           message: TICKETING_BINDING_ALREADY_CLAIMED,
         })
       }
+      // Saving the form unchanged has one purpose: to repair a D1 that differs
+      // from the event IDs it shows (#2332). The rest of the form can be older
+      // than D1 and Sanity, so nothing else is written, and Sanity not at all.
+      // A blank ID is left out: it must never clear an event only D1 knows.
+      if (resave) {
+        const shown = Object.fromEntries(
+          Object.entries(effective).filter(([, v]) => v),
+        )
+        if (Object.keys(shown).length === 0)
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message:
+              'Nothing was saved: the form has no event ID to copy to the new database.',
+          })
+        if (!(await writeMovedToD1(conferenceId, shown)))
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message:
+              'Nothing was saved: settings for this edition are not written to the new database yet, so a difference cannot be repaired here.',
+          })
+        revalidateTag(conferenceTag(conferenceId), 'default')
+        return { success: true, updated: null }
+      }
       // An ordinary save re-sends the binding: keep the unchanged keys out of
-      // the D1 write, so it never counts as a rebind there (#2080).
+      // the D1 write, so it never counts as a rebind there (#2080), nor
+      // replaces a newer D1 value nobody meant to touch.
       const unchanged = (
         ['checkinEventId', 'titoAccountSlug', 'titoEventSlug'] as const
       ).filter(

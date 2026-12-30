@@ -152,6 +152,11 @@ interface FieldsetDef {
    * confirm token (supplied at runtime via the `currentDomain` prop).
    */
   dangerous?: { warning: string }
+  /**
+   * Save stays enabled on an unchanged form, unless some fields are read-only:
+   * saving again repairs a copy in D1 that differs (#2332).
+   */
+  resavable?: boolean
 }
 
 /**
@@ -490,6 +495,7 @@ export const FIELDSET_DEFS: Record<ConferenceFieldsetKey, FieldsetDef> = {
   ticketingIds: {
     title: 'External Integrations',
     subtitle: 'Ticketing provider & identifiers',
+    resavable: true,
     fields: [
       {
         name: 'ticketingProvider',
@@ -1025,7 +1031,10 @@ export function EditConferenceCard({
   // exactly once so the hook order is stable regardless of `fieldset`.
   const proc = api.conference[MUTATION_BY_FIELDSET[fieldset]] as unknown as {
     useMutation: (opts: {
-      onSuccess?: (data?: { marketingWarnings?: string[] }) => void
+      onSuccess?: (data?: {
+        marketingWarnings?: string[]
+        warning?: string
+      }) => void
       onError?: (error: { message: string }) => void
     }) => {
       mutate: (input: Record<string, unknown>) => void
@@ -1035,13 +1044,20 @@ export function EditConferenceCard({
 
   const mutation = proc.useMutation({
     onSuccess: (data) => {
-      void utils.invalidate()
-      router.refresh()
-      showNotification({
-        type: 'success',
-        title: 'Settings updated',
-        message: `${def.title} saved.`,
-      })
+      if (data?.warning) {
+        // D1 has the change, Sanity does not. Stay open and do not refresh, so
+        // the form keeps the new values and Save sends them again. Reopened, it
+        // could show the old ones, and an unchanged save writes those to D1.
+        setSubmitError(data.warning)
+      } else {
+        void utils.invalidate()
+        router.refresh()
+        showNotification({
+          type: 'success',
+          title: 'Settings updated',
+          message: `${def.title} saved.`,
+        })
+      }
       // Setting a Milestone re-dates the plan's unapproved Tasks (#1078), which
       // can push a Channel over its per-day ceiling. A ceiling never blocks, but
       // moving a batch of posts silently onto one day is exactly the spam day
@@ -1054,7 +1070,7 @@ export function EditConferenceCard({
           message: warnings.join(' '),
         })
       }
-      setIsOpen(false)
+      if (!data?.warning) setIsOpen(false)
     },
     onError: (error) => {
       setSubmitError(error.message || 'Failed to save. Please try again.')
@@ -1189,7 +1205,7 @@ export function EditConferenceCard({
     const errs = validate()
     setErrors(errs)
     if (Object.keys(errs).length > 0) return
-    mutation.mutate(buildPayload())
+    mutation.mutate({ ...buildPayload(), ...(!isDirty && { resave: true }) })
   }
 
   return (
@@ -1287,7 +1303,7 @@ export function EditConferenceCard({
               size="md"
               disabled={
                 mutation.isPending ||
-                !isDirty ||
+                (!isDirty && !(def.resavable && !readOnlyFields?.length)) ||
                 !confirmSatisfied ||
                 liveTakenDomains.length > 0
               }

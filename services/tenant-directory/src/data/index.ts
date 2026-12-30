@@ -799,6 +799,24 @@ export function createData(
       const next =
         status ??
         (['draft', 'live'].includes(conf.lifecycle) ? conf.lifecycle : 'live')
+      // Cancelled or archived is final once stored: a site that was not
+      // refreshed is logged, and setting the same status again retries it.
+      const refreshed = async <T>(row: T) => {
+        try {
+          await callSite(
+            siteUrl(),
+            '/api/provisioning/service/alias',
+            { orgId, conferenceId: id },
+            userId,
+          )
+        } catch (error) {
+          console.error(
+            `[tenant-directory] ${id} is ${next}, but the site was not refreshed`,
+            error,
+          )
+        }
+        return row
+      }
       if (next === conf.lifecycle && status !== 'live' && status !== 'draft') {
         // Clearing the override does nothing on a live edition, so it must not
         // answer that all is well after an interrupted change (#2325).
@@ -810,7 +828,7 @@ export function createData(
             'EDITION_NOT_PUBLISHED',
             'the edition is live, but its settings are not published; set it to live to publish it, or to draft if it should not be public',
           )
-        return conf
+        return status ? refreshed(conf) : conf
       }
 
       // Every write below holds only while what was checked here still does.
@@ -896,7 +914,7 @@ export function createData(
           )
         const [row] = await set()
         if (!row) throw changed()
-        return row
+        return refreshed(row)
       }
 
       // Before any write: without the site, going live cannot be finished.

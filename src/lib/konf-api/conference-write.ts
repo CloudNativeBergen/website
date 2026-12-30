@@ -21,6 +21,12 @@ import {
 import type { DomainVerificationRecord } from '@/lib/domain-verification/types'
 
 const TIMEOUT_MS = 5000
+/**
+ * A reopen asks the site to move the short address and to drop its caches
+ * before it answers, each up to 30 s. The rest of the save (flags, identity,
+ * the settings write, Sanity) must still fit in the tRPC route's 60 s.
+ */
+const LIFECYCLE_TIMEOUT_MS = 40_000
 
 /** The `ConferencePatch` fields in services/conference/src/subgraph.ts. */
 const MOVED = new Set([
@@ -264,6 +270,18 @@ export async function writeMovedToD1(
       `[conference] D1 write failed for ${conferenceId}; Sanity untouched`,
       error,
     )
+    // Unknown is not failed: the API may still finish what it was asked. The
+    // same save again picks up where this one stopped.
+    if (
+      input.lifecycleStatus !== undefined &&
+      (error as Error | null)?.name === 'TimeoutError'
+    )
+      throw new TRPCError({
+        code: 'GATEWAY_TIMEOUT',
+        message:
+          'No answer yet, so the status may or may not have changed. Wait a minute, then save the same choice again to finish.',
+        cause: error,
+      })
     throw new TRPCError({
       code: 'INTERNAL_SERVER_ERROR',
       message: 'Failed to update conference settings',
@@ -325,6 +343,7 @@ export async function mutate<T>(
   query: string,
   variables: Record<string, unknown>,
   userJwt: string | null,
+  timeoutMs = TIMEOUT_MS,
 ): Promise<T | undefined> {
   const url = konfApiUrl()
   if (!url) throw new Error('KONF_API_URL is not set on this environment')
@@ -336,7 +355,7 @@ export async function mutate<T>(
       ...(userJwt && { authorization: `Bearer ${userJwt}` }),
     },
     body: JSON.stringify({ query, variables }),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
     cache: 'no-store',
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -385,6 +404,7 @@ export async function setLifecycleViaApi(
     LIFECYCLE_MUTATION,
     { s: status },
     userJwt,
+    LIFECYCLE_TIMEOUT_MS,
   )
   const id = data?.setConferenceLifecycle?.id
   if (id !== conferenceId) throw new Error(`conference id mismatch: ${id}`)

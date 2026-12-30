@@ -1687,14 +1687,54 @@ describe('going live moves the short address (#2119)', () => {
     expect(alias()[0]).toBe(first)
   })
 
-  it.each(['draft', 'cancelled', 'archived', null])(
-    'status %s on a draft never asks the site to move it',
-    async (s) => {
+  it.each([
+    ['draft', 0],
+    ['cancelled', 1],
+    ['archived', 1],
+    [null, 0],
+  ] as const)(
+    'status %s on a draft never moves it, and refreshes the site %d times',
+    async (s, refreshes) => {
       await set(NEXT, s)
-      expect(site.operators).toEqual([])
+      expect(site.operators).toHaveLength(refreshes)
       expect(alias()).toEqual([first, first])
     },
   )
+
+  describe.each(['cancelled', 'archived'])('%s (#2325)', (s) => {
+    it('refreshes the site after D1 has the new status', async () => {
+      const seen: string[] = []
+      site.onAlias = () => void seen.push(lifecycle(first))
+      expect((await set(first, s)).body.errors).toBeUndefined()
+      expect(seen).toEqual([s])
+      expect(alias()).toEqual([first, first])
+    })
+
+    it('stands when the refresh fails, and a repeat refreshes again', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+      site.fail = true
+      const { body } = await set(first, s)
+      expect(body.errors).toBeUndefined()
+      expect(body.data.setConferenceLifecycle).toEqual({ lifecycleStatus: s })
+      expect(lifecycle(first)).toBe(s)
+      expect(log).toHaveBeenCalledWith(
+        expect.stringContaining('the site was not refreshed'),
+        expect.anything(),
+      )
+      site.fail = false
+      const refresh = vi.fn()
+      site.onAlias = refresh
+      expect((await set(first, s)).body.errors).toBeUndefined()
+      expect(refresh).toHaveBeenCalledTimes(1)
+    })
+
+    it('stands when the site is not configured', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      env.SITE_URL = undefined
+      expect((await set(first, s)).body.errors).toBeUndefined()
+      expect(lifecycle(first)).toBe(s)
+    })
+  })
 
   it('clearing an override that returns an edition to live moves it too', async () => {
     await set(NEXT, 'cancelled')
@@ -1892,7 +1932,7 @@ describe('going live moves the short address (#2119)', () => {
       const steps = record()
       const { body } = await set(NEXT, 'cancelled')
       expect(body.errors).toBeUndefined()
-      expect(steps).toEqual(['prepare(draft):draft'])
+      expect(steps).toEqual(['prepare(draft):draft', 'site:cancelled'])
       expect(lifecycle(NEXT)).toBe('cancelled')
     })
 
