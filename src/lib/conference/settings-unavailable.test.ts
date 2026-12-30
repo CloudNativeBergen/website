@@ -23,7 +23,9 @@ vi.mock('./konf-api', async (orig) => ({
     ...args: Parameters<typeof import('./konf-api').rolloutFlags>
   ) => {
     if (h.flagsThrow) throw new Error('flags down')
-    return fakeRolloutFlags(args[0], args[1])
+    const flags = await fakeRolloutFlags(args[0], args[1])
+    // As the real one: with no host to ask about, the flags are unknown.
+    return args[0] ? flags : { ...flags, d1Write: false, unverified: true }
   },
 }))
 vi.mock('@/lib/konf-api/client', async (orig) => ({
@@ -185,6 +187,8 @@ describe('a conference read with checkSettings', () => {
   it('a conference with no domain of its own: asks about the request host', async () => {
     h.doc = { ...SANITY, domains: ['*.example.com'] }
     expect((await read()).settingsUnavailable).toBe(true)
+    flagTenants('d1Write', 'other')
+    expect((await read()).settingsUnavailable).toBe(false)
   })
 })
 
@@ -242,8 +246,7 @@ describe('getVolunteerById', () => {
 })
 
 describe('settingsFrozen', () => {
-  it('is true with no host to ask about and flags that cannot be read', async () => {
-    unverifyTenants('conf-1')
+  it('is true with no host to ask about and so no flags to go by', async () => {
     expect(await settingsFrozen({ ...SANITY, domains: [] })).toBe(true)
   })
 })
