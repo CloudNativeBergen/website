@@ -56,7 +56,7 @@ A, B, C and D run in parallel. E can start when a lane is free. F fills a free l
 | D. Operations          | Uptime and Sanity-fallback alerts (#1895)                                                                                   | First cron moves (#1769)                                                       | Workers Paid                                         | Platform 4, 5, 12  |
 | E. API clients         | Not started                                                                                                                 | #2115, then MCP and konfctl                                                    | A free lane                                          | Platform 11        |
 | F. Data                | Speaker tables (#2398) and D1-only settings writes (#2395) are done; a scheduled speaker copy is being built (#2022 step B) | Run the copy in production, counting only; then settings phase 4, #2091, #1868 | -                                                    | Platform 2, 13     |
-| G. Retire Sanity       | Not started                                                                                                                 | Remove remaining structured reads and writes                                   | A, B, D and F                                        | Platform 13        |
+| G. Retire Sanity       | Not started                                                                                                                 | Remove remaining structured reads and writes                                   | A, B, D and F; #2405                                 | Platform 13        |
 
 ### Who does what
 
