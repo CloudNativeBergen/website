@@ -1,9 +1,10 @@
 /**
  * @vitest-environment node
  *
- * #2302: `konf-cfp` tells the site that a speaker withdrew or edited a talk.
- * Signatures are checked with the real `jose`, GROQ is executed over an
- * in-memory dataset, and the thread is written by the real messaging code.
+ * #2302, #2220: `konf-cfp` tells the site that a speaker submitted, withdrew or
+ * edited a talk. Signatures are checked with the real `jose`, GROQ is executed
+ * over an in-memory dataset, the thread is written by the real messaging code,
+ * and push runs for real up to the `web-push` client.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
@@ -23,6 +24,8 @@ const h = vi.hoisted(() => ({
   removeSpeakersFromAudience: vi.fn(),
   notifyNewMessage: vi.fn(),
   getConferenceById: vi.fn(),
+  isPushConfigured: vi.fn(),
+  sendNotification: vi.fn(),
 }))
 
 // vitest.config.ts stubs `jose`; load the real one so signatures are checked.
@@ -52,11 +55,18 @@ vi.mock('@/lib/organization/sanity', () => ({
   getOrganizationRefViaParentConference: async () => null,
   organizationField: () => ({}),
 }))
-vi.mock('@/lib/notification/sanity', () => ({
+vi.mock('@/lib/notification/sanity', async (original) => ({
+  ...(await original<typeof import('@/lib/notification/sanity')>()),
   getOrganizerSpeakerIds: async () => [],
-  getOrganizerSpeakerIdsForOrg: async () => [],
 }))
-vi.mock('@/lib/teams', () => ({ getViewerTeamKeys: async () => [] }))
+vi.mock('@/lib/teams', async (original) => ({
+  ...(await original<typeof import('@/lib/teams')>()),
+  getViewerTeamKeys: async () => [],
+}))
+vi.mock('@/lib/push/vapid', () => ({
+  isPushConfigured: h.isPushConfigured,
+  getConfiguredWebPush: () => ({ sendNotification: h.sendNotification }),
+}))
 vi.mock('@/server/runAfterResponse', () => ({
   runAfterResponse: (task: () => Promise<void>) => h.tasks.push(task),
 }))
@@ -140,6 +150,12 @@ vi.mock('@/lib/sanity/client', () => {
 const { SignJWT, exportSPKI, generateKeyPair } = await import('jose')
 const { POST } = await import('./route')
 const { bodyHash } = await import('@/lib/provisioning/service')
+const { clearConferenceTeamsCache } = await import('@/lib/teams')
+const { clearOrganizerSpeakerIdsCache } =
+  await import('@/lib/notification/sanity')
+const { send: notificationsWorker } = await vi.importActual<{
+  send: (deps: object, event: object) => Promise<string>
+}>('../../../../../../services/notifications/src/data')
 
 const ref = (_ref: string) => ({ _type: 'reference', _ref })
 const CONFERENCE = { _id: 'conf-1', title: 'Nova 2027' }
@@ -185,6 +201,10 @@ beforeEach(() => {
   h.reads = []
   h.tasks = []
   h.failOn = null
+  clearConferenceTeamsCache()
+  clearOrganizerSpeakerIdsCache()
+  h.isPushConfigured.mockReturnValue(true)
+  h.sendNotification.mockResolvedValue({ statusCode: 201 })
   h.getConferenceById.mockResolvedValue({ conference: CONFERENCE, domain: 'd' })
   h.removeSpeakersFromAudience.mockResolvedValue(undefined)
   h.notifyNewMessage.mockResolvedValue(undefined)
@@ -423,6 +443,223 @@ describe('POST /api/cfp/service/proposal-effects: a talk withdrawn again', () =>
       `${MESSAGE_ID}.2`,
     ])
     expect(h.notifyNewMessage).toHaveBeenCalledOnce()
+  })
+})
+
+describe('POST /api/cfp/service/proposal-effects: push to organizers', () => {
+  const SUBMITTED = { proposalId: 'talk-1', event: 'submitted' }
+  const organizer = (id: string, over: Record<string, unknown> = {}) =>
+    h.docs.set(id, {
+      _id: id,
+      _type: 'speaker',
+      name: id,
+      email: `${id}@ex.test`,
+      pushSubscriptions: [
+        {
+          endpoint: `https://push.example.com/${id}`,
+          keys: { p256dh: 'p', auth: 'a' },
+        },
+      ],
+      ...over,
+    })
+  const seedConference = (over: Record<string, unknown> = {}) => {
+    const conference = {
+      _id: 'conf-1',
+      _type: 'conference',
+      title: 'Nova 2027',
+      organization: ref('org-1'),
+      organizers: ['spk-1', 'spk-2', 'oda'].map(ref),
+      ...over,
+    }
+    h.docs.set('conf-1', conference)
+    h.getConferenceById.mockResolvedValue({ conference, domain: 'd' })
+  }
+  beforeEach(() => {
+    // The actor, a co-speaker, an organizer of another edition and one of
+    // another organization all have a device.
+    for (const id of ['spk-1', 'spk-2', 'oda', 'eva', 'foreign']) organizer(id)
+    seedConference()
+    h.docs.set('conf-0', {
+      _id: 'conf-0',
+      _type: 'conference',
+      organization: ref('org-1'),
+      organizers: [ref('eva')],
+    })
+    h.docs.set('conf-9', {
+      _id: 'conf-9',
+      _type: 'conference',
+      organization: ref('org-9'),
+      organizers: [ref('foreign')],
+    })
+  })
+  const pushes = () =>
+    h.sendNotification.mock.calls
+      .map(([subscription, payload]) => ({
+        to: subscription.endpoint.split('/').pop(),
+        ...JSON.parse(payload),
+      }))
+      .sort((a, b) => a.to.localeCompare(b.to))
+
+  /** The in-app items the real konf-notifications code writes for the talk. */
+  const workerItems = async (event: string) => {
+    const created: Record<string, unknown>[] = []
+    const outcome = await notificationsWorker(
+      {
+        db: {
+          prepare: () => ({
+            bind: () => ({ run: async () => ({ meta: { changes: 1 } }) }),
+          }),
+        },
+        read: {
+          fetch: async (query: string, params: Record<string, unknown>) =>
+            (
+              await evaluate(parse(query), {
+                dataset: [...h.docs.values()],
+                params,
+              })
+            ).get(),
+        },
+        write: {
+          transaction: () => ({
+            create: (doc: Record<string, unknown>) => created.push(doc),
+            commit: async () => {},
+          }),
+        },
+        env: { CONFERENCE: { cfpChannel: async () => null } },
+        now: () => new Date(),
+      },
+      {
+        type: `proposal.${event}`,
+        id: 'e1',
+        orgId: 'org-1',
+        conferenceId: 'conf-1',
+        proposalId: 'talk-1',
+        actorSpeakerId: 'spk-1',
+        previousStatus: 'submitted',
+      },
+    )
+    expect(outcome).toBe('sent')
+    return created
+      .map((doc) => ({
+        to: (doc.recipient as { _ref: string })._ref,
+        title: doc.title,
+        body: doc.message ?? '',
+        url: doc.link,
+      }))
+      .sort((a, b) => a.to.localeCompare(b.to))
+  }
+
+  const everyone = ['eva', 'oda', 'spk-2']
+  const team = { teams: [{ key: 'cfp', members: ['spk-1', 'oda'].map(ref) }] }
+  const emptyTeam = { teams: [{ key: 'cfp', members: [] }] }
+  const cannotTravel = { withdrawnReason: ' Cannot travel ' }
+  const noReason = { withdrawnReason: undefined }
+  it.each<[string, string, object, Record<string, unknown>, string[]]>([
+    ['a submission', 'submitted', noReason, {}, everyone],
+    ['a submission, CFP team', 'submitted', noReason, team, ['oda']],
+    ['a submission, empty team', 'submitted', noReason, emptyTeam, everyone],
+    ['a withdrawal', 'withdrawn', cannotTravel, {}, everyone],
+    ['a withdrawal, CFP team', 'withdrawn', cannotTravel, team, ['oda']],
+    ['a withdrawal without a reason', 'withdrawn', noReason, {}, everyone],
+  ])(
+    '%s: the people and text of konf-notifications, and no in-app item',
+    async (_, status, talk, conference, recipients) => {
+      seedTalk({ status, ...talk })
+      seedConference(conference)
+      expect((await call({ proposalId: 'talk-1', event: status })).status).toBe(
+        200,
+      )
+      // Not before the response.
+      expect(h.sendNotification).not.toHaveBeenCalled()
+      await runTasks()
+      expect(pushes().map((push) => push.to)).toEqual(recipients)
+      expect(pushes()).toEqual(
+        (await workerItems(status)).map((item) => ({
+          ...item,
+          tag: `proposal-${status}-talk-1`,
+        })),
+      )
+      expect(
+        [...h.docs.values()].filter((doc) => doc._type === 'notification'),
+      ).toEqual([])
+    },
+  )
+
+  it('a submission does nothing else but expire caches', async () => {
+    // A reason from an earlier withdrawal can still be stored.
+    seedTalk({ status: 'submitted' })
+    await call(SUBMITTED)
+    await runTasks()
+    expect(h.revalidateTag).toHaveBeenCalledOnce()
+    expect(h.removeSpeakersFromAudience).not.toHaveBeenCalled()
+    expect(messages()).toEqual([])
+    expect(h.notifyNewMessage).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['submitted', 'draft'],
+    ['submitted', 'accepted'],
+    ['submitted', 'withdrawn'],
+    ['withdrawn', 'submitted'],
+    ['updated', 'confirmed'],
+    ['updated', 'submitted'],
+  ])('sends none for `%s` when the talk is %s', async (event, status) => {
+    seedTalk({ status })
+    expect((await call({ proposalId: 'talk-1', event })).status).toBe(200)
+    await runTasks()
+    expect(h.sendNotification).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['submitted', 'otherUpdates'],
+    ['withdrawn', 'proposalDecisions'],
+  ])('`%s` follows the setting %s', async (event, category) => {
+    seedTalk({ status: event })
+    organizer('oda', { pushPreferences: { [category]: false } })
+    await call({ proposalId: 'talk-1', event })
+    await runTasks()
+    expect(pushes().map((push) => push.to)).toEqual(['eva', 'spk-2'])
+  })
+
+  it('a repeated call replaces the push on the device', async () => {
+    seedConference(team)
+    seedTalk({ status: 'submitted' })
+    await call(SUBMITTED)
+    await call(SUBMITTED)
+    await runTasks()
+    expect(pushes().map((push) => push.tag)).toEqual([
+      'proposal-submitted-talk-1',
+      'proposal-submitted-talk-1',
+    ])
+  })
+
+  it('a conference without a domain gets the push too', async () => {
+    seedTalk({ status: 'submitted' })
+    h.getConferenceById.mockResolvedValue(null)
+    expect((await call(SUBMITTED)).status).toBe(200)
+    await runTasks()
+    expect(pushes().map((push) => push.to)).toEqual(everyone)
+  })
+
+  it('a failed push changes nothing else, and logs no address or endpoint', async () => {
+    h.isPushConfigured.mockImplementation(() => {
+      throw Object.assign(new Error('push is away'), {
+        endpoint: 'https://push.example.com/oda',
+        to: 'oda@ex.test',
+      })
+    })
+    expect((await call(WITHDRAWN)).status).toBe(200)
+    await expect(runTasks()).resolves.toBeUndefined()
+    expect(h.removeSpeakersFromAudience).toHaveBeenCalledOnce()
+    expect(messages()).toHaveLength(1)
+    expect(h.notifyNewMessage).toHaveBeenCalledOnce()
+    const log = JSON.stringify(
+      logged.mock.calls.map((args) =>
+        args.map((arg) => (arg instanceof Error ? { ...arg } : arg)),
+      ),
+    )
+    expect(log).toContain('withdrawn push for talk-1 failed: push is away')
+    expect(log).not.toMatch(/ex\.test|push\.example/)
   })
 })
 

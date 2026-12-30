@@ -11,8 +11,8 @@ const ATTEMPTS = 2
 const TIMEOUT_MS = 10_000
 
 /**
- * Ask the site to do what follows from a committed withdrawal or edit (#2302):
- * `POST /api/cfp/service/proposal-effects`. Runs after the response via
+ * Ask the site to do what follows from a committed submission, withdrawal or
+ * edit (#2302): `POST /api/cfp/service/proposal-effects`. Runs after the response via
  * waitUntil, like `notify`; a failure is logged and never reaches the mutation.
  */
 export const siteEffects = (env: SiteEffectsEnv) => (effect: SiteEffect) => {

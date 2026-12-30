@@ -453,19 +453,21 @@ A speaker who withdraws on the site goes through `proposal.action`, which does
 everything itself. A withdrawal through the API is stored by `konf-cfp`, and
 `konf-notifications` tells the routed organizers (the CFP team, otherwise all of
 them) in the hub and on Slack. The rest is the site's code, which `konf-cfp`
-reaches through `POST /api/cfp/service/proposal-effects` (#2302).
+reaches through `POST /api/cfp/service/proposal-effects` (#2302). A submission
+through the API uses the same call, only for web push (#2220).
 
 - **When.** After the change is stored and without delaying the answer:
-  `withdrawn` for every withdrawal, `updated` for an edit of a confirmed talk.
+  `submitted` for a new talk or a stored draft that is submitted, `withdrawn` for
+  every withdrawal, `updated` for an edit of a confirmed talk.
   Production only.
 - **Failure.** `konf-cfp` waits 10 seconds for an answer and tries once more after
   a network error, a timeout or a `5xx`. Then it logs `site_effects.failed`
   ([SECRETS.md](./SECRETS.md#cfp-effects-key)) and gives up; the speaker's change
-  stands.
+  stands. A lost call means no push.
 - **Request.** Header `x-konf-service`: a signed assertion over the exact body,
   verified with `CFP_PUBLIC_KEYS` ([SECRETS.md](./SECRETS.md#cfp-effects-key)).
   Its `sub` is the acting speaker. Body: `{ proposalId, event }` and nothing
-  else, where `event` is `withdrawn` or `updated`.
+  else, where `event` is `submitted`, `withdrawn` or `updated`.
 - **Answers.** `200` (also when there was nothing to do), `400` for a body that
   does not fit, `401` without a valid assertion, `404` when the talk does not
   exist or the actor is not one of its speakers, `500` when something failed. A
@@ -481,13 +483,23 @@ reaches through `POST /api/cfp/service/proposal-effects` (#2302).
 - **A conference without a domain** gets every effect. Links in the emails then use
   the platform host (`conferenceBaseUrl`), which does not know the conference. A
   conference that has a domain but cannot be loaded answers `500`.
+- **Web push to organizers.** For `submitted` and `withdrawn`, while the stored talk
+  still has that status, the site sends push to the organizers `konf-notifications`
+  picks, with the same text and each organizer's own push settings. It runs after
+  the answer, and a failure is only logged. A withdrawal without a reason is
+  included. The speaker who acted gets none; a co-speaker who is one of those
+  organizers does, as on the site. The site writes no hub item here, because
+  `konf-notifications` does that at about the same time, so the badge count can be
+  one short. A repeated call sends the push again with the same `tag`
+  (`proposal-<event>-<proposalId>`), and the device replaces the first one.
 - **Only when `event` is `withdrawn` and the stored talk is withdrawn**, the
   speakers without another confirmed talk leave the email audience, and the
   reason is posted in the talk's thread as `message.withdrawn.<proposalId>`. No
   reason, no message, as on the site.
 - **Fan-out.** Only the call that stored the message runs `notifyNewMessage`, with
-  `organizersAlreadyNotified`: no Slack post, and no hub item or push for the
-  routed organizers. Their notice is the status item from `konf-notifications`. The
+  `organizersAlreadyNotified`: no Slack post, and no hub item or message push for the
+  routed organizers. Their notice is the status item from `konf-notifications` and
+  the push above. The
   inbox counts that item as one unread message once the thread has the withdrawal
   message (`WITHDRAWAL_ITEM` in `src/lib/messaging/links.ts`). There is no mark when
   the speaker who withdrew is also an organizer, and the mark goes when the item is

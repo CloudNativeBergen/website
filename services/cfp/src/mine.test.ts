@@ -413,6 +413,26 @@ describe('the site call after commit (#2302)', () => {
     expect(cf.pending).toHaveLength(4)
   })
 
+  it('both ways to submit call the site, and creating a draft does not (#2220)', async () => {
+    const direct = await gql(SUBMIT, as('u_me'), { input: INPUT })
+    await settled()
+    const { id } = direct.data.submitProposal
+    expect(calls()).toEqual([
+      { proposalId: id, event: 'submitted', sub: 'sp_me' },
+    ])
+    site.mockClear()
+    dataset = seed()
+    const created = await gql(CREATE_DRAFT, as('u_me'), { input: INPUT })
+    const draftId = created.data.createMyProposalDraft.id
+    await settled()
+    expect(site).not.toHaveBeenCalled()
+    await gql(SEND_DRAFT, as('u_me'), { id: draftId, input: {} })
+    await settled()
+    expect(calls()).toEqual([
+      { proposalId: draftId, event: 'submitted', sub: 'sp_me' },
+    ])
+  })
+
   it('an edit calls the site only when the talk was confirmed', async () => {
     dataset.push(talk('t_conf', 'conf_a', 'confirmed', ['sp_me']))
     for (const id of ['t_draft', 't_sub', 't_acc', 't_conf'])
@@ -434,11 +454,17 @@ describe('the site call after commit (#2302)', () => {
   })
 
   it('a write that lost a race calls nothing', async () => {
-    dataset.push(talk('t_conf', 'conf_a', 'confirmed', ['sp_me']))
     commitError = Object.assign(new Error('rev mismatch'), { statusCode: 409 })
+    const submitted = await gql(SEND_DRAFT, as('u_me'), {
+      id: 't_draft',
+      input: INPUT,
+    })
+    // After the draft: one more active talk is over the limit.
+    dataset.push(talk('t_conf', 'conf_a', 'confirmed', ['sp_me']))
     const edited = await edit('t_conf')
     const withdrawn = await gql(WITHDRAW, as('u_me'), { id: 't_conf' })
     await settled()
+    expect(submitted.errors[0].extensions.reason).toBe('PROPOSAL_CHANGED')
     expect(errOf(edited)![0].code).toBe('CONFLICT')
     expect(errOf(withdrawn)![0].code).toBe('CONFLICT')
     expect(site).not.toHaveBeenCalled()

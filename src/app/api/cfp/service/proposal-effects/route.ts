@@ -20,21 +20,25 @@ import {
   ensureProposalConversation,
   getConversationById,
 } from '@/lib/messaging/sanity'
-import { Status } from '@/lib/proposal/types'
+import { getOrganizerSpeakerIdsForOrg } from '@/lib/notification/sanity'
+import { organizerProposalItems } from '@/lib/notification/proposal-copy'
+import { sendPushForNotifications } from '@/lib/push/send'
 import { clientReadUncached } from '@/lib/sanity/client'
 import type { Speaker } from '@/lib/speaker/types'
+import { resolveRoutedOrganizerIds } from '@/lib/teams'
 import { runAfterResponse } from '@/server/runAfterResponse'
 
 /**
  * `POST /api/cfp/service/proposal-effects`: `konf-cfp` calls this after a
- * speaker withdraws a talk, or edits a confirmed one, through the API. The site
- * then does what follows from the change: expires public reads, takes speakers
- * out of the email audience, posts the withdrawal in the talk's thread and tells
- * the co-speakers. See docs/MESSAGING_SYSTEM.md, "Withdrawals through the API".
+ * speaker submits or withdraws a talk, or edits a confirmed one, through the
+ * API. The site then does what follows from the change: expires public reads,
+ * sends the organizers' web push, takes speakers out of the email audience, posts
+ * the withdrawal in the talk's thread and tells the co-speakers. See
+ * docs/MESSAGING_SYSTEM.md, "Withdrawals through the API".
  *
  *   header: x-konf-service, an assertion over the exact body by `konf-cfp`. Its
  *           `sub` is the acting speaker.
- *   body:   { proposalId, event: "withdrawn" | "updated" }
+ *   body:   { proposalId, event: "submitted" | "withdrawn" | "updated" }
  *   200 { ok: true }                       also when there was nothing to do
  *   400 { error: "invalid_request", code }
  *   401 { error: "unauthorized" }
@@ -49,7 +53,7 @@ const Body = z.strictObject({
   proposalId: z
     .string()
     .regex(/^(?!drafts\.|versions\.)[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/),
-  event: z.enum(['withdrawn', 'updated']),
+  event: z.enum(['submitted', 'withdrawn', 'updated']),
 })
 
 interface StoredTalk {
@@ -84,6 +88,39 @@ async function conferenceWithoutDomain(conferenceId: string) {
   )
   // Konf API finds a conference by its host, so this one keeps Sanity's values.
   return row && mergeConference(row)
+}
+
+/**
+ * Web push only: konf-notifications writes the in-app items for the same
+ * organizers (`writeInApp`) at about the same time, so the badge can be one short.
+ */
+async function pushToOrganizers(
+  event: 'submitted' | 'withdrawn',
+  proposalId: string,
+  actorId: string,
+  talk: StoredTalk,
+  conference: Conference,
+) {
+  const organizerIds = await resolveRoutedOrganizerIds({
+    conferenceId: conference._id,
+    teamKey: 'cfp',
+    // The talk's own organization, not the request host's.
+    allOrganizerIds: await getOrganizerSpeakerIdsForOrg(
+      conference.organization?._ref ?? null,
+    ),
+  })
+  const items = organizerProposalItems({
+    action: event === 'submitted' ? 'submit' : 'withdraw',
+    organizerIds,
+    actorId,
+    conferenceId: conference._id,
+    proposalId,
+    title: talk.title ?? '',
+    reason: talk.withdrawnReason,
+  })
+  // konf-cfp can repeat a call: the tag makes the device replace the first push.
+  const tag = `proposal-${event}-${proposalId}`
+  await sendPushForNotifications(items.map((item) => ({ ...item, tag })))
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
@@ -140,7 +177,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     revalidateTag(conferenceTag(conferenceId), { expire: 0 })
     expireFeedbackCodeIndex(conferenceId)
 
-    if (event !== 'withdrawn' || talk.status !== Status.withdrawn)
+    // Both events are named after the status they need.
+    if (event === 'updated' || talk.status !== event)
       return NextResponse.json({ ok: true })
 
     const conference =
@@ -148,6 +186,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       (await conferenceWithoutDomain(conferenceId))
     if (!conference)
       throw new Error(`could not load conference ${conferenceId}`)
+
+    runAfterResponse(() =>
+      pushToOrganizers(event, proposalId, actorId, talk, conference).catch(
+        (error) => {
+          console.error(
+            `[cfp/service] ${event} push for ${proposalId} failed: ${errorText(error)}`,
+          )
+        },
+      ),
+    )
+    if (event === 'submitted') return NextResponse.json({ ok: true })
 
     // Before the message, so a failure there does not leave them subscribed.
     runAfterResponse(() =>

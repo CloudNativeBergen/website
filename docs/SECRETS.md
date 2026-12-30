@@ -77,7 +77,7 @@ First setup, in this order:
 
 `konf-cfp` logs every call that did not succeed as `site_effects.failed`, with the event, the proposal id, a `reason` and the site's HTTP status if it answered. `not_configured` means that `SITE_URL` or the key is missing or invalid. Status 401 means that the site does not accept the key.
 
-Either side can be rolled back alone: the withdrawal itself never depends on this call.
+Either side can be rolled back alone: the submission or withdrawal itself never depends on this call.
 
 To rotate:
 
