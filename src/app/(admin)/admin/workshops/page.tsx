@@ -2,7 +2,10 @@ import { notFound } from 'next/navigation'
 import { getAuthSession } from '@/lib/auth'
 import { isOrganizerForOrg } from '@/lib/authz/organizer'
 import { ACCESS_DENIED, denyNonOrganizer } from '@/lib/authz/page-guard'
-import { getConferenceForCurrentDomain } from '@/lib/conference/sanity'
+import {
+  getConferenceForCurrentDomain,
+  readDraftState,
+} from '@/lib/conference/sanity'
 import { ErrorDisplay } from '@/components/admin'
 import { WorkshopsClientPage } from '@/components/admin/workshop/WorkshopsClientPage'
 import { getWorkshopsByConference } from '@/lib/workshop/sanity'
@@ -79,15 +82,21 @@ export default async function WorkshopAdminPage() {
   const workshops = await getWorkshopsByConference(conference._id)
   // The reminder (#1334), refused for the reasons the server refuses it.
   const mainHost = workshopMainHost(conference)
-  const { blocker } = await reminderPortal(conference)
+  const [{ blocker }, draftState] = await Promise.all([
+    reminderPortal(conference),
+    readDraftState(conference),
+  ])
+  // An unknown state leaves the button on: the send checks again and refuses.
   const reminderDisabledReason =
-    blocker === 'portal-unavailable'
-      ? mainHost
-        ? `Available once attendees can sign in on ${mainHost}, the conference’s first domain.`
-        : 'Available once the conference has a domain attendees can sign in on.'
-      : blocker === 'registration-closed'
-        ? 'Workshop registration has closed.'
-        : null
+    draftState === 'draft'
+      ? 'This edition is a draft. Take it live to send reminders.'
+      : blocker === 'portal-unavailable'
+        ? mainHost
+          ? `Available once attendees can sign in on ${mainHost}, the conference’s first domain.`
+          : 'Available once the conference has a domain attendees can sign in on.'
+        : blocker === 'registration-closed'
+          ? 'Workshop registration has closed.'
+          : null
 
   return (
     <WorkshopsClientPage

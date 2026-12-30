@@ -40,7 +40,11 @@ import {
   fetchApiSchedules,
   read as readKonfApi,
 } from '@/lib/konf-api/program'
-import { isPlatformZoneHost } from '@/lib/domain-verification/platform'
+import {
+  derivePlatformHosts,
+  isPlatformZoneHost,
+} from '@/lib/domain-verification/platform'
+import { getOrganizationById } from '@/lib/organization/sanity'
 
 /**
  * THE cached conference read.
@@ -676,10 +680,18 @@ const MAX_WEEKLY_UPDATE_CONFERENCES = 50
  * edition, so an answer counts only if the directory's row does not name
  * another one. Rows from before #2207 can be missing from that read: such an
  * answer is `unproven`, and gives way to a host that says draft or fails.
+ *
+ * The domain list need not hold the platform addresses (#2346). When nothing on
+ * it answers, the two the platform mints for this edition are asked too, and
+ * count only when the directory's row names this edition.
+ *
+ * `KONF_API_DISABLED=1` reads nothing from the API, as for the rest of the
+ * site. Sanity cannot tell a draft from a live edition, so it is `unknown`.
  */
 export async function readDraftState(
   conference: Conference,
 ): Promise<'draft' | 'not-draft' | 'unknown'> {
+  if (process.env.KONF_API_DISABLED === '1') return 'unknown'
   const orgId = conference.organization?._ref
   if (!orgId) return 'unknown'
   const hosts = (conference.domains ?? []).map(normalizeDomain)
@@ -699,9 +711,32 @@ export async function readDraftState(
   const custom = await ask(
     hosts.filter((h) => !isPlatformZoneHost(h) && !h.includes('*')),
   )
-  return custom.includes('not-draft') || (!open && custom.includes('unproven'))
+  if (custom.includes('not-draft') || (!open && custom.includes('unproven')))
+    return 'not-draft'
+  const minted = await mintedHosts(orgId, conference.startDate)
+  return (await ask(minted.filter((h) => !hosts.includes(h)))).includes(
+    'not-draft',
+  )
     ? 'not-draft'
     : 'unknown'
+}
+
+/** The platform addresses minted for this edition; none when unreadable. */
+async function mintedHosts(
+  orgId: string,
+  startDate: string | undefined,
+): Promise<string[]> {
+  try {
+    const slug = (await getOrganizationById(orgId))?.slug
+    const derived = slug ? derivePlatformHosts(slug, startDate) : null
+    return derived?.ok ? [derived.hosts.dated, derived.hosts.bare] : []
+  } catch (error) {
+    console.warn(
+      `[draft-state] organization read failed for ${orgId}:`,
+      (error as Error).message,
+    )
+    return []
+  }
 }
 
 async function readHostDraftState(

@@ -144,6 +144,7 @@ vi.mock('@/lib/organization/sanity', () => ({
     h.session ? (h.org._id as string) : null,
 }))
 vi.mock('@/lib/conference/sanity', () => ({
+  readDraftState: async () => 'not-draft',
   getConferenceForCurrentDomain: async () => ({
     conference: CONFERENCE,
     domain: 'a.test',

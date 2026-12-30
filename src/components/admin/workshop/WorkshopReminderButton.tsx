@@ -32,10 +32,10 @@ const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`
  *
  * The dialog says how many will receive it (the page's read of the join, the
  * group the server sends to, read again then) and when the last reminder went
- * out. `disabledReason` is decided on the server by the rule the send itself
- * applies (no working link, or registration closed) and shown as text, not a
- * tooltip: a disabled button cannot be focused to reveal one. The server
- * refuses then too, and allows one reminder an hour.
+ * out. `disabledReason` is decided on the server by the rules the send itself
+ * applies (a draft edition, no working link, or registration closed) and shown
+ * as text, not a tooltip: a disabled button cannot be focused to reveal one.
+ * The server refuses then too, and allows one reminder an hour.
  */
 export function WorkshopReminderButton({
   disabledReason,
