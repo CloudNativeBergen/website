@@ -779,6 +779,16 @@ describe('no address reaches the log', () => {
     expect(logged()).not.toContain(who)
   })
 
+  it('still returns the failure for a contact with no address', async () => {
+    const result = await addSpeakerToAudience(
+      account.client,
+      await liveAudience(),
+      { name: 'Ada' } as Speaker,
+    )
+
+    expect(result.error?.message).toBe('Contact email is required')
+  })
+
   it('when an addition is rate limited', async () => {
     h.isRateLimitError.mockReturnValue(true)
     account.contactsCreate.mockRejectedValueOnce(new Error('429'))

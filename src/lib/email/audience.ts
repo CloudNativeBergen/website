@@ -966,7 +966,7 @@ export async function addContactToAudience(
   } catch (error) {
     if (isRateLimitError(error)) {
       console.warn(
-        `[Audience] Contact ${maskAddresses(trimmedEmail || contact.email)} could not be added to audience due to persistent rate limiting`,
+        `[Audience] Contact ${maskAddresses(trimmedEmail || String(contact.email))} could not be added to audience due to persistent rate limiting`,
         {
           audienceId,
           organization: contact.organization,
@@ -975,7 +975,7 @@ export async function addContactToAudience(
     } else {
       console.error('[Audience] Failed to add contact to audience:', {
         error: maskedError(error),
-        email: maskAddresses(trimmedEmail || contact.email),
+        email: maskAddresses(trimmedEmail || String(contact.email)),
         audienceId,
       })
     }
