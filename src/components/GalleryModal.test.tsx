@@ -3,7 +3,8 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { GalleryModal, downloadHref } from '@/components/GalleryModal'
+import { GalleryModal } from '@/components/GalleryModal'
+import { downloadHref } from '@/lib/gallery/download'
 import type { GalleryImageWithSpeakers } from '@/lib/gallery/types'
 
 vi.mock('next-auth/react', () => ({
@@ -125,7 +126,7 @@ describe('GalleryModal', () => {
       image: { asset: { _ref: 'image-abc-4000x3000-png' }, crop: {} },
     } as unknown as GalleryImageWithSpeakers
     expect(downloadHref(photo)).toBe(
-      'https://cdn.sanity.io/images/p/d/abc-4000x3000.png?dl=photo-a.png',
+      'https://cdn.sanity.io/images/p/d/abc-4000x3000.png?dl=photo-a.png&q=100',
     )
   })
 })

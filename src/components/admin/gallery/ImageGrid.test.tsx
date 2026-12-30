@@ -95,4 +95,31 @@ describe('ImageGrid', () => {
     expect(screen.getByText('Move and show')).toBeTruthy()
     expect(screen.queryByText('Move and publish')).toBeNull()
   })
+
+  it.each([false, true])('offers the full-size download, readOnly %s', (ro) => {
+    render(
+      <ImageGrid
+        images={[
+          {
+            ...image,
+            imageUrl: 'https://cdn.sanity.io/images/p/d/a-10x10.jpg',
+          },
+        ]}
+        onImageUpdate={vi.fn()}
+        onImageDelete={vi.fn()}
+        onToggleFeatured={vi.fn()}
+        selectedImages={[]}
+        onSelectionChange={vi.fn()}
+        readOnly={ro}
+      />,
+    )
+    expect(
+      screen
+        .getByRole('link', { name: 'Download full-size photo: Picture img-1' })
+        .getAttribute('href'),
+    ).toBe(
+      'https://cdn.sanity.io/images/p/d/a-10x10.jpg?dl=photo-img-1.jpg&q=100',
+    )
+    expect(screen.queryByRole('button', { name: /^Delete/ }) === null).toBe(ro)
+  })
 })

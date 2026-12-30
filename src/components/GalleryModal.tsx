@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils'
 import Link from 'next/link'
 import { api } from '@/lib/trpc/client'
 import { galleryImageSrc } from '@/lib/sanity/client'
+import { downloadHref } from '@/lib/gallery/download'
 
 interface GalleryModalProps {
   isOpen: boolean
@@ -39,19 +40,6 @@ interface GalleryModalProps {
   /** The last next-page request failed; the tile retries it. */
   loadMoreFailed?: boolean
   onLoadMore?: () => void
-}
-
-/**
- * Full-size original (the asset url, no crop or resize), served as an
- * attachment with the asset's own extension.
- */
-export function downloadHref(img: GalleryImageWithSpeakers): string {
-  if (img.imageUrl?.startsWith('https://')) {
-    const ext = new URL(img.imageUrl).pathname.match(/\.(\w+)$/)?.[1] ?? 'jpg'
-    return `${img.imageUrl}?dl=${encodeURIComponent(`photo-${img._id}.${ext}`)}`
-  }
-  // Same data-URI guard as the rendered image.
-  return galleryImageSrc(img, { width: 1920 })
 }
 
 export function GalleryModal({
