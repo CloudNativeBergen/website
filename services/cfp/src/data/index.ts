@@ -6,8 +6,14 @@
 import { createClient } from '@sanity/client'
 import { createGraphQLError } from 'graphql-yoga'
 import {
+  OPERATOR_SCOPE,
+  SITE_SCOPE,
   ScopedRepository,
+  can,
   platformBatch,
+  principalOf,
+  principalOfRole,
+  type Action,
   type Envelope,
   type NotificationEvent,
   type NotificationsBinding,
@@ -16,6 +22,7 @@ import { siteEffects } from './site-effects'
 import { SanityCfpSource, type CfpSource, type DataEnv } from './source'
 import {
   MyProposals,
+  NOT_FOUND,
   ProposalError,
   SPEAKERS_BY_KEYS,
   pickSpeaker,
@@ -24,8 +31,10 @@ import {
   type SpeakerLink,
   type Writer,
 } from './mine'
+import { getProposal, listProposals, type OrganizerWho } from './organizer'
 
 export * from './source'
+export type * from './organizer'
 export type {
   MyProposal,
   MySpeaker,
@@ -50,6 +59,28 @@ class Cfps extends ScopedRepository {
     return conference_id
       ? this.source.cfp({ orgId: org_id, conferenceId: conference_id })
       : null
+  }
+}
+
+/** The login's one Sanity speaker; `speakerId` is null for none or several. */
+async function speakerOf(
+  sanity: Pick<Writer, 'fetch'>,
+  identity: DataEnv['IDENTITY'],
+  userId: string,
+) {
+  const link = await identity.link(userId)
+  const rows =
+    link.providers.length || link.emails.length
+      ? await sanity.fetch<Record<string, unknown>[]>(SPEAKERS_BY_KEYS, {
+          providers: link.providers,
+          emails: link.emails,
+        })
+      : []
+  const speakerId = pickSpeaker(rows ?? [], link)
+  return {
+    link,
+    speakerId,
+    email: rows?.find((r) => r._id === speakerId)?.email,
   }
 }
 
@@ -89,19 +120,11 @@ class Mine extends ScopedRepository {
           link: { providers: [], emails: [], profile: null },
           emails: [],
         }
-      const link = await this.identity.link(userId)
-      const rows =
-        link.providers.length || link.emails.length
-          ? await this.sanity.fetch<Record<string, unknown>[]>(
-              SPEAKERS_BY_KEYS,
-              {
-                providers: link.providers,
-                emails: link.emails,
-              },
-            )
-          : []
-      const speakerId = pickSpeaker(rows ?? [], link)
-      const email = rows?.find((r) => r._id === speakerId)?.email
+      const { link, speakerId, email } = await speakerOf(
+        this.sanity,
+        this.identity,
+        userId,
+      )
       return {
         who: speakerId
           ? { orgId: org_id, conferenceId: conference_id, speakerId }
@@ -177,6 +200,79 @@ class Mine extends ScopedRepository {
 }
 type Who = { orgId: string; conferenceId: string; speakerId: string }
 
+const forbidden = (message: string) =>
+  createGraphQLError(message, { extensions: { code: 'FORBIDDEN' } })
+
+/**
+ * Organizer reads of proposals (#2079), for the site acting for a signed-in
+ * owner or admin, and for platform operators, whose reads are audited
+ * (docs/AUTHORIZATION.md §4). Every check runs before the first fetch, and a
+ * refusal is always an error, never an empty answer.
+ */
+class Organizer extends ScopedRepository {
+  constructor(
+    private readonly sanity: Pick<Writer, 'fetch'>,
+    private readonly identity: DataEnv['IDENTITY'],
+    envelope: Envelope,
+  ) {
+    super(envelope)
+  }
+
+  /** proposalId is the one asked for, null for the list. */
+  private async as(
+    proposalId: string | null,
+    ...actions: Action[]
+  ): Promise<OrganizerWho> {
+    const { userId, orgRole, scopes } = this.tenant
+    const { org_id, conference_id } = this.columns
+    if (scopes.includes(OPERATOR_SCOPE)) {
+      // The operator column alone: a role in the organization adds nothing.
+      const operator = principalOf({ ...this.tenant, orgRole: null })
+      if (!userId || !actions.every((a) => can(operator, a)))
+        throw forbidden('Sign in as a platform operator')
+      if (!conference_id) throw forbidden('No conference on this request')
+      // Before any fetch. No audit row, no data: a failure here is the answer.
+      await this.identity.audit({
+        type: 'operator.read',
+        actorId: userId,
+        organizationId: org_id,
+        conferenceId: conference_id,
+        operation: proposalId === null ? 'proposals' : 'proposal',
+        proposalId,
+      })
+      return { orgId: org_id, conferenceId: conference_id, speakerId: null }
+    }
+    if (!scopes.includes(SITE_SCOPE)) throw forbidden('Site requests only')
+    if (!userId) throw forbidden('Sign in as an organizer')
+    // The role alone, not principalOf: here a scope narrows and never grants.
+    const role = principalOfRole(orgRole)
+    if (!actions.every((a) => can(role, a)))
+      throw forbidden('Organizer role required')
+    if (!conference_id) throw forbidden('No conference on this request')
+    const { speakerId } = await speakerOf(this.sanity, this.identity, userId)
+    // reviewedByMe would be a guess.
+    if (!speakerId)
+      throw forbidden('No single speaker profile is linked to this account')
+    return { orgId: org_id, conferenceId: conference_id, speakerId }
+  }
+
+  private proposals?: ReturnType<typeof listProposals>
+
+  /** Aliases share one read; each is still checked and audited. */
+  async list() {
+    const who = await this.as(null, 'proposal.read')
+    return (this.proposals ??= listProposals(this.sanity, who))
+  }
+
+  async get(id: string) {
+    const who = await this.as(id, 'proposal.read', 'proposal.read_reviews')
+    const found = await getProposal(this.sanity, who, id)
+    if (!found)
+      throw createGraphQLError(NOT_FOUND, { extensions: { code: 'NOT_FOUND' } })
+    return found
+  }
+}
+
 // Operator lane only: platformBatch refuses anything but a PlatformContext.
 // One read per page, bounded to the page's conference ids.
 export const PROPOSAL_STATUSES = `*[_type == "talk" && conference._ref in $conferenceIds]{ "c": conference._ref, status }`
@@ -227,6 +323,7 @@ export function createData(env: DataEnv, envelope: Envelope) {
   // should fail the resolver, not the whole request.
   let cfps: Cfps | undefined
   let mine: Mine | undefined
+  let organizer: Organizer | undefined
   const proposalCounts = platformBatch<ProposalCounts>(
     envelope,
     'operator conference stats: proposals (#2142)',
@@ -283,5 +380,19 @@ export function createData(env: DataEnv, envelope: Envelope) {
           envelope,
         )
       })()),
+    organizer: () =>
+      (organizer ??= new Organizer(
+        createClient({
+          projectId: env.SANITY_PROJECT_ID,
+          dataset: env.SANITY_DATASET,
+          apiVersion: '2023-05-03',
+          // Reviews and contact details: read fresh, and only ever read.
+          useCdn: false,
+          token: env.SANITY_API_TOKEN_READ,
+          requestTagPrefix: 'cfp.organizer',
+        }),
+        env.IDENTITY,
+        envelope,
+      )),
   }
 }

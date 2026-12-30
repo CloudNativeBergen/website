@@ -1,6 +1,7 @@
-// The Sanity source: plain types and SanityCfpSource. No tenancy import, so a
-// site test can load it.
+// The Sanity source: plain types and SanityCfpSource. No tenancy import
+// (bar the type-only `/push` entry), so a site test can load it.
 import type { SanityClient } from '@sanity/client'
+import type { OperatorReadEvent } from '@runkonf/tenancy/push'
 
 /** Bindings the data layer needs; the generated WorkerEnv extends it. */
 export interface DataEnv {
@@ -17,7 +18,11 @@ export interface DataEnv {
   /** Signs the calls to the site: private Ed25519 JWK with kid (docs/SECRETS.md). Without it there are none. */
   SITE_EFFECTS_SIGNING_KEY?: string
   /** konf-identity `SpeakerLink`: match keys and profile, D1-owned. */
-  IDENTITY: { link(userId: string): Promise<import('./mine').SpeakerLink> }
+  IDENTITY: {
+    link(userId: string): Promise<import('./mine').SpeakerLink>
+    /** Resolves once identity has stored the audit row, else throws (#2079). */
+    audit(event: OperatorReadEvent): Promise<void>
+  }
   /** konf-conference `ProgramDate`: CFP and program dates, D1-owned. */
   CONFERENCE: {
     cfpWindow(

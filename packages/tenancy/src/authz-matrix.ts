@@ -37,6 +37,9 @@ export const MATRIX = {
   'domain.mirror': row('           Y  N   N   N   Y'),
   // #2207 phase 6: the site reads every org's verification rows from D1.
   'domain.read_all': row('         N  N   N   N   Y'),
+  // #2079: konf-cfp asks for more than this row (docs/AUTHORIZATION.md §4).
+  'proposal.read': row('           Y  Y   Y   N   N'),
+  'proposal.read_reviews': row('   Y  Y   Y   N   N'),
   'speaker_directory.read': row('  Y  Y   Y   N   N'),
   'api_client.read': row('         Y  Y   Y   N   N'),
   'api_client.create': row('       N  Y   N   N   N'),

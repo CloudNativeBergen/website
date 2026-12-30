@@ -137,6 +137,7 @@ const SUBGRAPH_QUERY = { query: '{ conference { id } }' }
 
 const jwt = (
   opts: {
+    sub?: string
     aud?: string
     iss?: string
     ttl?: number
@@ -147,7 +148,7 @@ const jwt = (
   const iat = opts.iat ?? Math.floor(Date.now() / 1000)
   return new SignJWT(opts.claims ?? { [SESSION_ORIGIN_CLAIM]: VERIFIED })
     .setProtectedHeader({ alg: 'EdDSA', kid: 'k1' })
-    .setSubject('user_1')
+    .setSubject(opts.sub ?? 'user_1')
     .setAudience(opts.aud ?? 'konf-gateway')
     .setIssuer(opts.iss ?? 'https://id.test')
     .setIssuedAt(iat)
@@ -488,6 +489,50 @@ describe('gateway', () => {
     )
     expect(JSON.stringify(await wide.json())).toMatch(/aliases limit/i)
     expect(envelopes).toEqual([])
+  })
+
+  // #2079: @listSize is a static estimate, so the row count does not matter.
+  describe('query cost of the organizer reads', () => {
+    const STATS = 'reviewStats { count content relevance speaker total }'
+    const TALK = `{ id title status createdAt topics { id title description color } conferenceId ${STATS} }`
+    const BASE = `id title status createdAt format level language audiences description outline
+      topics { id title description color }
+      coSpeakerInvitations { id invitedEmail invitedName status expiresAt createdAt respondedAt declineReason lastRemindedAt }
+      attachments { key kind attachmentType title description filename url uploadedAt }
+      ${STATS} reviewedByMe`
+    const SPEAKER = 'id name email image flags hasPreviousAcceptedTalk'
+    const LIST = `proposals { ${BASE} speakers { ${SPEAKER} } }`
+    const DETAIL = `proposal(id: "t") { ${BASE} updatedAt conferenceId withdrawnReason
+      speakers { ${SPEAKER} title bio links submittedTalks ${TALK} previousAcceptedTalks ${TALK} }
+      reviews { id createdAt updatedAt comment content relevance speaker reviewer { id name image } } }`
+    const ask = async (query: string) => {
+      const { env } = makeEnv()
+      const fetch = vi.fn(async () =>
+        Response.json({
+          errors: [{ message: 'x', extensions: { code: 'NOT_FOUND' } }],
+        }),
+      )
+      const res = await gateway.fetch(
+        post({ query }),
+        Object.assign(env, { CFP: { fetch } }),
+      )
+      return { body: await res.text(), fetch }
+    }
+
+    it.each([
+      ['proposals', `{ ${LIST} }`],
+      ['proposal', `{ ${DETAIL} }`],
+    ])('runs %s with every field', async (_, query) => {
+      const { body, fetch } = await ask(query)
+      expect(fetch, body).toHaveBeenCalledTimes(1)
+      expect(body).toContain('NOT_FOUND')
+    })
+
+    it('refuses the whole list twice in one request', async () => {
+      const { body, fetch } = await ask(`{ a: ${LIST} b: ${LIST} }`)
+      expect(fetch).not.toHaveBeenCalled()
+      expect(body).toMatch(/cost/i)
+    })
   })
 
   it('rejects 300 aliased __schema fields', async () => {
@@ -1488,6 +1533,58 @@ describe('gateway', () => {
         expect(forwarded[0].get(SITE_ASSERTION_HEADER)).toBeNull()
       },
     )
+
+    it('answers overlapping proposals queries of two organizations each with its own', async () => {
+      const { env } = makeEnv()
+      const tenants: Record<string, typeof TENANT> = {
+        'conf.example': TENANT,
+        'other.example': { orgId: 'org_b', conferenceId: 'conf_b' },
+      }
+      env.DIRECTORY.fetch = (async (_url: string, init: RequestInit) => {
+        const { host } = JSON.parse(String(init.body)).variables
+        return Response.json({ data: { tenantByHost: tenants[host] ?? null } })
+      }) as never
+      // No answer before both calls have arrived, or 500 ms if they are shared.
+      let calls = 0
+      let open = () => {}
+      const gate = new Promise<void>((resolve) => (open = resolve))
+      const cfp = async (_url: string, init: RequestInit) => {
+        const e = (await verifyEnvelope(
+          new Headers(init.headers).get(ENVELOPE_HEADER)!,
+          envelopeKeys.publicPem,
+        )) as TenantEnvelope
+        if (++calls === 2) open()
+        setTimeout(open, 500)
+        await gate
+        const id = [e.orgId, e.userId, e.orgRole, ...e.scopes].join(' ')
+        return Response.json({ data: { proposals: [{ id }] } })
+      }
+      Object.assign(env, { CFP: { fetch: cfp } })
+      const ask = async (host: string, sub: string) => {
+        const claims = { [SESSION_ORIGIN_CLAIM]: `https://${host}` }
+        const res = await gateway.fetch(
+          post(
+            { query: '{ proposals { id } }' },
+            {
+              [SITE_ASSERTION_HEADER]: await assertion({ host }),
+              authorization: `Bearer ${await jwt({ sub, claims })}`,
+            },
+          ),
+          env,
+        )
+        return res.json()
+      }
+      expect(
+        await Promise.all([
+          ask('conf.example', 'user_1'),
+          ask('other.example', 'user_2'),
+        ]),
+      ).toEqual([
+        { data: { proposals: [{ id: 'org_a user_1 admin site:server' }] } },
+        { data: { proposals: [{ id: 'org_b user_2 admin site:server' }] } },
+      ])
+      expect(calls).toBe(2)
+    })
 
     it.each([
       ['forged', () => assertion({ key: strangerKey })],

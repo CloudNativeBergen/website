@@ -50,6 +50,7 @@ import {
   createSigner,
   verifyEnvelope,
   generateEnvelopeKeyPair,
+  type OperatorReadEvent,
 } from '@runkonf/tenancy'
 import {
   BINDINGS,
@@ -539,6 +540,8 @@ const ALONE = new Set([
   'ticketOrders',
   'domains',
   'siteDomainRecords',
+  'proposals',
+  'proposal',
 ])
 
 function queries(tenants: T[]) {
@@ -651,6 +654,8 @@ beforeAll(async () => {
   const identity = await import('../../services/identity/src/index')
   const { createAuth, createData } =
     await import('../../services/identity/src/data')
+  const { recordOperatorRead } =
+    await import('../../services/identity/src/data/push')
   const bindings: Record<string, Fetcher> = {}
   // identity checks handoff origins over DIRECTORY, filled in below.
   const identityEnv = {
@@ -709,6 +714,9 @@ beforeAll(async () => {
         // cfp's speaker link (#2078), from the same identity D1.
         link: (userId: string) =>
           createData(identityEnv).speakerProfiles().speakerLink(userId),
+        // and its operator audit (#2079), into that D1.
+        audit: (event: OperatorReadEvent) =>
+          recordOperatorRead(identityDb, event),
       },
       // cfp's CFP dates: none, so the CFP reads as closed.
       CONFERENCE: { cfpWindow: async () => null },
@@ -872,6 +880,8 @@ describe.each([
           // domains (#2207): checked exactly below.
           roots[String(e.path?.[0])] !== 'domains' &&
           roots[String(e.path?.[0])] !== 'siteDomainRecords' &&
+          // Organizer reads (#2079): checked exactly below.
+          !/^proposals?$/.test(roots[String(e.path?.[0])] ?? '') &&
           // API credentials (#2115) are a contract only: a caller with access
           // gets NOT_IMPLEMENTED. Drop this when they are implemented.
           !(
@@ -899,6 +909,15 @@ describe.each([
       // siteDomainRecords (#2207 phase 6): site server lane only, and no
       // walker is the site lane, so every walker is refused before any read.
       if (Object.values(roots).includes('siteDomainRecords'))
+        expect(
+          errors.map((e) => e.extensions?.code),
+          query,
+        ).toEqual(['FORBIDDEN'])
+      // Organizer reads (#2079): only for the site acting for an organizer, and
+      // no walker is the site lane. A's admin is refused like anyone else, for
+      // every probe id. services/cfp/src/organizer.test.ts holds the callers
+      // that are served to their own organization.
+      if (Object.values(roots).some((f) => /^proposals?$/.test(f)))
         expect(
           errors.map((e) => e.extensions?.code),
           query,
@@ -1759,6 +1778,61 @@ describe('operator lane: Kontroll members (#1956)', () => {
         .run()
     }
   })
+
+  it('serves proposals to an operator with an audit row, and to no member there (#2079)', async () => {
+    const audited = async () =>
+      (
+        await identityDb()
+          .prepare(
+            "SELECT userId, detail FROM audit_event WHERE action = 'operator.read'",
+          )
+          .all()
+      ).results
+    const Q = '{ proposals { id reviewedByMe } }'
+    for (const role of ['admin', 'owner']) {
+      await setRole(role)
+      const own = JSON.parse(await run(Q, ops(HOST.a)))
+      expect(own.data ?? null).toBeNull()
+      expect(own.errors[0].extensions.code).toBe('FORBIDDEN')
+    }
+    expect(await audited()).toEqual([])
+    await identityDb()
+      .prepare('UPDATE user SET platformOperator = 1 WHERE id = ?')
+      .bind(USER.a)
+      .run()
+    try {
+      const r = JSON.parse(await run(Q, ops(HOST.b)))
+      expect(r.errors).toBeUndefined()
+      expect(r.data.proposals.length).toBeGreaterThan(0)
+      for (const p of r.data.proposals) {
+        expect(p.id).toMatch(/-b$/)
+        expect(p.reviewedByMe).toBeNull()
+      }
+      expect(await audited()).toEqual([
+        {
+          userId: USER.a,
+          detail: JSON.stringify({
+            operator: true,
+            orgId: ORG.b,
+            conferenceId: CONF.b,
+            operation: 'proposals',
+            proposalId: null,
+          }),
+        },
+      ])
+      // Without a tenant selected there is nothing to read.
+      const none = JSON.parse(await run(Q, ops()))
+      expect(none.data ?? null).toBeNull()
+      expect(none.errors[0].extensions.code).toBe('FORBIDDEN')
+      expect(await audited()).toHaveLength(1)
+    } finally {
+      await identityDb()
+        .prepare('UPDATE user SET platformOperator = 0 WHERE id = ?')
+        .bind(USER.a)
+        .run()
+    }
+  })
+
   describe('conferenceEditions (#1970)', () => {
     beforeAll(addEditions)
     afterAll(dropEditions)

@@ -1,9 +1,18 @@
 // Identity entry: Better Auth under /api/auth, the login handoff under
 // /handoff, its error page at /error, the linked-accounts page at /account, the invitation page at /invite/<id>, the RPC entrypoints, and 404 for everything else.
 import { WorkerEntrypoint } from 'cloudflare:workers'
-import type { ConferencePushEvent, OperatorAuditEvent } from '@runkonf/tenancy'
+import type {
+  ConferencePushEvent,
+  OperatorAuditEvent,
+  OperatorReadEvent,
+} from '@runkonf/tenancy'
 import { createAuth, createData } from './data'
-import { notify, recordOperatorWrite, type PushEnv } from './data/push'
+import {
+  notify,
+  recordOperatorRead,
+  recordOperatorWrite,
+  type PushEnv,
+} from './data/push'
 import { accountPage } from './account-page'
 import { errorPage } from './error-page'
 import { handoff, type HandoffEnv } from './handoff'
@@ -130,6 +139,11 @@ export class Push extends WorkerEntrypoint<Env> {
 export class SpeakerLink extends WorkerEntrypoint<Env> {
   link(userId: string) {
     return createData(this.env).speakerProfiles().speakerLink(userId)
+  }
+
+  /** An operator's read of proposals (#2079). Throws unless the row is stored. */
+  audit(event: OperatorReadEvent) {
+    return recordOperatorRead(this.env.DB, event)
   }
 }
 

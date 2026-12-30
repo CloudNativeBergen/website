@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { Envelope } from '@runkonf/tenancy'
 import type { AuthEnv } from './auth'
 import { createMembers } from './members'
-import { recordOperatorWrite } from './push'
+import { recordOperatorRead, recordOperatorWrite } from './push'
 
 const authEnv: AuthEnv = {
   BETTER_AUTH_URL: 'http://identity.test',
@@ -285,6 +285,69 @@ describe('operator-write audit sink', () => {
     expect(err).toHaveBeenCalledWith(
       expect.stringContaining('audit.write_failed'),
     )
+    err.mockRestore()
+  })
+})
+
+describe('operator-read audit sink (#2079)', () => {
+  const read = {
+    type: 'operator.read' as const,
+    actorId: 'op-r',
+    organizationId: 'org-a',
+    conferenceId: 'conf-a',
+    operation: 'proposal' as const,
+    proposalId: 'talk-1' as string | null,
+  }
+  const stored = () =>
+    all(
+      "SELECT userId, detail FROM audit_event WHERE action = 'operator.read' ORDER BY id",
+    )
+
+  it('has stored the row, ids only, when it resolves', async () => {
+    const before = (await stored()).length
+    await recordOperatorRead(d1, read)
+    await recordOperatorRead(d1, {
+      ...read,
+      operation: 'proposals',
+      proposalId: null,
+    })
+    const detail = { operator: true, orgId: 'org-a', conferenceId: 'conf-a' }
+    expect((await stored()).slice(before)).toEqual(
+      [
+        { ...detail, operation: 'proposal', proposalId: 'talk-1' },
+        { ...detail, operation: 'proposals', proposalId: null },
+      ].map((d) => ({ userId: 'op-r', detail: JSON.stringify(d) })),
+    )
+  })
+
+  it.each<[string, object]>([
+    ['another type', { type: 'operator.write' }],
+    ['no actor', { actorId: '' }],
+    ['no organization', { organizationId: null }],
+    ['no conference', { conferenceId: null }],
+    ['another operation', { operation: 'conference' }],
+    ['a detail without an id', { proposalId: null }],
+    ['a list with an id', { operation: 'proposals' }],
+    ['free text as the id', { proposalId: 'Kari Nordmann' }],
+    ['a very long id', { proposalId: 'a'.repeat(129) }],
+  ])('refuses %s and writes nothing', async (_, over) => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const before = await stored()
+    await expect(
+      recordOperatorRead(d1, { ...read, ...over } as never),
+    ).rejects.toThrow('malformed')
+    expect(await stored()).toEqual(before)
+    err.mockRestore()
+  })
+
+  it('throws when the insert fails', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const broken = {
+      prepare: () => ({
+        bind: () => ({ run: () => Promise.reject(new Error('d1 down')) }),
+      }),
+    } as unknown as D1Database
+    await expect(recordOperatorRead(broken, read)).rejects.toThrow('d1 down')
     err.mockRestore()
   })
 })

@@ -256,7 +256,7 @@ const env = {
   LATE_SUBMISSION_KEY: undefined as string | undefined,
   SITE_URL: undefined as string | undefined,
   SITE_EFFECTS_SIGNING_KEY: undefined as string | undefined,
-  IDENTITY: { link },
+  IDENTITY: { link, audit: vi.fn() },
   CONFERENCE: { cfpWindow },
 }
 const as = (
@@ -672,8 +672,9 @@ describe('submitProposal', () => {
       speaker: { _type: 'reference', _ref: 'sp_me', _weak: true },
       ...PROFILE,
     })
-    // The identity binding offers only `link`; the profile is unchanged.
-    expect(Object.keys(env.IDENTITY)).toEqual(['link'])
+    // The identity binding offers a read and the operator audit; the profile is unchanged.
+    expect(Object.keys(env.IDENTITY)).toEqual(['link', 'audit'])
+    expect(env.IDENTITY.audit).not.toHaveBeenCalled()
     expect(LINKS.u_me.profile).toEqual({
       name: 'Me Speaker',
       bio: 'My bio',

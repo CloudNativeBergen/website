@@ -8,6 +8,7 @@ import {
   can,
   principalOfRole,
   type OperatorAuditEvent,
+  type OperatorReadEvent,
   type PushEvent,
 } from '@runkonf/tenancy'
 import { sendWebPush, type StoredSubscription, type VapidEnv } from './web-push'
@@ -203,18 +204,59 @@ export async function recordOperatorWrite(
     console.error(JSON.stringify({ event: 'audit.rejected' }))
     throw new Error('malformed operator audit event')
   }
+  await insertOperatorEvent(db, e.type, e.actorId, {
+    operator: true,
+    orgId: e.organizationId,
+    conferenceId: e.conferenceId,
+    fields: e.fields,
+  })
+}
+
+/**
+ * An operator read of proposals in konf-cfp (#2079), as an audit_event row.
+ * Resolves once the row is stored and throws otherwise: the caller answers
+ * with data only after this.
+ */
+export async function recordOperatorRead(
+  db: D1Database,
+  e: OperatorReadEvent,
+): Promise<void> {
+  if (
+    e?.type !== 'operator.read' ||
+    !id(e.actorId) ||
+    !id(e.organizationId) ||
+    !id(e.conferenceId) ||
+    !(e.operation === 'proposals'
+      ? e.proposalId === null
+      : e.operation === 'proposal' &&
+        typeof e.proposalId === 'string' &&
+        // The caller types this one: a Sanity id, never free text.
+        /^[\w.-]{1,128}$/.test(e.proposalId))
+  ) {
+    console.error(JSON.stringify({ event: 'audit.rejected' }))
+    throw new Error('malformed operator audit event')
+  }
+  await insertOperatorEvent(db, e.type, e.actorId, {
+    operator: true,
+    orgId: e.organizationId,
+    conferenceId: e.conferenceId,
+    operation: e.operation,
+    proposalId: e.proposalId,
+  })
+}
+
+async function insertOperatorEvent(
+  db: D1Database,
+  action: 'operator.write' | 'operator.read',
+  actorId: string,
+  detail: object,
+): Promise<void> {
   try {
-    const detail = JSON.stringify({
-      operator: true,
-      orgId: e.organizationId,
-      conferenceId: e.conferenceId,
-      fields: e.fields,
-    })
     await db
       .prepare(
-        "INSERT INTO audit_event (action, userId, detail) VALUES ('operator.write', ?1, ?2)",
+        'INSERT INTO audit_event (action, userId, detail) VALUES (?1, ?2, ?3)',
       )
-      .bind(e.actorId, detail)
+      .bind(action, actorId, JSON.stringify(detail))
       .run()
   } catch (err) {
     console.error(

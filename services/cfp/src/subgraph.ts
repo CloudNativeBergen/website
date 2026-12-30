@@ -3,8 +3,9 @@
 // formats are on Conference (conference subgraph); talk details are in
 // program. The public reads carry no proposal state other than confirmed and
 // no speaker contact; only MyProposal, behind the speaker-of-this-talk check,
-// carries the talk's speakers' emails (as the site's portal does). No review
-// field exists in this schema.
+// carries the talk's speakers' emails (as the site's portal does). Reviews
+// and scores are on the Organizer* types only, behind the organizer check in
+// data/index.ts (#2079).
 import { GraphQLScalarType, valueFromASTUntyped } from 'graphql'
 import { builder } from './builder'
 import type { ResolverContext } from './worker'
@@ -22,6 +23,13 @@ import {
   type Option,
   type ProposalCounts,
   type SpeakerRef,
+  type OrganizerProposal,
+  type OrganizerProposalDetail,
+  type OrganizerReview,
+  type OrganizerSpeaker,
+  type OrganizerSpeakerDetail,
+  type ReviewStats,
+  type SpeakerTalk,
 } from './data'
 
 const size = (assumedSize: number) => ({ listSize: { assumedSize } })
@@ -354,6 +362,224 @@ const MyProposalType = builder.objectRef<MyProposal>('MyProposal').implement({
   }),
 })
 
+// Organizer reads (#2079). Two proposal types, so the list cannot return a
+// named review. Fields are nullable by default (Pothos), so what the data layer
+// always has says `req`.
+const req = { nullable: false } as const
+const ReviewStatsType = builder
+  .objectRef<ReviewStats>('ReviewStats')
+  .implement({
+    description:
+      'Averages rounded to three decimals, 0 without reviews. Reviews deleted after the retention period still count.',
+    fields: (t) => ({
+      count: t.exposeInt('count', req),
+      content: t.exposeFloat('content', req),
+      relevance: t.exposeFloat('relevance', req),
+      speaker: t.exposeFloat('speaker', req),
+      total: t.exposeFloat('total', {
+        ...req,
+        description: 'Average of the three categories summed.',
+      }),
+    }),
+  })
+
+const SpeakerTalkType = builder
+  .objectRef<SpeakerTalk>('OrganizerSpeakerTalk')
+  .implement({
+    description: "Another talk by one of the proposal's speakers.",
+    fields: (t) => ({
+      id: t.exposeID('id', req),
+      title: t.exposeString('title', str),
+      status: t.exposeString('status', str),
+      createdAt: t.exposeString('createdAt', req),
+      topics: t.field({
+        type: [TopicType],
+        ...req,
+        directives: size(3),
+        resolve: (x) => x.topics,
+      }),
+      conferenceId: t.exposeID('conferenceId', {
+        ...str,
+        description: 'Title and dates: `conferenceEditions`.',
+      }),
+      reviewStats: t.field({
+        type: ReviewStatsType,
+        nullable: true,
+        description: "Null for another organization's talk.",
+        resolve: (x) => x.reviewStats,
+      }),
+    }),
+  })
+
+type Fields<T extends object> = Parameters<
+  Extract<
+    Parameters<
+      ReturnType<typeof builder.objectRef<T>>['implement']
+    >[0]['fields'],
+    (...a: never[]) => unknown
+  >
+>[0]
+
+const speakerFields = (t: Fields<OrganizerSpeaker>) => ({
+  id: t.exposeID('id', req),
+  name: t.exposeString('name', str),
+  email: t.exposeString('email', str),
+  image: t.exposeString('image', str),
+  flags: t.exposeStringList('flags', {
+    ...req,
+    description: 'Organizer flags, as stored.',
+  }),
+  hasPreviousAcceptedTalk: t.exposeBoolean('hasPreviousAcceptedTalk', {
+    ...req,
+    description: 'Accepted or confirmed at another conference.',
+  }),
+})
+const OrganizerSpeakerType = builder
+  .objectRef<OrganizerSpeaker>('OrganizerProposalSpeaker')
+  .implement({ fields: speakerFields })
+const OrganizerSpeakerDetailType = builder
+  .objectRef<OrganizerSpeakerDetail>('OrganizerProposalSpeakerDetail')
+  .implement({
+    fields: (t) => ({
+      ...speakerFields(t as never),
+      title: t.exposeString('title', str),
+      bio: t.exposeString('bio', str),
+      links: t.exposeStringList('links', req),
+      submittedTalks: t.field({
+        type: [SpeakerTalkType],
+        ...req,
+        directives: size(5),
+        description: "Their other proposals to the talk's conference.",
+        resolve: (x) => x.submittedTalks,
+      }),
+      previousAcceptedTalks: t.field({
+        type: [SpeakerTalkType],
+        ...req,
+        directives: size(5),
+        description: 'Accepted or confirmed at other conferences.',
+        resolve: (x) => x.previousAcceptedTalks,
+      }),
+    }),
+  })
+
+const ReviewerType = builder
+  .objectRef<NonNullable<OrganizerReview['reviewer']>>(
+    'OrganizerProposalReviewer',
+  )
+  .implement({
+    fields: (t) => ({
+      id: t.exposeID('id', req),
+      name: t.exposeString('name', str),
+      image: t.exposeString('image', str),
+    }),
+  })
+const ReviewType = builder
+  .objectRef<OrganizerReview>('OrganizerProposalReview')
+  .implement({
+    fields: (t) => ({
+      id: t.exposeID('id', req),
+      createdAt: t.exposeString('createdAt', req),
+      updatedAt: t.exposeString('updatedAt', req),
+      comment: t.exposeString('comment', str),
+      content: t.exposeFloat('content', str),
+      relevance: t.exposeFloat('relevance', str),
+      speaker: t.exposeFloat('speaker', str),
+      reviewer: t.field({
+        type: ReviewerType,
+        nullable: true,
+        resolve: (x) => x.reviewer,
+      }),
+    }),
+  })
+
+const proposalFields = (t: Fields<Omit<OrganizerProposal, 'speakers'>>) => ({
+  id: t.exposeID('id', req),
+  title: t.exposeString('title', str),
+  status: t.exposeString('status', {
+    ...str,
+    description: 'As stored, also a value this API does not list.',
+  }),
+  createdAt: t.exposeString('createdAt', req),
+  format: t.exposeString('format', str),
+  level: t.exposeString('level', str),
+  language: t.exposeString('language', str),
+  audiences: t.exposeStringList('audiences', req),
+  description: t.field({
+    type: JSON_,
+    nullable: true,
+    description: 'The Portable Text blocks as stored.',
+    resolve: (x) => x.description as never,
+  }),
+  outline: t.exposeString('outline', str),
+  topics: t.field({
+    type: [TopicType],
+    ...req,
+    directives: size(3),
+    resolve: (x) => x.topics,
+  }),
+  coSpeakerInvitations: t.field({
+    type: [InvitationType],
+    ...req,
+    directives: size(2),
+    resolve: (x) => x.coSpeakerInvitations,
+  }),
+  attachments: t.field({
+    type: [AttachmentType],
+    ...req,
+    directives: size(2),
+    resolve: (x) => x.attachments,
+  }),
+  reviewStats: t.field({
+    type: ReviewStatsType,
+    ...req,
+    resolve: (x) => x.reviewStats,
+  }),
+  reviewedByMe: t.exposeBoolean('reviewedByMe', {
+    nullable: true,
+    description:
+      'Whether the caller has a review here. False once it is deleted after the retention period. Null for a platform operator: not known.',
+  }),
+})
+const OrganizerProposalType = builder
+  .objectRef<OrganizerProposal>('OrganizerProposal')
+  .implement({
+    description:
+      'A proposal in the organizer list: review averages, never a review.',
+    fields: (t) => ({
+      ...proposalFields(t as never),
+      speakers: t.field({
+        type: [OrganizerSpeakerType],
+        ...req,
+        directives: size(2),
+        resolve: (x) => x.speakers,
+      }),
+    }),
+  })
+const OrganizerProposalDetailType = builder
+  .objectRef<OrganizerProposalDetail>('OrganizerProposalDetail')
+  .implement({
+    description: 'One proposal with its reviews, for organizers.',
+    fields: (t) => ({
+      ...proposalFields(t as never),
+      updatedAt: t.exposeString('updatedAt', req),
+      conferenceId: t.exposeID('conferenceId', req),
+      withdrawnReason: t.exposeString('withdrawnReason', str),
+      speakers: t.field({
+        type: [OrganizerSpeakerDetailType],
+        ...req,
+        directives: size(3),
+        resolve: (x) => x.speakers,
+      }),
+      reviews: t.field({
+        type: [ReviewType],
+        ...req,
+        directives: size(20),
+        description: 'Newest first.',
+        resolve: (x) => x.reviews,
+      }),
+    }),
+  })
+
 type InputT = Parameters<
   Extract<
     Parameters<typeof builder.inputType>[1]['fields'],
@@ -502,6 +728,22 @@ builder.queryType({
         "One of your proposals in the request's conference. NOT_FOUND for anything else, existing or not, including your proposal in another conference: ask that conference's host.",
       args: { id: t.arg.id({ required: true }) },
       resolve: (_, { id }, ctx) => ctx.data.mine().get(String(id)),
+    }),
+    proposals: t.field({
+      type: [OrganizerProposalType],
+      ...req,
+      directives: size(50),
+      description:
+        "Every proposal of the request's conference except drafts, newest first. For the site acting for a signed-in owner or admin of the organization, and for a platform operator, whose every read is recorded; anyone else gets FORBIDDEN. More than 500 is an error, never a shorter list.",
+      resolve: (_, __, ctx) => ctx.data.organizer().list(),
+    }),
+    proposal: t.field({
+      type: OrganizerProposalDetailType,
+      ...req,
+      description:
+        "One proposal of the request's organization, in any of its conferences, for the same callers as proposals. NOT_FOUND for anything else, existing or not.",
+      args: { id: t.arg.id({ required: true }) },
+      resolve: (_, { id }, ctx) => ctx.data.organizer().get(String(id)),
     }),
     cfp: t.field({
       type: CfpType,

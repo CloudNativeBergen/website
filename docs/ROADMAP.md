@@ -25,7 +25,7 @@ A coherent multi-tenant SaaS. `api.konf.app` is the only door (site, Kontroll, C
 **Not moved yet:**
 
 - Every organization still has Sanity as its source of organizer roles (#2101). The first one switches without the organizers who have no Konf account yet; the switch must first accept them by name (#2309), and somebody who can manage the organization must remain (#2335).
-- Speakers' proposal writes and organizer review still use tRPC and Sanity (#2210, #2079).
+- Speakers' proposal writes and organizer review still use tRPC and Sanity (#2210, #2079). The API can answer the organizer reads (`proposals`, `proposal`); nothing uses them yet.
 - All 19 crons run on Vercel (#1769).
 
 Migration work paused around 2026-11-10 and restarted on 2026-12-29 with the plan below.

@@ -15,9 +15,19 @@ vi.mock('./data', () => ({
 }))
 
 const recordOperatorWrite = vi.fn(async () => undefined)
-vi.mock('./data/push', () => ({ notify: vi.fn(), recordOperatorWrite }))
+const recordOperatorRead = vi.fn(async () => undefined)
+vi.mock('./data/push', () => ({
+  notify: vi.fn(),
+  recordOperatorRead,
+  recordOperatorWrite,
+}))
 
-const { default: worker, Membership, Organizations } = await import('./index')
+const {
+  default: worker,
+  Membership,
+  Organizations,
+  SpeakerLink,
+} = await import('./index')
 const env = {} as never
 
 describe('identity routing', () => {
@@ -103,6 +113,22 @@ describe('membership sync RPC (#1907)', () => {
     }
     await rpc.audit(event)
     expect(recordOperatorWrite).toHaveBeenCalledWith('db', event)
+  })
+  it('SpeakerLink.audit records konf-cfp operator reads and passes a failure on (#2079)', async () => {
+    const rpc = new SpeakerLink({} as never, {} as never)
+    Object.assign(rpc, { env: { DB: 'db' } })
+    const event = {
+      type: 'operator.read' as const,
+      actorId: 'op',
+      organizationId: 'org',
+      conferenceId: 'conf',
+      operation: 'proposals' as const,
+      proposalId: null,
+    }
+    await rpc.audit(event)
+    expect(recordOperatorRead).toHaveBeenCalledWith('db', event)
+    recordOperatorRead.mockRejectedValueOnce(new Error('d1 down'))
+    await expect(rpc.audit(event)).rejects.toThrow('d1 down')
   })
   it('has no cron of its own (the account allows 5; tenant-directory drives it)', () => {
     const cfg = readFileSync(

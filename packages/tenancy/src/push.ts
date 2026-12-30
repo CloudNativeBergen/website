@@ -45,3 +45,15 @@ export interface OperatorAuditEvent {
   conferenceId: string | null
   fields: string[]
 }
+
+/** An operator read of personal data in another service (#2079). Ids only. */
+export interface OperatorReadEvent {
+  type: 'operator.read'
+  actorId: string
+  organizationId: string
+  conferenceId: string
+  /** The GraphQL query. */
+  operation: 'proposals' | 'proposal'
+  /** The id asked for, which may not exist; null for the list. */
+  proposalId: string | null
+}

@@ -80,7 +80,7 @@ const env = {
   SANITY_PROJECT_ID: 'p',
   SANITY_DATASET: 'd',
   SANITY_API_TOKEN_READ: 't',
-  IDENTITY: { link: vi.fn() },
+  IDENTITY: { link: vi.fn(), audit: vi.fn() },
   CONFERENCE: { cfpWindow: vi.fn(), programDate: vi.fn() },
 }
 const OPERATOR: Envelope = {

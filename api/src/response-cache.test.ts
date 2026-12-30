@@ -310,6 +310,45 @@ describe('response cache through the gateway (#1789)', () => {
     expect(store.size).toBe(0)
   })
 
+  it('never stores an organizer read of proposals, nor serves it without a login (#2079)', async () => {
+    const env = makeEnv({
+      // As konf-cfp: an organizer is answered, anyone else is refused.
+      CFP: {
+        fetch: async (_url: string, init: RequestInit) =>
+          Response.json(
+            (claims(new Headers(init.headers)) as { orgRole?: string }).orgRole
+              ? { data: { proposals: [{ id: 'talk_1' }] } }
+              : {
+                  data: null,
+                  errors: [
+                    { message: 'no', extensions: { code: 'FORBIDDEN' } },
+                  ],
+                },
+          ),
+      },
+    })
+    const { ctx, store } = workersCache(env)
+    const query = { query: '{ proposals { id } }' }
+    const organizer = await gateway.fetch(
+      post(query, {
+        ...(await site()),
+        authorization: `Bearer ${await session()}`,
+      }),
+      env,
+      ctx,
+    )
+    expect(await organizer.json()).toEqual({
+      data: { proposals: [{ id: 'talk_1' }] },
+    })
+    expect(organizer.headers.get('x-konf-cache')).toBeNull()
+    expect(store.size).toBe(0)
+    const anonymous = await gateway.fetch(post(query, await site()), env, ctx)
+    const body = await anonymous.text()
+    expect(body).toContain('FORBIDDEN')
+    expect(body).not.toContain('talk_1')
+    expect(store.size).toBe(0)
+  })
+
   it('reads through the cache only on /graphql', async () => {
     const env = makeEnv()
     const { ctx, seen } = workersCache(env)
