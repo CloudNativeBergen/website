@@ -5,9 +5,10 @@
  * envelope crypto, the real GROQ evaluated by groq-js over a two-org
  * dataset, and Sanity writes applied to that dataset with revision checks.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { GraphQLInputObjectType, GraphQLObjectType } from 'graphql'
 import { evaluate, parse } from 'groq-js'
+import { decodeJwt, exportJWK, generateKeyPair } from 'jose'
 import {
   ENVELOPE_HEADER,
   createSigner,
@@ -253,6 +254,8 @@ const env = {
   SANITY_API_TOKEN_READ: 't',
   SANITY_API_TOKEN_WRITE: 'w',
   LATE_SUBMISSION_KEY: undefined as string | undefined,
+  SITE_URL: undefined as string | undefined,
+  SITE_EFFECTS_SIGNING_KEY: undefined as string | undefined,
   IDENTITY: { link },
   CONFERENCE: { cfpWindow },
 }
@@ -362,6 +365,92 @@ describe('notifications after commit (#2215)', () => {
     expect(b.data.withdrawMyProposal.status).toBe('withdrawn')
     expect(c.data.withdrawMyProposal.status).toBe('withdrawn')
     expect(sent).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('the site call after commit (#2302)', () => {
+  const site =
+    vi.fn<
+      (url: URL, init: { body: string; headers: object }) => Promise<Response>
+    >()
+  const calls = () =>
+    site.mock.calls.map(([, init]) => ({
+      ...JSON.parse(init.body),
+      sub: decodeJwt(new Headers({ ...init.headers }).get('x-konf-service')!)
+        .sub,
+    }))
+  beforeEach(async () => {
+    // A withdrawal in an earlier test may still be on its way to the site.
+    await settled()
+    cf.pending.length = 0
+    site.mockReset().mockResolvedValue(new Response())
+    vi.stubGlobal('fetch', site)
+    const { privateKey } = await generateKeyPair('EdDSA', { extractable: true })
+    env.SITE_URL = 'https://auth.konf.app'
+    env.SITE_EFFECTS_SIGNING_KEY = JSON.stringify({
+      ...(await exportJWK(privateKey)),
+      kid: 'cfp-1',
+    })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    env.SITE_URL = undefined
+    env.SITE_EFFECTS_SIGNING_KEY = undefined
+  })
+  const edit = (id: string) =>
+    gql(UPDATE, as('u_me'), { id, input: { title: 'Better title' } })
+
+  it('every withdrawal calls the site as the speaker, not the user, inside waitUntil', async () => {
+    dataset.push(talk('t_conf', 'conf_a', 'confirmed', ['sp_me', 'sp_co']))
+    await gql(WITHDRAW, as('u_me'), { id: 't_sub' })
+    await gql(WITHDRAW, as('u_co'), { id: 't_conf' })
+    await settled()
+    expect(calls()).toEqual([
+      { proposalId: 't_sub', event: 'withdrawn', sub: 'sp_me' },
+      { proposalId: 't_conf', event: 'withdrawn', sub: 'sp_co' },
+    ])
+    // Two for konf-notifications, two for the site.
+    expect(cf.pending).toHaveLength(4)
+  })
+
+  it('an edit calls the site only when the talk was confirmed', async () => {
+    dataset.push(talk('t_conf', 'conf_a', 'confirmed', ['sp_me']))
+    for (const id of ['t_draft', 't_sub', 't_acc', 't_conf'])
+      expect((await edit(id)).data.updateMyProposal.title).toBe('Better title')
+    await settled()
+    expect(calls()).toEqual([
+      { proposalId: 't_conf', event: 'updated', sub: 'sp_me' },
+    ])
+  })
+
+  it('a write that lost a race calls nothing', async () => {
+    dataset.push(talk('t_conf', 'conf_a', 'confirmed', ['sp_me']))
+    commitError = Object.assign(new Error('rev mismatch'), { statusCode: 409 })
+    const edited = await edit('t_conf')
+    const withdrawn = await gql(WITHDRAW, as('u_me'), { id: 't_conf' })
+    await settled()
+    expect(errOf(edited)![0].code).toBe('CONFLICT')
+    expect(errOf(withdrawn)![0].code).toBe('CONFLICT')
+    expect(site).not.toHaveBeenCalled()
+  })
+
+  it('the mutation answers the same when the site hangs, fails or is not configured', async () => {
+    dataset.push(talk('t_conf', 'conf_a', 'confirmed', ['sp_me']))
+    let release: (r: Response) => void = () => {}
+    site.mockImplementationOnce(() => new Promise((r) => (release = r)))
+    const hangs = await edit('t_conf')
+    await vi.waitFor(() => expect(site).toHaveBeenCalledTimes(1))
+    site.mockResolvedValue(new Response(null, { status: 500 }))
+    const fails = await gql(WITHDRAW, as('u_me'), { id: 't_conf' })
+    await vi.waitFor(() => expect(site).toHaveBeenCalledTimes(3))
+    env.SITE_EFFECTS_SIGNING_KEY = undefined
+    const unset = await gql(WITHDRAW, as('u_me'), { id: 't_acc' })
+    release(new Response())
+    await settled()
+    expect(hangs.errors ?? fails.errors ?? unset.errors).toBeUndefined()
+    expect(hangs.data.updateMyProposal.title).toBe('Better title')
+    expect(fails.data.withdrawMyProposal.status).toBe('withdrawn')
+    expect(unset.data.withdrawMyProposal.status).toBe('withdrawn')
   })
 })
 

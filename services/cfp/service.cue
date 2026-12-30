@@ -9,20 +9,23 @@ package codegen
 // identity, CFP dates from conference (both D1-owned).
 // Secrets per env: SANITY_API_TOKEN_READ and SANITY_API_TOKEN_WRITE (the
 // site's token names). LATE_SUBMISSION_KEY checks late-submission links
-// (#2302, docs/SECRETS.md).
+// (#2302, docs/SECRETS.md). SITE_EFFECTS_SIGNING_KEY signs the
+// call to the site after a withdrawal or an edit of a confirmed talk.
 service: #PlatformService & {
 	name: "cfp"
 	secrets: {
 		required: ["GATEWAY_PUBLIC_KEY", "SANITY_API_TOKEN_READ"]
 		// Optional until speaker writes go live: without the write token, writes
-		// refuse; without the late key, late links do.
-		optional: ["SANITY_API_TOKEN_WRITE", "LATE_SUBMISSION_KEY"]
+		// refuse; without the late key, late links do; without the site
+		// effects key, the site is not called.
+		optional: ["SANITY_API_TOKEN_WRITE", "LATE_SUBMISSION_KEY", "SITE_EFFECTS_SIGNING_KEY"]
 	}
 	db: false
-	// Preview never reads production data (epic #1772, req. 8).
+	// Preview never reads production data (epic #1772, req. 8). It has
+	// no SITE_URL, so it never calls the production site either.
 	vars: {
 		preview: {SANITY_PROJECT_ID: "mvzwvw14", SANITY_DATASET: "development"}
-		production: {SANITY_PROJECT_ID: "mvzwvw14", SANITY_DATASET: "production"}
+		production: {SANITY_PROJECT_ID: "mvzwvw14", SANITY_DATASET: "production", SITE_URL: "https://auth.konf.app"}
 	}
 	serviceBindings: [
 		{binding: "IDENTITY", service: "konf-identity", entrypoint: "SpeakerLink"},

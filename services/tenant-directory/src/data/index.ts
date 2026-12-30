@@ -20,13 +20,13 @@ import type { GraphQLError } from 'graphql'
 import { createGraphQLError } from 'graphql-yoga'
 import type { OperatorAuditEvent } from '@runkonf/tenancy'
 import { getDomain } from 'tldts'
-import { importJWK, SignJWT, type JWK } from 'jose'
 import { effectivePlan, signupSlugProblem, type Plan } from '@runkonf/tenancy'
 import {
   generateVerificationToken,
   isDevOnlyHost,
 } from '@runkonf/tenancy/challenge'
 import { applyCheckOutcome } from '@runkonf/tenancy/verification'
+import { siteAssertion, siteUrl as allowedSite } from '@runkonf/tenancy/site'
 import { checkDomainChallengeDoh } from './doh'
 import { rawDb } from './db'
 import {
@@ -236,12 +236,11 @@ export interface ProvisionInput {
   edition?: { title: string; startDate: string; endDate: string }
 }
 
-/**
- * The only hosts createOrganization sends a signed assertion and an owner
- * email to: this website's own deployment. A SITE_URL elsewhere (konf.app is
- * a different, third-party site) is refused, never called.
- */
-export const SITE_HOSTS = new Set(['auth.konf.app'])
+/** Who the site's provisioning routes expect (src/lib/provisioning/service.ts). */
+const SITE_CALLER = {
+  issuer: 'konf-tenant-directory',
+  audience: 'konf-site-provisioning',
+}
 
 /** createOrganization's input (RunKonf/kontroll#79). */
 export interface CreateOrganizationInput {
@@ -352,31 +351,6 @@ const editions = async <T>(call: Promise<T>): Promise<T> => {
     if (extensions?.code !== 'BAD_USER_INPUT') throw error
     throw createGraphQLError(message, { extensions })
   }
-}
-
-/** A tenant-directory assertion over `body` (src/lib/provisioning/service.ts). */
-async function siteAssertion(jwkJson: string, sub: string, body: string) {
-  const jwk = JSON.parse(jwkJson) as JWK
-  if (!jwk.kid) throw new Error('PROVISIONING_SIGNING_KEY has no kid')
-  const bh = btoa(
-    String.fromCharCode(
-      ...new Uint8Array(
-        await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body)),
-      ),
-    ),
-  )
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '')
-  const now = Math.floor(Date.now() / 1000)
-  return new SignJWT({ bh })
-    .setProtectedHeader({ alg: 'EdDSA', kid: jwk.kid })
-    .setIssuer('konf-tenant-directory')
-    .setAudience('konf-site-provisioning')
-    .setSubject(sub)
-    .setIssuedAt(now)
-    .setExpirationTime(now + 60)
-    .sign(await importJWK(jwk, 'EdDSA'))
 }
 
 interface SanityTenant {
@@ -509,13 +483,8 @@ export function createData(
 
   /** The configured site, only on an allowlisted https host. */
   const siteUrl = () => {
-    const site = env.SITE_URL ? URL.parse(env.SITE_URL) : null
-    if (
-      !site ||
-      site.protocol !== 'https:' ||
-      !SITE_HOSTS.has(site.hostname) ||
-      !env.PROVISIONING_SIGNING_KEY
-    ) {
+    const site = allowedSite(env.SITE_URL)
+    if (!site || !env.PROVISIONING_SIGNING_KEY) {
       throw fail('INTERNAL_SERVER_ERROR', 'site provisioning is not configured')
     }
     return site
@@ -537,6 +506,7 @@ export function createData(
           'content-type': 'application/json',
           'x-konf-service': await siteAssertion(
             env.PROVISIONING_SIGNING_KEY!,
+            SITE_CALLER,
             createdBy,
             body,
           ),

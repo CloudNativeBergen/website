@@ -12,6 +12,7 @@ import {
   type NotificationEvent,
   type NotificationsBinding,
 } from '@runkonf/tenancy'
+import { siteEffects } from './site-effects'
 import { SanityCfpSource, type CfpSource, type DataEnv } from './source'
 import {
   MyProposals,
@@ -275,6 +276,7 @@ export function createData(env: DataEnv, envelope: Envelope) {
             !!env.SANITY_API_TOKEN_WRITE,
             notify,
             env.LATE_SUBMISSION_KEY?.trim(),
+            siteEffects(env),
           ),
           sanity,
           env.IDENTITY,
