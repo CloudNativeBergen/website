@@ -238,6 +238,27 @@ describe('delivery', () => {
 })
 
 describe('accept', () => {
+  it('still works after the inviter was deleted (#2359)', async () => {
+    const { orgId, owner, invitationId } = await invited('kept@example.com')
+    const op = await user(`op-${n}@example.com`)
+    await d1
+      .prepare(
+        "INSERT INTO member (id, organizationId, userId, role) VALUES (?, ?, ?, 'owner')",
+      )
+      .bind(`${orgId}-op`, orgId, op.id)
+      .run()
+    await createMembers({ ...env, DB: d1 }).deleteLogin(
+      { typ: 'platform', userId: op.id, platformRole: 'operator' },
+      owner.id,
+      `owner-${n}@example.com`,
+    )
+    const invitee = await user('kept@example.com')
+    expect((await accept(invitationId, invitee.cookie)).status).toBe(200)
+    expect((await membersOf(orgId)).map((m) => m.userId).sort()).toEqual(
+      [op.id, invitee.id].sort(),
+    )
+  })
+
   it('a matching verified email becomes a member, audited, and lands in Kontroll', async () => {
     const { orgId, invitationId } = await invited('d@example.com')
     const invitee = await user('d@example.com')

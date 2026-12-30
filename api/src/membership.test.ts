@@ -31,6 +31,17 @@ let env: Env
 let identityKey: CryptoKey
 /** D1 statements the identity subgraph prepared (not the gateway's lookup). */
 let graphQueries = 0
+/** While set, every statement of the identity subgraph fails. */
+let d1Down = false
+const downStatement = {
+  bind: () => downStatement,
+  ...Object.fromEntries(
+    ['all', 'first', 'raw', 'run'].map((k) => [
+      k,
+      () => Promise.reject(new Error('D1_ERROR: down')),
+    ]),
+  ),
+}
 
 const all = async <T>(q: string, ...v: unknown[]) =>
   (
@@ -75,7 +86,7 @@ beforeAll(async () => {
   const counted = new Proxy(d1, {
     get: (t, k) =>
       k === 'prepare'
-        ? (q: string) => (graphQueries++, t.prepare(q))
+        ? (q: string) => (graphQueries++, d1Down ? downStatement : t.prepare(q))
         : Reflect.get(t, k).bind(t),
   })
   const ok = { limit: async () => ({ success: true }) }
@@ -189,11 +200,15 @@ async function asOps(userId: string, mutation: string, tenant?: string) {
 }
 
 async function call(mutation: string, headers: Record<string, string>) {
+  return send(`mutation { ${mutation} }`, headers)
+}
+
+async function send(query: string, headers: Record<string, string>) {
   const res = await gateway.fetch(
     new Request('http://api.test/graphql', {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify({ query: `mutation { ${mutation} }` }),
+      body: JSON.stringify({ query }),
     }),
     env,
   )
@@ -467,5 +482,150 @@ describe('operator path', () => {
       }
     expect(await roleOf(orgId, owner)).toBe('owner')
     expect(await roleOf(orgId, mem)).toBe('member')
+  })
+})
+
+describe('deleting a login (#2359)', () => {
+  const ops = async (userId: string, query: string) =>
+    send(query, {
+      origin: OPS,
+      authorization: `Bearer ${await jwt(userId, OPS)}`,
+    })
+  const find = (args: string) =>
+    `{ operatorFindLogin(${args}) { userId name email emailVerified createdAt providers platformOperator newestSessionAt organizations { id name role onlyOwner } } }`
+  const del = (userId: string, email = `${userId}@example.com`) =>
+    `operatorDeleteLogin(userId: "${userId}", email: "${email}")`
+
+  it('finds a login, deletes it, and its JWT is dead at once', async () => {
+    const { orgId, users } = await org('owner', 'member')
+    const [, mem] = users
+    const op = await newUser(`ops${n}`, true)
+    await d1
+      .prepare('UPDATE user SET createdAt = 1700000000000 WHERE id = ?')
+      .bind(mem)
+      .run()
+    const login = {
+      userId: mem,
+      name: 'T',
+      email: `${mem}@example.com`,
+      emailVerified: true,
+      createdAt: '2023-11-14T22:13:20.000Z',
+      providers: [],
+      platformOperator: false,
+      newestSessionAt: null,
+      organizations: [
+        { id: orgId, name: orgId, role: 'member', onlyOwner: false },
+      ],
+    }
+    for (const args of [`email: "${mem}@EXAMPLE.com"`, `userId: "${mem}"`])
+      expect(await ops(op, find(args))).toEqual({
+        data: { operatorFindLogin: [login] },
+      })
+
+    const origin = `https://${orgId}.example`
+    const token = await jwt(mem, origin)
+    const asTenant = async () =>
+      (
+        await gateway.fetch(
+          new Request('http://api.test/graphql', {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              origin,
+              authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ query: '{ members { userId } }' }),
+          }),
+          env,
+        )
+      ).status
+    // Without a tenant: a user envelope before, none after.
+    const lane = () =>
+      asOps(mem, 'updateMyProfile(input: { name: "T" }) { name }')
+    expect(await asTenant()).toBe(200)
+    expect(await lane()).toEqual({ data: { updateMyProfile: { name: 'T' } } })
+    expect(await asOps(op, del(mem))).toEqual({
+      data: { operatorDeleteLogin: mem },
+    })
+    expect(await asTenant()).toBe(401)
+    expect(code(await lane())).toBe('FORBIDDEN')
+    expect(await ops(op, find(`userId: "${mem}"`))).toEqual({
+      data: { operatorFindLogin: [] },
+    })
+  })
+
+  it('shows the operator why nothing was deleted, through error masking', async () => {
+    const { orgId, users } = await org('owner')
+    const [owner] = users
+    const op = await newUser(`ops${n}`, true)
+    const op2 = await newUser(`ops${n}b`, true)
+    const why = async (m: string) => {
+      const b = m.startsWith('{') ? await ops(op, m) : await asOps(op, m)
+      expect(code(b)).toBe('BAD_USER_INPUT')
+      return b.errors![0].message
+    }
+    expect(await why(del('nobody'))).toBe(
+      'Nothing was deleted. No login has this user id and this email.',
+    )
+    expect(await why(del(op))).toBe(
+      'Nothing was deleted. You cannot delete your own login.',
+    )
+    expect(await why(del(op2))).toBe(
+      'Nothing was deleted. This login belongs to a platform operator.',
+    )
+    expect(await why(del(owner))).toBe(
+      `Nothing was deleted. This login is the only owner of an organization. Give each of these another owner first: ${orgId}`,
+    )
+    expect(await why('{ operatorFindLogin { userId } }')).toBe(
+      'Nothing was deleted. Give either an email or a user id, not both.',
+    )
+    expect(
+      await all('SELECT id FROM user WHERE id IN (?, ?, ?)', owner, op, op2),
+    ).toHaveLength(3)
+  })
+
+  it('refuses every non-platform caller before identity reads anything', async () => {
+    const { orgId, users } = await org('owner', 'member')
+    const [owner, mem] = users
+    const op = await newUser(`ops${n}`, true)
+    for (const body of [
+      () => as(owner, orgId, del(mem)),
+      () => asOps(owner, del(mem)),
+      () => asOps(op, del(mem), `${orgId}.example`),
+      () => ops(owner, find(`userId: "${mem}"`)),
+    ]) {
+      graphQueries = 0
+      expect(code(await body())).toBe('FORBIDDEN')
+      expect(graphQueries).toBe(0)
+    }
+    expect(await roleOf(orgId, mem)).toBe('member')
+  })
+
+  it('logs a failed query without the address', async () => {
+    const op = await newUser(`ops${++n}`, true)
+    const logged: string[] = []
+    const { inspect } = await import('node:util')
+    for (const l of ['debug', 'info', 'log', 'warn', 'error'] as const)
+      vi.spyOn(console, l).mockImplementation((...a) => {
+        logged.push(a.map((x) => inspect(x, { depth: 10 })).join(' '))
+      })
+    d1Down = true
+    try {
+      for (const body of [
+        await ops(op, find('email: "secret.person@example.com"')),
+        await asOps(op, del('someone', 'secret.person@example.com')),
+      ]) {
+        expect(body.errors?.[0].message).toBe('Unexpected error.')
+        expect(JSON.stringify(body)).not.toContain('secret.person')
+      }
+    } finally {
+      d1Down = false
+      vi.restoreAllMocks()
+    }
+    // The failures were logged; the address was not.
+    expect(logged.join('\n').match(/D1_ERROR: down/g)?.length).toBeGreaterThan(
+      1,
+    )
+    expect(logged.join('\n')).not.toContain('secret.person')
   })
 })

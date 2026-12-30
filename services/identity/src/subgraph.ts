@@ -7,6 +7,7 @@ import { builder } from './builder'
 import './job-status'
 import './api-clients'
 import { MemberError, type MemberRole } from './data'
+import type { OperatorLogin as Login } from './data/members'
 import { SEED_INVITATION_STATUSES } from './data/seed-users'
 import { VISIBILITIES, type Profile } from './data/speaker-profiles'
 import type { ResolverContext } from './worker'
@@ -58,6 +59,49 @@ const RevokeAllResult = builder
       keptLastOwnerOf: t.exposeIDList('keptLastOwnerOf'),
     }),
   })
+
+const LoginOrganization = builder
+  .objectRef<Login['organizations'][number]>('OperatorLoginOrganization')
+  .implement({
+    fields: (t) => ({
+      id: t.exposeID('id'),
+      name: t.exposeString('name'),
+      role: t.exposeString('role'),
+      onlyOwner: t.exposeBoolean('onlyOwner', {
+        description:
+          'The organization has no other owner. Another owner is needed before the login can be deleted.',
+      }),
+    }),
+  })
+
+const OperatorLogin = builder.objectRef<Login>('OperatorLogin').implement({
+  fields: (t) => ({
+    userId: t.exposeID('userId'),
+    name: t.exposeString('name'),
+    email: t.exposeString('email'),
+    emailVerified: t.exposeBoolean('emailVerified'),
+    createdAt: t.string({
+      resolve: (l) => new Date(l.createdAt).toISOString(),
+    }),
+    providers: t.exposeStringList('providers', {
+      description: 'Linked sign-in provider names, sorted.',
+    }),
+    platformOperator: t.exposeBoolean('platformOperator'),
+    organizations: t.field({
+      type: [LoginOrganization],
+      resolve: (l) => l.organizations,
+    }),
+    newestSessionAt: t.string({
+      nullable: true,
+      description:
+        'When the newest stored session was created; null without a session.',
+      resolve: (l) =>
+        l.newestSessionAt === null
+          ? null
+          : new Date(l.newestSessionAt).toISOString(),
+    }),
+  }),
+})
 
 const Invitation = builder
   .objectRef<{
@@ -191,6 +235,20 @@ builder.queryType({
           : null
       },
     }),
+    operatorFindLogin: t.field({
+      type: [OperatorLogin],
+      tag: 'operator',
+      description:
+        'The logins with this email (any case) or this user id; give exactly one. Empty when there is none. Platform operators only.',
+      args: { email: t.arg.string(), userId: t.arg.id() },
+      resolve: (_, a, ctx) =>
+        answer(() =>
+          ctx.data.members().findLogin(ctx.envelope, {
+            email: a.email,
+            userId: a.userId && String(a.userId),
+          }),
+        ),
+    }),
   }),
 })
 
@@ -320,6 +378,18 @@ builder.mutationType({
         resolve: (_, a, ctx) =>
           answer(() =>
             ctx.data.members().revokeAll(ctx.envelope, String(a.userId)),
+          ),
+      }),
+      operatorDeleteLogin: t.id({
+        ...op,
+        description:
+          "Deletes a login for good: the user, sessions, provider accounts, memberships, push subscriptions and speaker profile, and invitations sent to its verified email. Pending invitations the user sent stay valid. The user id and the email must name the same login. Refused for the caller's own login, a platform operator and an organization's only owner. Audited. Platform operators only. Returns the deleted user id.",
+        args: { userId: id(), email: t.arg.string({ required: true }) },
+        resolve: (_, a, ctx) =>
+          answer(() =>
+            ctx.data
+              .members()
+              .deleteLogin(ctx.envelope, String(a.userId), a.email),
           ),
       }),
       operatorChangeMemberRole: t.boolean({

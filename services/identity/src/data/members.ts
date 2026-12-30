@@ -22,6 +22,7 @@ import {
   can,
   principalOf,
   principalOfRole,
+  type Action,
   type Envelope,
 } from '@runkonf/tenancy'
 import { rawDb } from './db'
@@ -52,13 +53,31 @@ const notFound = () => new MemberError('NOT_FOUND', 'Not found.')
 const forbidden = () =>
   new MemberError('FORBIDDEN', 'Not allowed to manage this member')
 const LAST_OWNER = 'An organization must keep at least one owner'
+/** The gateway shows the text of BAD_USER_INPUT only, cut at 300 characters. */
+const notDeleted = (why: string) =>
+  new MemberError('BAD_USER_INPUT', `Nothing was deleted. ${why}`)
+
+/** Refuses all but an operator on the platform lane; call before any read. */
+function requirePlatform(envelope: Envelope | null, action: Action) {
+  if (envelope?.typ !== 'platform' || !can(principalOf(envelope), action))
+    throw forbidden()
+  return envelope.userId
+}
+
+// The trigger's own owner test (migration 0003), so the two agree.
+const ownerRole = (col: string) =>
+  `(',' || lower(replace(replace(replace(replace(${col}, ' ', ''), char(9), ''), char(10), ''), char(13), '')) || ',') LIKE '%,owner,%'`
+/** True for a `member m` row that is its organization's only owner. */
+const ONLY_OWNER = `(${ownerRole('m.role')} AND NOT EXISTS (SELECT 1 FROM member o WHERE o.organizationId = m.organizationId AND o.id <> m.id AND ${ownerRole('o.role')}))`
 
 /** Plugin and D1 failures as MemberErrors; anything else stays a 500. */
-function clean(e: unknown): never {
+function clean(
+  e: unknown,
+  lastOwner = new MemberError('BAD_USER_INPUT', LAST_OWNER),
+): never {
   const text = (x: unknown): string =>
     x instanceof Error ? `${x.message} ${text(x.cause)}` : ''
-  if (/LAST_OWNER/.test(text(e)))
-    throw new MemberError('BAD_USER_INPUT', LAST_OWNER)
+  if (/LAST_OWNER/.test(text(e))) throw lastOwner
   if (
     /UNIQUE constraint failed: index 'invitation_pending_org_email_idx'|invitation_pending_org_email_idx/.test(
       text(e),
@@ -81,6 +100,24 @@ export interface Invitation {
   role: string | null
   status: string
   expiresAt: Date
+}
+
+/** A login as an operator sees it before deleting it (#2359). */
+export interface OperatorLogin {
+  userId: string
+  name: string
+  email: string
+  emailVerified: boolean
+  createdAt: number
+  platformOperator: boolean
+  providers: string[]
+  organizations: {
+    id: string
+    name: string
+    role: string
+    onlyOwner: boolean
+  }[]
+  newestSessionAt: number | null
 }
 
 export function createMembers(env: AuthEnv & { DB: D1Database }) {
@@ -401,16 +438,9 @@ export function createMembers(env: AuthEnv & { DB: D1Database }) {
    * already-issued identity JWT lives up to 300 s more.
    */
   async function revokeAll(envelope: Envelope | null, userId: string) {
-    if (
-      envelope?.typ !== 'platform' ||
-      !can(principalOf(envelope), 'user.revoke_all')
-    )
-      throw forbidden()
-    // The trigger's own owner test (migration 0003), so the two agree.
-    const owner = (col: string) =>
-      `(',' || lower(replace(replace(replace(replace(${col}, ' ', ''), char(9), ''), char(10), ''), char(13), '')) || ',') LIKE '%,owner,%'`
+    const actorId = requirePlatform(envelope, 'user.revoke_all')
     const { results } = await env.DB.prepare(
-      `SELECT m.organizationId AS orgId FROM member m WHERE m.userId = ?1 AND ${owner('m.role')} AND NOT EXISTS (SELECT 1 FROM member o WHERE o.organizationId = m.organizationId AND o.id <> m.id AND ${owner('o.role')}) ORDER BY 1`,
+      `SELECT m.organizationId AS orgId FROM member m WHERE m.userId = ?1 AND ${ONLY_OWNER} ORDER BY 1`,
     )
       .bind(userId)
       .all<{ orgId: string }>()
@@ -419,7 +449,7 @@ export function createMembers(env: AuthEnv & { DB: D1Database }) {
     const [, members, sessions] = await env.DB.batch([
       env.DB.prepare(
         "INSERT INTO audit_event (action, userId, subject_user_id, detail) VALUES ('user.revoke_all', ?1, ?2, ?3)",
-      ).bind(envelope.userId, userId, detail),
+      ).bind(actorId, userId, detail),
       env.DB.prepare(
         'DELETE FROM member WHERE userId = ?1 AND organizationId NOT IN (SELECT value FROM json_each(?2))',
       ).bind(userId, JSON.stringify(kept)),
@@ -435,5 +465,112 @@ export function createMembers(env: AuthEnv & { DB: D1Database }) {
     }
   }
 
-  return { asMember, asOperator, list, pendingInvitations, revokeAll }
+  /**
+   * The logins with this email (any case) or this user id, for an operator.
+   * Raw D1 here and in deleteLogin, so an error never carries the address.
+   */
+  async function findLogin(
+    envelope: Envelope | null,
+    by: { email?: string | null; userId?: string | null },
+  ): Promise<OperatorLogin[]> {
+    requirePlatform(envelope, 'user.delete')
+    const email = by.email?.trim()
+    const userId = by.userId?.trim()
+    if (!email === !userId)
+      throw notDeleted('Give either an email or a user id, not both.')
+    const { results } = await env.DB.prepare(
+      `SELECT u.id AS userId, u.name, u.email, u.emailVerified, u.createdAt, u.platformOperator,
+        (SELECT json_group_array(providerId) FROM (SELECT DISTINCT providerId FROM account WHERE userId = u.id ORDER BY 1)) AS providers,
+        (SELECT json_group_array(json_object('id', id, 'name', name, 'role', role, 'onlyOwner', onlyOwner)) FROM (
+          SELECT g.id, g.name, m.role, ${ONLY_OWNER} AS onlyOwner FROM member m JOIN organization g ON g.id = m.organizationId WHERE m.userId = u.id ORDER BY g.name, g.id)) AS organizations,
+        (SELECT max(createdAt) FROM session WHERE userId = u.id) AS newestSessionAt
+      FROM user u WHERE ${email ? 'lower(u.email) = lower(?1)' : 'u.id = ?1'} ORDER BY u.createdAt, u.id`,
+    )
+      .bind(email || userId)
+      .all<
+        Pick<
+          OperatorLogin,
+          'userId' | 'name' | 'email' | 'createdAt' | 'newestSessionAt'
+        > & {
+          emailVerified: number
+          platformOperator: number
+          providers: string
+          organizations: string
+        }
+      >()
+    return results.map((r) => ({
+      ...r,
+      emailVerified: r.emailVerified === 1,
+      platformOperator: r.platformOperator === 1,
+      providers: JSON.parse(r.providers),
+      organizations: JSON.parse(r.organizations).map(
+        (o: { onlyOwner: number }) => ({ ...o, onlyOwner: o.onlyOwner === 1 }),
+      ),
+    }))
+  }
+
+  /**
+   * Deletes a login for good (docs/AUTHORIZATION.md §4, user.delete). The id
+   * and the email must name the same user. Sessions, provider accounts,
+   * memberships, push subscriptions and the speaker profile cascade. The
+   * pre-check only explains a refusal; every write repeats the guard.
+   */
+  async function deleteLogin(
+    envelope: Envelope | null,
+    userIdArg: string,
+    emailArg: string,
+  ): Promise<string> {
+    const actorId = requirePlatform(envelope, 'user.delete')
+    const userId = userIdArg.trim()
+    const email = emailArg.trim()
+    const found = await env.DB.prepare(
+      `SELECT u.id = ?3 AS self, u.platformOperator AS operator,
+        (SELECT group_concat(m.organizationId, ', ') FROM member m WHERE m.userId = u.id AND ${ONLY_OWNER}) AS onlyOwnerOf
+      FROM user u WHERE u.id = ?1 AND lower(u.email) = lower(?2)`,
+    )
+      .bind(userId, email, actorId)
+      .first<{ self: number; operator: number; onlyOwnerOf: string | null }>()
+    if (!found) throw notDeleted('No login has this user id and this email.')
+    if (found.self) throw notDeleted('You cannot delete your own login.')
+    if (found.operator)
+      throw notDeleted('This login belongs to a platform operator.')
+    if (found.onlyOwnerOf)
+      throw notDeleted(
+        `This login is the only owner of an organization. Give each of these another owner first: ${found.onlyOwnerOf}`,
+      )
+
+    const guard =
+      'u.id = ?1 AND lower(u.email) = lower(?2) AND u.id <> ?3 AND u.platformOperator = 0'
+    const results = await env.DB.batch<{ id: string }>(
+      [
+        `INSERT INTO audit_event (action, userId, subject_user_id, detail) SELECT 'user.delete', ?3, u.id, '{"operator":true}' FROM user u WHERE ${guard}`,
+        // Other people's pending invitations stay valid under the operator.
+        `UPDATE invitation SET inviterId = ?3 WHERE inviterId = ?1 AND status = 'pending' AND EXISTS (SELECT 1 FROM user u WHERE ${guard})`,
+        `DELETE FROM invitation WHERE lower(email) = lower(?2) AND EXISTS (SELECT 1 FROM user u WHERE ${guard} AND u.emailVerified = 1)`,
+        // Must stay last: the guards above read this row.
+        `DELETE FROM user AS u WHERE ${guard} RETURNING id`,
+      ].map((q) => env.DB.prepare(q).bind(userId, email, actorId)),
+    ).catch((e) =>
+      clean(
+        e,
+        notDeleted(
+          'This login is the only owner of an organization. Give it another owner first.',
+        ),
+      ),
+    )
+    const deleted = results.at(-1)?.results[0]?.id
+    if (!deleted)
+      throw notDeleted('The login changed meanwhile; look it up again.')
+    return deleted
+  }
+
+  return {
+    asMember,
+    asOperator,
+    list,
+    pendingInvitations,
+    revokeAll,
+    findLogin,
+    deleteLogin,
+  }
 }
