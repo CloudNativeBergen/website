@@ -13,7 +13,8 @@ export interface MessageNotificationTemplateProps {
   authorName: string
   subject: string
   excerpt: string
-  replyUrl: string
+  /** Absent when no host can open the thread: no button, no "reply in the app". */
+  replyUrl?: string
   /**
    * Whether the recipient is an organizer. Organizers get organizer-phrased copy
    * (replies land in the CFP inbox, not the conversation) and a `/admin`
@@ -92,30 +93,41 @@ export function MessageNotificationTemplate({
           </EmailText>
         </EmailSection>
 
-        <div
-          style={{
-            textAlign: 'center',
-            marginTop: '24px',
-            marginBottom: '24px',
-          }}
-        >
-          <EmailButton href={replyUrl}>Reply in app</EmailButton>
-        </div>
+        {replyUrl && (
+          <div
+            style={{
+              textAlign: 'center',
+              marginTop: '24px',
+              marginBottom: '24px',
+            }}
+          >
+            <EmailButton href={replyUrl}>Reply in app</EmailButton>
+          </div>
+        )}
 
         {/* S9a: truthful reply-fallback copy. There is no Reply-To / inbound
             handler, so a reply never reaches the conversation — it lands in the
             CFP inbox that organizers read. */}
         <EmailText size="14px" color="#64748B">
-          {isOrganizer
-            ? 'Replies to this email land in the CFP inbox, not the conversation. Reply in the app to post to the thread.'
-            : "Replying to this email reaches the organizers' shared inbox — for the full conversation, reply in the app."}
+          {isOrganizer ? (
+            <>
+              Replies to this email land in the CFP inbox, not the conversation.
+              {replyUrl && ' Reply in the app to post to the thread.'}
+            </>
+          ) : (
+            <>
+              Replying to this email reaches the organizers&apos; shared inbox
+              {replyUrl && ' — for the full conversation, reply in the app'}.
+            </>
+          )}
         </EmailText>
 
         {/* S9b: describe what the link actually opens — the GLOBAL message-email
             setting on your profile — with no per-conversation promise. */}
-        <EmailText size="14px" color="#64748B">
-          The link below opens the global message-email setting on your profile.{' '}
-          {preferencesUrl && (
+        {preferencesUrl && (
+          <EmailText size="14px" color="#64748B">
+            The link below opens the global message-email setting on your
+            profile.{' '}
             <a
               href={preferencesUrl}
               style={{
@@ -125,8 +137,8 @@ export function MessageNotificationTemplate({
             >
               Manage notification preferences
             </a>
-          )}
-        </EmailText>
+          </EmailText>
+        )}
       </>
     ),
   }

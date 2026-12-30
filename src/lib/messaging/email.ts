@@ -15,8 +15,11 @@ import { resolveConferenceFrom } from '@/lib/email/from'
 export interface MessageEmailRecipient {
   email: string
   name: string
-  /** Absolute deep link into the thread for THIS recipient's surface. */
-  replyUrl: string
+  /**
+   * Absolute deep link into the thread for THIS recipient's surface. Absent when
+   * the conference has no domain.
+   */
+  replyUrl?: string
   /**
    * Whether THIS recipient is an organizer. Drives the audience-correct body
    * copy (S9a: an organizer's replies land in the CFP inbox; a speaker's replies

@@ -481,8 +481,8 @@ through the API uses the same call, only for web push (#2220).
   `submitted` call does not, because a submitted talk is not public. The next read goes through
   Sanity's CDN with `cacheMode: 'noStale'`. If it runs before Sanity has purged the
   CDN, `/program` can still show the old talk for up to an hour.
-- **A conference without a domain** gets every effect. Links in the emails then use
-  the platform host (`conferenceBaseUrl`), which does not know the conference. A
+- **A conference without a domain** gets every effect. Its message emails carry no
+  reply, event or preferences link, because the platform host cannot open them. A
   conference that has a domain but cannot be loaded answers `500`.
 - **Web push to organizers.** For `submitted` and `withdrawn`, while the stored talk
   still has that status, the site sends push to the organizers `konf-notifications`
@@ -593,7 +593,8 @@ isOrganizer)`:
   CTA at the per-recipient absolute `replyUrl` (`absoluteEmailLink` →
   `conversationEmailLinkPath`, audience-correct) plus a "Manage notification
   preferences" link at `/cfp/profile#notification-settings` (the same target for
-  both audiences, since settings live on the CFP profile). The email body links to
+  both audiences, since settings live on the CFP profile). A conference without a
+  domain gets neither link. The email body links to
   the **standalone thread page** (not the proposal `#messages` fragment): a message
   email is frequently opened logged-out and the auth redirect drops the URL
   fragment, so the thread page gives both audiences a stable, fragment-free
