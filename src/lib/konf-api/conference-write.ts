@@ -504,13 +504,15 @@ const MIRROR_DOMAIN_DOC = graphql(MIRROR_DOMAIN)
 /**
  * #2207 phase 5: copies one Sanity `domainVerification` record onto the D1
  * `domains` row, on the site's server lane. `host` must route to the
- * record's org. Throws on failure; the caller decides it is best-effort.
+ * record's org. True when D1 wrote the row; false when it left it alone (claimed
+ * in D1, or not this conference's). Throws on failure; the caller decides what
+ * either means.
  */
 export async function mirrorDomainVerificationViaApi(
   host: string,
   record: DomainVerificationRecord & { conferenceId: string },
-): Promise<void> {
-  await mutate<ResultOf<typeof MIRROR_DOMAIN_DOC>>(
+): Promise<boolean> {
+  const data = await mutate<ResultOf<typeof MIRROR_DOMAIN_DOC>>(
     host,
     MIRROR_DOMAIN,
     {
@@ -531,4 +533,5 @@ export async function mirrorDomainVerificationViaApi(
     },
     null,
   )
+  return data?.mirrorDomainVerification === true
 }

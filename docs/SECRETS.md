@@ -79,13 +79,16 @@ The site signs `x-konf-service` with `KONF_SITE_SIGNING_KEY`; the gateway verifi
 
 ## Late submission key
 
-`konf-cfp` checks late submission links with `LATE_SUBMISSION_KEY`. The key is derived from the site's `INVITATION_TOKEN_SECRET`, so the site needs no new variable. Derive it from the value Vercel holds **for the same environment**; nothing is printed:
+`konf-cfp` checks late submission links with `LATE_SUBMISSION_KEY`. The key is derived from the site's `INVITATION_TOKEN_SECRET`, so the site needs no new variable. Derive it from the value Vercel holds **for the same environment**; nothing is printed. Use bash or zsh:
 
 ```sh
-fnox get INVITATION_TOKEN_SECRET | pnpm -s tsx scripts/late-submission-key.ts | fnox set KONF_<ENV>_LATE_SUBMISSION_KEY
-mise run secrets:sync -- cfp <preview|production>
+set -o pipefail
+fnox get INVITATION_TOKEN_SECRET | pnpm -s tsx scripts/late-submission-key.ts | fnox set KONF_<ENV>_LATE_SUBMISSION_KEY &&
+  mise run secrets:sync -- cfp <preview|production>
 ```
 
-`fnox get INVITATION_TOKEN_SECRET` is one value. If Vercel holds another one for that environment, pipe that one in instead. The Worker cannot tell a wrong key from a bad link, so check with a real link: create one in the admin on a conference whose CFP is closed, and submit a draft with it through the API.
+Without `pipefail` the shell reports only whether `fnox set` worked, so a failed read looks like success. `fnox set` runs even when an earlier step fails: if you see an error, treat the stored key as wrong and run the commands again before you sync.
+
+`fnox get INVITATION_TOKEN_SECRET` works only on a machine that has the value: fnox reads it from the local keychain, so a checkout on another machine does not have it. It is also only one value. If Vercel holds another one for that environment, pipe that one in instead. The Worker cannot tell a wrong key from a bad link, so check with a real link: create one in the admin on a conference whose CFP is closed, and submit a draft with it through the API.
 
 Rotating `INVITATION_TOKEN_SECRET` ends every link already sent. Run the commands above again right after the site is redeployed; until then the API refuses new links too.

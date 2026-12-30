@@ -166,6 +166,46 @@ describe('mapBackfill', () => {
     ).toEqual({ org_id: 'org-x', city: 'Bergen' })
   })
 
+  it('inserts every new row unpublished: Sanity cannot tell a draft (#2312)', () => {
+    // What Sanity says is still what the mapping (and the parity) returns.
+    expect(b.rows.map((r) => r.published)).toContain(1)
+    for (const only of [undefined, SETTINGS_PHASE3_COLUMNS]) {
+      const db = migrated()
+      db.exec(toSql(b.rows, { only }))
+      expect(
+        db.prepare('SELECT DISTINCT published FROM conferences').all(),
+      ).toEqual([{ published: 0 }])
+    }
+  })
+
+  it('never publishes a draft or takes down a live edition on a rerun (#2312)', () => {
+    const [live, cancelled] = mapBackfill(
+      [
+        { ...docs[0], _id: 'x', lifecycleStatus: null },
+        { ...docs[0], _id: 'y', lifecycleStatus: 'cancelled' },
+      ],
+      new Set(['x', 'y']),
+    ).rows
+    expect([live.published, cancelled.published]).toEqual([1, 0])
+    for (const only of [undefined, SETTINGS_PHASE3_COLUMNS]) {
+      const db = migrated()
+      db.exec(toSql([live, cancelled], { only }))
+      // D1 disagrees with Sanity both ways: x is a draft, y is live.
+      db.exec("UPDATE conferences SET published = 1 WHERE conference_id = 'y'")
+      db.exec(toSql([live, cancelled], { only }))
+      expect(
+        db
+          .prepare(
+            'SELECT conference_id AS id, published FROM conferences ORDER BY id',
+          )
+          .all(),
+      ).toEqual([
+        { id: 'x', published: 0 },
+        { id: 'y', published: 1 },
+      ])
+    }
+  })
+
   it('with only, updates just those columns and keeps D1-edited ones (#2019)', () => {
     const db = migrated()
     db.exec(toSql(b.rows))

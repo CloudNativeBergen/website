@@ -91,9 +91,12 @@ backlog as the effective-sender check.
 confirm the response's `challenges[]` contains `<slug>.konf.run` and
 `<slug>-<year>.konf.run`.
 
-**If it did not work:** you get the 500 above. Retrying will not help. Set the
-variable and **redeploy** — Vercel does not apply env changes to a running
-deployment.
+**If it did not work:** you get the 500 above. Retrying will not help. Vercel
+does not apply a changed variable to a running deployment, and redeploying a
+commit that is already live does not build: `scripts/vercel-ignore.sh` finds no
+changed files and Vercel cancels it. Set the variable **before you merge a
+change that builds the site** (the script lists the paths that do not count,
+such as `docs/` and `services/`), and try again when that build is live.
 
 ### 0.3 Platform mail identity — **[OPERATOR]**
 
@@ -303,7 +306,7 @@ npx sanity documents query '*[_type=="domainVerification" && method=="platform-o
 | `409 ambiguous_organizer`          | The organizer email matches **several** speakers   | **Merge the duplicate accounts first.** Operator action in the website; the endpoint refuses rather than guessing. |
 | `400 schema_validation_failed`     | Bad payload                                        | The message names the field.                                                                                       |
 | `429`                              | Rate limited (5/min, 30/hour, 100/day globally)    | Wait; nothing was created.                                                                                         |
-| `500 platform_domain_unconfigured` | Step 0.2                                           | Not retryable. Set the variable, redeploy.                                                                         |
+| `500 platform_domain_unconfigured` | Step 0.2                                           | Not retryable. Set the variable, then merge a change that builds the site (0.2).                                   |
 | `500` (other)                      | Transaction failed                                 | Nothing was written. Resubmit — same key replays.                                                                  |
 
 > **Do not let a stranded customer change the slug and retry after ~30 days.**

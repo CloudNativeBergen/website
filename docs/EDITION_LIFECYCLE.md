@@ -60,7 +60,7 @@ An edition can be in Sanity without a row in D1, for example when the wizard mad
 
 To take it live:
 
-1. Check in `/admin/settings` that its Visibility is "Unlisted", and keep it so until step 3 is done. Step 2 inserts the row as published, and the public API lists a published edition with public visibility on the organization's other hosts, also while the directory says `draft`.
+1. Check in `/admin/settings` that its Visibility is what you want once it is live. Step 2 inserts the row unpublished, and step 3 publishes it. From then on, the public API lists an edition with public visibility on the organization's other hosts. To keep it off those lists, set it to "Unlisted".
 2. Give it a row in the conference D1. `setConferenceLifecycle` refuses to take it live without one, with `EDITION_NOT_REGISTERED`, and changes nothing.
    - Generate the SQL: `fnox exec -- pnpm backfill:conference -- --only settings-phase3 --out tmp/backfill`. This inserts new rows with every column.
    - The file has one `INSERT` for every edition of every organization, and `--only settings-phase3` still overwrites the ticketing and workshop settings of the ones that have a row. Keep only the statement for this edition.

@@ -14,9 +14,10 @@
  *
  * Needs SANITY_API_TOKEN_READ (`fnox exec -- pnpm backfill:conference ...`).
  * Writing requires `--only <phase>` or `--all-columns`. `--all-columns` sets
- * EVERY column on existing rows from Sanity, which reverts D1-owned fields
- * edited by d1_write tenants since the freeze (#2013). Before writing it
- * prints the conference count and the exact ON CONFLICT UPDATE columns.
+ * every column except `published` on existing rows from Sanity, which reverts
+ * D1-owned fields edited by d1_write tenants since the freeze (#2013). Before
+ * writing it prints the conference count and the exact ON CONFLICT UPDATE
+ * columns. New rows are inserted unpublished (#2312).
  *
  * Flow: generate, review the printed columns, apply with
  * `wrangler d1 execute <db> --remote --file <dir>/conference.sql` (this
@@ -44,7 +45,7 @@ export function requireReadToken(
 }
 
 export const ALL_COLUMNS_WARNING =
-  'WARNING: --all-columns overwrites EVERY column of existing rows with the frozen Sanity values, reverting D1-owned fields edited since the freeze (#2013). Prefer --only <phase>.'
+  'WARNING: --all-columns overwrites every column except published of existing rows with the frozen Sanity values, reverting D1-owned fields edited since the freeze (#2013). Prefer --only <phase>.'
 
 /** Parses the CLI. `only` undefined with `dryRun` false means --all-columns. */
 export function parseArgs<P extends string, C>(
@@ -70,7 +71,7 @@ export function parseArgs<P extends string, C>(
     throw new Error('use --only or --all-columns, not both')
   if (phase === undefined && !allColumns && !dryRun)
     throw new Error(
-      `pass --only <phase> (${names}) or, to overwrite every column, --all-columns`,
+      `pass --only <phase> (${names}) or, to overwrite every column except published, --all-columns`,
     )
   return {
     dryRun,
@@ -123,6 +124,9 @@ async function main() {
 
   console.log(`conferences ${b.rows.length}, anomalies ${b.anomalies.length}`)
   for (const a of b.anomalies) console.log(`  ${a}`)
+  console.log(
+    'note: the file covers every edition of every organization. Existing rows get the columns below overwritten; new rows are inserted unpublished, also if the edition is live today. Read docs/DATA_OWNERSHIP.md, "Running the conference backfill", before you apply it',
+  )
   if (opts.dryRun) return
 
   if (b.rows.length > 0)
