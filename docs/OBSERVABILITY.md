@@ -21,7 +21,7 @@ Triggered via Cloudflare Cron Triggers in `wrangler.jsonc`:
 | ----------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `konf-conference`       | `17 4 * * *`  | Daily at 04:17 UTC. Runs D1 vs Sanity parity sweep (`scheduled(env)` in `services/conference/src/data/parity.ts`).                                                                                                    |
 | `konf-tenant-directory` | `*/5 * * * *` | Every 5 minutes. Checks custom domain status against Cloudflare (`refreshCustomDomain`). Hourly at minute 0, triggers `syncMembers()` on `konf-identity` via RPC (`services/tenant-directory/src/data/index.ts:536`). |
-| `konf-identity`         | _None_        | No cron trigger. Membership sync rides `konf-tenant-directory`'s cron due to Cloudflare account limits on crons.                                                                                                      |
+| `konf-identity`         | _None_        | No cron trigger. Membership sync rides `konf-tenant-directory`'s cron due to Cloudflare account limits on crons. Audit log retention (two years) runs after each sync.                                                |
 | `konf-content`          | _None_        | No cron trigger.                                                                                                                                                                                                      |
 | `konf-api`              | _None_        | No cron trigger.                                                                                                                                                                                                      |
 
@@ -171,6 +171,20 @@ Workers check for optional incoming webhook secrets in code. If unset, events ar
 - **When it fires:** When an organization is skipped during member sync because it has no organizers in Sanity.
 - **Fields:** `event`, `orgId`, `reason`
 - **Suggested alert:** none.
+
+#### `audit.purged`
+
+- **Emitting Worker:** `konf-identity` (`services/identity/src/data/audit-retention.ts`, #2330)
+- **When it fires:** When the hourly run deleted `audit_event` rows older than two years, at most 1000 a run.
+- **Fields:** `event`, `count`
+- **Suggested alert:** none.
+
+#### `audit.purge_failed`
+
+- **Emitting Worker:** `konf-identity` (`services/identity/src/data/audit-retention.ts`, #2330)
+- **When it fires:** When that deletion failed. The member sync is unaffected and the next hourly run tries again; while it keeps failing, rows stay past the two years the privacy documents promise.
+- **Fields:** `event`, `error` (the error name only)
+- **Suggested alert:** Warning (condition: `count > 0`).
 
 ---
 

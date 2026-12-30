@@ -151,7 +151,7 @@ Adjust as needed; document exceptions.
 - Marketing snapshots (`marketingSnapshot`): 24 months after the conference ends (same cron)
 - Content judgements: with their content; orphans deleted daily by `/api/cron/content-judgement-sweep`
 - Agreement tally: indefinitely (counts only)
-- Identity audit log (`audit_event` in the identity service; ids, never names or email addresses): no period is decided yet, and nothing deletes the rows (#2330). They stay after the login is deleted
+- Identity audit log (`audit_event` in the identity service; ids, never names or email addresses): two years after the event, then deleted by the hourly member sync (#2330). Deleting the login does not delete them earlier
 
 ---
 

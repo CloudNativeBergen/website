@@ -15,6 +15,7 @@ import {
 export { createAuth, type AuthEnv } from './auth'
 export { openInvitationFor } from './invitations'
 import type { AuthEnv } from './auth'
+import { purgeAuditEvents } from './audit-retention'
 import { createMembers } from './members'
 export { MemberError, type MemberRole } from './members'
 import { syncMembers, type SyncEnv } from './member-sync'
@@ -104,8 +105,11 @@ export function createData(env: DataEnv) {
       actorId: string,
       accepted?: readonly string[],
     ) => setMemberSource(env.DB, orgId, identity, actorId, accepted),
-    /** Grants missing organizer memberships from Sanity (cron, #1907). */
-    syncMembers: () => syncMembers(env),
+    /**
+     * Grants missing organizer memberships from Sanity (cron, #1907). Audit log
+     * retention (#2330) rides the same hourly run, whether or not the sync fails.
+     */
+    syncMembers: () => syncMembers(env).finally(() => purgeAuditEvents(env.DB)),
     /** Membership writes for the subgraph (#1923): member and operator paths. */
     members: () => createMembers(env),
     /** Web push subscriptions (kontroll#61). */
