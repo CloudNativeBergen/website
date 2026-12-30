@@ -106,6 +106,7 @@ const seed = (): Doc[] => [
     language: 'english',
     audiences: ['developer'],
     outline: 'Outline',
+    prerequisites: ' Bring a laptop \n',
     topics: [ref('topic_1')],
     speakers: [ref('sp_2'), ref('sp_1')],
     attachments: [
@@ -209,7 +210,7 @@ async function gql(query: string, who = organizer(), variables = {}) {
 
 const STATS = 'reviewStats { count content relevance speaker total }'
 const TALK = `{ id title status createdAt topics { id title } conferenceId ${STATS} }`
-const BASE = `id title status createdAt format level language audiences description outline
+const BASE = `id title status createdAt format level language audiences description outline prerequisites
   topics { id title color } coSpeakerInvitations { id invitedEmail status }
   attachments { key kind title url } ${STATS} reviewedByMe`
 const SPEAKER = 'id name email image flags hasPreviousAcceptedTalk'
@@ -218,8 +219,8 @@ const ONE = `query($id: ID!) { proposal(id: $id) { ${BASE} updatedAt conferenceI
   speakers { ${SPEAKER} title bio links submittedTalks ${TALK} previousAcceptedTalks ${TALK} }
   reviews { id createdAt updatedAt comment content relevance speaker reviewer { id name image } } } }`
 const QUERIES: [string, string][] = [
-  ['proposals', '{ proposals { id } }'],
-  ['proposal', '{ proposal(id: "t_1") { id } }'],
+  ['proposals', '{ proposals { id prerequisites } }'],
+  ['proposal', '{ proposal(id: "t_1") { id prerequisites } }'],
 ]
 const code = (r: { errors?: { extensions?: { code?: string } }[] }) =>
   r.errors?.map((e) => e.extensions?.code)
@@ -379,6 +380,7 @@ describe('proposals', () => {
       audiences: ['developer'],
       description: STORED,
       outline: 'Outline',
+      prerequisites: 'Bring a laptop',
       topics: [{ id: 'topic_1', title: 'Topic', color: '#fff' }],
       coSpeakerInvitations: [
         { id: 'inv_1', invitedEmail: 'new@x.no', status: 'expired' },
@@ -424,6 +426,23 @@ describe('proposals', () => {
       reviewedByMe: false,
     })
   })
+
+  it.each([[' \n'], [''], [undefined]])(
+    'returns prerequisites stored as %j as null, in both queries',
+    async (prerequisites) => {
+      dataset.find((d) => d._id === 't_1')!.prerequisites = prerequisites
+      const list = await gql(LIST)
+      expect(list.data.proposals[0]).toMatchObject({
+        id: 't_1',
+        prerequisites: null,
+      })
+      const one = await gql(ONE, organizer(), { id: 't_1' })
+      expect(one.data.proposal).toMatchObject({
+        id: 't_1',
+        prerequisites: null,
+      })
+    },
+  )
 
   it('returns nothing of a conference of another organization', async () => {
     // Only a wrong envelope could pair them; the query still refuses it.
@@ -518,6 +537,7 @@ describe('proposal', () => {
       conferenceId: 'conf_a',
       withdrawnReason: null,
       description: STORED,
+      prerequisites: 'Bring a laptop',
       reviewStats: { count: 2, total: 7.5 },
       reviewedByMe: true,
     })
@@ -679,6 +699,7 @@ describe('what leaves', () => {
       'language',
       'level',
       'outline',
+      'prerequisites',
       'reviewStats',
       'reviewedByMe',
       'speakers',
