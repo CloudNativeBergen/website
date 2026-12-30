@@ -333,6 +333,13 @@ describe.each(QUERIES)('%s: who may read', (name, query) => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('serves an organizer whose profile has Studio copies', async () => {
+    const own = dataset.find((d) => d._id === 'sp_org')!
+    dataset.push({ ...own, _id: 'drafts.sp_org' })
+    dataset.push({ ...own, _id: 'versions.r1.sp_org' })
+    expect((await gql(query)).errors).toBeUndefined()
+  })
+
   it('fails when identity does not answer', async () => {
     link.mockRejectedValue(new Error('down'))
     const r = await gql(query)
@@ -439,6 +446,35 @@ describe('proposals', () => {
       ]),
     )
     expect(await gql(LIST)).toEqual(before)
+  })
+
+  it.each([[null], [{}], ['x']])(
+    'fails when Sanity answers %j instead of a list',
+    async (answer) => {
+      const evaluate = fetch.getMockImplementation()!
+      fetch.mockImplementation(async (q, params) =>
+        q === ORGANIZER_LIST ? answer : evaluate(q, params),
+      )
+      try {
+        const r = await gql('{ proposals { id } }')
+        expect(r.data ?? null).toBeNull()
+        expect(r.errors).toHaveLength(1)
+      } finally {
+        fetch.mockImplementation(evaluate)
+      }
+    },
+  )
+
+  it('reads the list once per request, and audits every alias', async () => {
+    const q = '{ a: proposals { id } b: proposals { id } }'
+    const reads = () => fetch.mock.calls.filter(([g]) => g === ORGANIZER_LIST)
+    const r = await gql(q, operator())
+    expect(r.data.a).toHaveLength(2)
+    expect(r.data.b).toEqual(r.data.a)
+    expect(reads()).toHaveLength(1)
+    expect(audit).toHaveBeenCalledTimes(2)
+    await gql(q, operator())
+    expect(reads()).toHaveLength(2)
   })
 
   // The real filter, order and slice, without the projection: its subqueries
@@ -680,6 +716,36 @@ describe('what leaves', () => {
       ].sort(),
     )
     expect(fields('OrganizerProposalReviewer')).toEqual(['id', 'image', 'name'])
+    expect(fields('OrganizerProposalReview')).toEqual([
+      'comment',
+      'content',
+      'createdAt',
+      'id',
+      'relevance',
+      'reviewer',
+      'speaker',
+      'updatedAt',
+    ])
+    expect(fields('OrganizerSpeakerTalk')).toEqual([
+      'conferenceId',
+      'createdAt',
+      'id',
+      'reviewStats',
+      'status',
+      'title',
+      'topics',
+    ])
+    expect(fields('CoSpeakerInvitation')).toEqual([
+      'createdAt',
+      'declineReason',
+      'expiresAt',
+      'id',
+      'invitedEmail',
+      'invitedName',
+      'lastRemindedAt',
+      'respondedAt',
+      'status',
+    ])
   })
 })
 

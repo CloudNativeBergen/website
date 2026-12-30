@@ -256,8 +256,12 @@ class Organizer extends ScopedRepository {
     return { orgId: org_id, conferenceId: conference_id, speakerId }
   }
 
+  private proposals?: ReturnType<typeof listProposals>
+
+  /** Aliases share one read; each is still checked and audited. */
   async list() {
-    return listProposals(this.sanity, await this.as(null, 'proposal.read'))
+    const who = await this.as(null, 'proposal.read')
+    return (this.proposals ??= listProposals(this.sanity, who))
   }
 
   async get(id: string) {

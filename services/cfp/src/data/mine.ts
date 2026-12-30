@@ -209,7 +209,7 @@ export const NOT_FOUND = 'Proposal not found'
 
 // groq-global: a speaker document is not tenant-scoped; the match keys come
 // from identity for the envelope's own user, never from the caller.
-export const SPEAKERS_BY_KEYS = `*[_type == "speaker" && !(_id in path("drafts.**")) && !defined(erasedAt) && (count(providers[@ in $providers]) > 0 || count(knownEmails[lower(@) in $emails]) > 0)]{
+export const SPEAKERS_BY_KEYS = `*[_type == "speaker" && !(_id in path("drafts.**")) && !(_id in path("versions.**")) && !defined(erasedAt) && (count(providers[@ in $providers]) > 0 || count(knownEmails[lower(@) in $emails]) > 0)]{
       _id, email, providers, knownEmails, "granted": ticketEmailGrants[].email
     }`
 

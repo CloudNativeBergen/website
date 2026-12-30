@@ -267,10 +267,14 @@ export async function listProposals(
   sanity: Reader,
   { orgId, conferenceId, speakerId }: OrganizerWho,
 ): Promise<OrganizerProposal[]> {
-  const found = rows(
-    await sanity.fetch<unknown>(ORGANIZER_LIST, { orgId, conferenceId }),
-  )
+  const answer = await sanity.fetch<unknown>(ORGANIZER_LIST, {
+    orgId,
+    conferenceId,
+  })
   // Never a list that looks complete and is not.
+  if (!Array.isArray(answer))
+    throw new Error(`no proposal list for ${conferenceId}`)
+  const found = rows(answer)
   if (found.length > MAX_PROPOSALS)
     throw new Error(`more than ${MAX_PROPOSALS} proposals in ${conferenceId}`)
   const now = new Date()
