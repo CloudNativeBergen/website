@@ -1031,7 +1031,10 @@ export function EditConferenceCard({
   // exactly once so the hook order is stable regardless of `fieldset`.
   const proc = api.conference[MUTATION_BY_FIELDSET[fieldset]] as unknown as {
     useMutation: (opts: {
-      onSuccess?: (data?: { marketingWarnings?: string[] }) => void
+      onSuccess?: (data?: {
+        marketingWarnings?: string[]
+        warning?: string
+      }) => void
       onError?: (error: { message: string }) => void
     }) => {
       mutate: (input: Record<string, unknown>) => void
@@ -1041,13 +1044,25 @@ export function EditConferenceCard({
 
   const mutation = proc.useMutation({
     onSuccess: (data) => {
-      void utils.invalidate()
-      router.refresh()
-      showNotification({
-        type: 'success',
-        title: 'Settings updated',
-        message: `${def.title} saved.`,
-      })
+      if (data?.warning) {
+        // D1 has the change, Sanity does not. Stay open and do not refresh, so
+        // the form keeps the new values and Save sends them again. Reopened, it
+        // could show the old ones, and an unchanged save writes those to D1.
+        setSubmitError(data.warning)
+        showNotification({
+          type: 'warning',
+          title: 'Only partly saved',
+          message: data.warning,
+        })
+      } else {
+        void utils.invalidate()
+        router.refresh()
+        showNotification({
+          type: 'success',
+          title: 'Settings updated',
+          message: `${def.title} saved.`,
+        })
+      }
       // Setting a Milestone re-dates the plan's unapproved Tasks (#1078), which
       // can push a Channel over its per-day ceiling. A ceiling never blocks, but
       // moving a batch of posts silently onto one day is exactly the spam day
@@ -1060,7 +1075,7 @@ export function EditConferenceCard({
           message: warnings.join(' '),
         })
       }
-      setIsOpen(false)
+      if (!data?.warning) setIsOpen(false)
     },
     onError: (error) => {
       setSubmitError(error.message || 'Failed to save. Please try again.')

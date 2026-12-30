@@ -1800,7 +1800,6 @@ describe('conference router — D1 write path (#1881)', () => {
 
   // #2332: D1 can hold another event than the one the form shows.
   describe('saving the shown ticketing settings again', () => {
-    // Customer 6 is D1's, shown next to Sanity's event 77.
     const SHOWN = {
       ticketingProvider: null,
       checkinCustomerId: 6,
@@ -1810,7 +1809,11 @@ describe('conference router — D1 write path (#1881)', () => {
     }
     const save = (
       platformOperator: boolean,
-      over: { checkinCustomerId?: number; resave?: true } = { resave: true },
+      over: {
+        checkinCustomerId?: number
+        checkinEventId?: null
+        resave?: true
+      } = { resave: true },
     ) =>
       makeCaller({ isOrganizer: true, platformOperator }).updateTicketingIds({
         ...SHOWN,
@@ -1822,9 +1825,39 @@ describe('conference router — D1 write path (#1881)', () => {
       ticketingByConference[CONFERENCE_ID] = { checkinEventId: 77 }
     })
 
-    it('by an operator sends the event to D1 too', async () => {
-      await save(true)
-      expect(sentToD1()).toEqual(SHOWN)
+    // Provider and customer in the form can be older than what is stored.
+    it('by an operator writes only the event ID, and only to D1', async () => {
+      await expect(save(true)).resolves.toMatchObject({ success: true })
+      expect(sentToD1()).toEqual({ checkinEventId: 77 })
+      expect(commitMock).not.toHaveBeenCalled()
+      expect(revalidateTagMock).toHaveBeenCalledWith(
+        'sanity:conference-conf-1',
+        'default',
+      )
+    })
+
+    it('is refused for a form without an event ID, which would clear the one in D1', async () => {
+      ticketingByConference[CONFERENCE_ID] = {}
+      await expect(
+        save(true, { checkinEventId: null, resave: true }),
+      ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+      expect(apiCalls()).toEqual([])
+      expect(commitMock).not.toHaveBeenCalled()
+    })
+
+    it('is refused with d1_write off, where an ordinary save still works', async () => {
+      d1Write = false
+      await expect(save(true)).rejects.toMatchObject({
+        code: 'PRECONDITION_FAILED',
+        message: expect.stringContaining('Nothing was saved'),
+      })
+      expect(commitMock).not.toHaveBeenCalled()
+
+      await expect(save(true, { checkinCustomerId: 5 })).resolves.toMatchObject(
+        { success: true },
+      )
+      expect(lastSet).toEqual({ checkinCustomerId: 5, checkinEventId: 77 })
+      expect(apiCalls()).toEqual([])
     })
 
     it('by an operator who changed another field leaves the event in D1 alone', async () => {
@@ -1835,8 +1868,14 @@ describe('conference router — D1 write path (#1881)', () => {
       })
     })
 
-    it('by an organizer never sends the event: only an operator may rebind', async () => {
-      await save(false)
+    it('by an organizer is refused: only an operator may rebind', async () => {
+      await expect(save(false)).rejects.toMatchObject({ code: 'FORBIDDEN' })
+      expect(apiCalls()).toEqual([])
+      expect(commitMock).not.toHaveBeenCalled()
+    })
+
+    it('by an organizer in an ordinary save never sends the event', async () => {
+      await save(false, {})
       expect(sentToD1()).toEqual({
         ticketingProvider: null,
         checkinCustomerId: 6,

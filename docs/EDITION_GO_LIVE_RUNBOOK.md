@@ -120,8 +120,12 @@ The warning names one or more of: Checkin event ID, Tito account slug, Tito even
 1. Do not wait with the CFP. The mismatch does not affect it.
 2. The website uses the value in the old database for tickets. Open `/admin/settings` on the edition, find **Ticketing**, and check that it is right.
 3. Send the names from the warning to the operator.
-4. The operator opens **Ticketing** in `/admin/settings` on the edition, checks the values and clicks **Save** without changing anything. This writes all the values shown to the new database. It works only for a platform operator, and only when `d1_write` is on for the edition: with the flag off, the save changes nothing there.
-   If another ticketing field must change too, save that first. Then open the form again and save once more.
+4. The operator opens **Ticketing** in `/admin/settings` on the edition and checks the event IDs. The form shows the ones in the old database, so they can be the wrong ones, for example after a save that answered "Only partly saved".
+   - **The event IDs shown are right:** click **Save** without changing anything. This copies them to the new database and replaces the ones there. Nothing else in the form is saved.
+   - **They are wrong or old:** do not save the form unchanged, because that puts the old value back in the new database. Enter the right event ID and save. That writes both databases.
+
+   Only a platform operator can do this. The unchanged save is refused when the form has no event ID, and when `d1_write` is off for the edition. Then nothing is saved. A blank ID is never copied: to remove an ID that only the new database has, enter it, save, clear it and save again.
+
 5. Publish again. The warning is gone when the databases agree.
 
 ## 2. Take an edition down

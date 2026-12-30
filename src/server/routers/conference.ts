@@ -450,7 +450,8 @@ async function applyConferencePatch(
       return {
         success: true,
         updated: null,
-        warning: 'Saved, but the legacy copy did not update.',
+        warning:
+          'Only partly saved: the new database has your change, the old one does not, so the old value may still be shown. Save again to finish.',
       }
     }
     throw new TRPCError({
@@ -943,7 +944,7 @@ export const conferenceRouter = router({
           (current?.titoAccountSlug || null) ||
         (effective.titoEventSlug || null) !== (current?.titoEventSlug || null)
       const operator = await isPlatformOperator(ctx.session?.speaker)
-      if (bindingChanged && !operator) {
+      if ((bindingChanged || resave) && !operator) {
         throw new TRPCError({
           code: 'FORBIDDEN',
           message:
@@ -975,6 +976,29 @@ export const conferenceRouter = router({
           message: TICKETING_BINDING_ALREADY_CLAIMED,
         })
       }
+      // Saving the form unchanged has one purpose: to repair a D1 that differs
+      // from the event IDs it shows (#2332). The rest of the form can be older
+      // than D1 and Sanity, so nothing else is written, and Sanity not at all.
+      // A blank ID is left out: it must never clear an event only D1 knows.
+      if (resave) {
+        const shown = Object.fromEntries(
+          Object.entries(effective).filter(([, v]) => v),
+        )
+        if (Object.keys(shown).length === 0)
+          throw new TRPCError({
+            code: 'BAD_REQUEST',
+            message:
+              'Nothing was saved: the form has no event ID to copy to the new database.',
+          })
+        if (!(await writeMovedToD1(conferenceId, shown)))
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message:
+              'Nothing was saved: settings for this edition are not written to the new database yet, so a difference cannot be repaired here.',
+          })
+        revalidateTag(conferenceTag(conferenceId), 'default')
+        return { success: true, updated: null }
+      }
       // An ordinary save re-sends the binding: keep the unchanged keys out of
       // the D1 write, so it never counts as a rebind there (#2080), nor
       // replaces a newer D1 value nobody meant to touch.
@@ -983,12 +1007,7 @@ export const conferenceRouter = router({
       ).filter(
         (k) => k in input && (effective[k] || null) === (current?.[k] || null),
       )
-      // Saving the form unchanged has one purpose: to repair a D1 that differs
-      // from what it shows (#2332). That can rebind the event in D1, so it is
-      // the operator's, like any other change of the binding.
-      return applyConferencePatch(conferenceId, input, {
-        d1Omit: resave && operator ? [] : unchanged,
-      })
+      return applyConferencePatch(conferenceId, input, { d1Omit: unchanged })
     }),
 
   /**

@@ -488,6 +488,39 @@ export const TicketingFieldsetDark: Story = {
   parameters: { theme: 'dark', backgrounds: { default: 'dark' } },
 }
 
+/** Only the new database took the change: the form stays open to save again. */
+export const TicketingFieldsetPartlySaved: Story = {
+  ...TicketingFieldset,
+  parameters: {
+    msw: {
+      handlers: [
+        http.post('/api/trpc/conference.updateTicketingIds', () =>
+          HttpResponse.json({
+            result: {
+              data: {
+                success: true,
+                updated: null,
+                warning:
+                  'Only partly saved: the new database has your change, the old one does not, so the old value may still be shown. Save again to finish.',
+              },
+            },
+          }),
+        ),
+      ],
+    },
+  },
+  play: async () => {
+    const event = await screen.findByLabelText(/Checkin Event ID/)
+    await userEvent.clear(event)
+    await userEvent.type(event, '888888')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Only partly saved',
+    )
+    await expect(event).toHaveValue('888888')
+  },
+}
+
 /** The same fieldset for an organizer, who cannot change the event IDs. */
 export const TicketingFieldsetReadOnly: Story = {
   args: {
