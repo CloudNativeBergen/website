@@ -710,6 +710,8 @@ beforeAll(async () => {
       },
       // cfp's CFP dates: none, so the CFP reads as closed.
       CONFERENCE: { cfpWindow: async () => null },
+      // tenant-directory's: clearing the override asks (#2325).
+      EDITIONS: { isPublished: async () => true },
       SANITY_PROJECT_ID: 'p',
       SANITY_DATASET: 'd',
       SANITY_API_TOKEN_READ: 't',

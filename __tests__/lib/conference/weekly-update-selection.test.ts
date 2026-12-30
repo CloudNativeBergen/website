@@ -324,7 +324,8 @@ describe('getConferencesForWeeklyUpdate — drafts (#2332)', () => {
     expect(await selected(edition('c-live', 'acme.example.com'))).toEqual([
       'c-live',
     ])
-    expect(asked).toEqual([])
+    // Asked for proof that it is not a draft, never for proof that it is.
+    expect(asked).toEqual(['acme.example.com'])
     expect(warnSpy).toHaveBeenCalledWith(
       expect.stringMatching(/cannot tell whether .*c-live/),
     )

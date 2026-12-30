@@ -65,6 +65,7 @@ const prepareEdition: EditionsRpc['prepareEdition'] = async () => ({
 })
 const setPublished: EditionsRpc['setPublished'] = async () => {}
 const requirePublishPlan: EditionsRpc['requirePublishPlan'] = async () => {}
+const isPublished: EditionsRpc['isPublished'] = async () => true
 const unpublishRow: EditionsRpc['unpublish'] = async () => {}
 const bindingMismatch: EditionsRpc['bindingMismatch'] = async () => [
   'checkinEventId',
@@ -75,6 +76,7 @@ const editionsRpc = {
   prepareEdition: vi.fn(prepareEdition),
   setPublished: vi.fn(setPublished),
   requirePublishPlan: vi.fn(requirePublishPlan),
+  isPublished: vi.fn(isPublished),
   unpublish: vi.fn(unpublishRow),
   bindingMismatch: vi.fn(bindingMismatch),
 }
@@ -490,6 +492,7 @@ beforeEach(() => {
   editionsRpc.requirePublishPlan
     .mockReset()
     .mockImplementation(requirePublishPlan)
+  editionsRpc.isPublished.mockReset().mockImplementation(isPublished)
   editionsRpc.unpublish.mockReset().mockImplementation(unpublishRow)
   editionsRpc.bindingMismatch.mockReset().mockImplementation(bindingMismatch)
 })
@@ -921,6 +924,30 @@ describe('provisioning', () => {
       'not-a-jwt',
     )
     expect(status).toBe(403)
+  })
+
+  it('never repoints the alias to a draft, whose hosts answer nobody (#2325)', async () => {
+    const org = await provision()
+    const holder = () =>
+      sqlite
+        .prepare("SELECT * FROM domains WHERE hostname = 'acme.konf.run'")
+        .get()
+    const before = holder()
+    sqlite
+      .prepare(
+        "INSERT INTO conferences (id, org_id, slug, name, lifecycle) VALUES ('c2', ?, '2027', 'Conf 2027', 'draft')",
+      )
+      .run(org.id)
+    const { body } = await gql(
+      `mutation { repointAlias(conferenceId: "c2") { id } }`,
+      {},
+      operator,
+    )
+    expect(body.errors[0].extensions).toMatchObject({
+      code: 'BAD_USER_INPUT',
+      reason: 'EDITION_IS_DRAFT',
+    })
+    expect(holder()).toEqual(before)
   })
 
   it('repoints the latest-edition alias', async () => {
@@ -1960,6 +1987,63 @@ describe('going live moves the short address (#2119)', () => {
       expect(lifecycle(NEXT)).toBe('cancelled')
       expect(alias()).toEqual([first, first])
       expect(site.operators).toEqual([])
+    })
+
+    // As they arrive over RPC: a plain Error with extensions.
+    const noRow = () =>
+      Object.assign(new Error('no settings; ask a platform operator'), {
+        extensions: {
+          code: 'BAD_USER_INPUT',
+          reason: 'EDITION_NOT_REGISTERED',
+        },
+      })
+
+    it.each([
+      ['cancelled', null],
+      ['archived', 'live'],
+      ['live', 'live'],
+    ])(
+      'an edition without a row that is %s, set to %s, is refused before any write (#2325)',
+      async (from, to) => {
+        sqlite
+          .prepare('UPDATE conferences SET lifecycle = ? WHERE id = ?')
+          .run(from, NEXT)
+        site.operators.length = 0
+        editionsRpc.requirePublishPlan.mockRejectedValue(noRow())
+        const { body } = await set(NEXT, to)
+        expect(body.errors[0]).toMatchObject({
+          message: 'no settings; ask a platform operator',
+          extensions: { reason: 'EDITION_NOT_REGISTERED' },
+        })
+        expect(lifecycle(NEXT)).toBe(from)
+        expect(alias()).toEqual([first, first])
+        expect(site.operators).toEqual([])
+        expect(editionsRpc.setPublished).not.toHaveBeenCalled()
+      },
+    )
+
+    it('clearing the override says so when a live edition is not published (#2325)', async () => {
+      editionsRpc.isPublished.mockResolvedValueOnce(false)
+      const { body } = await set(first, null)
+      expect(body.errors[0]).toMatchObject({
+        message: expect.stringContaining('set it to live to publish it'),
+        extensions: { reason: 'EDITION_NOT_PUBLISHED' },
+      })
+      expect(lifecycle(first)).toBe('live')
+      expect(editionsRpc.isPublished).toHaveBeenCalledWith(
+        'organization.acme',
+        first,
+      )
+      expect(editionsRpc.setPublished).not.toHaveBeenCalled()
+    })
+
+    it('clearing the override still does nothing on a published edition or a draft', async () => {
+      expect((await set(first, null)).body.errors).toBeUndefined()
+      editionsRpc.isPublished.mockClear()
+      expect((await set(NEXT, null)).body.errors).toBeUndefined()
+      expect(lifecycle(NEXT)).toBe('draft')
+      expect(editionsRpc.isPublished).not.toHaveBeenCalled()
+      expect(editionsRpc.setPublished).not.toHaveBeenCalled()
     })
 
     it("answers the same for another org's id as for no such id", async () => {

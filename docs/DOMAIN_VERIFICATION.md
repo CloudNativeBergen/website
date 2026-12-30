@@ -176,7 +176,7 @@ tenant-directory through `POST /api/provisioning/service/alias`:
   edition and nothing else (a second provisioning under the same slug is refused
   by `isOrgSlugTaken`), so the short address is always claimed fresh there.
 - **`repointAlias` is an operator repair for D1 only.** It does not change what
-  the site serves.
+  the site serves, and it refuses a draft edition, whose hosts do not resolve.
 
 ### An edition's canonical host
 

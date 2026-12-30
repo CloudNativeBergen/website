@@ -664,43 +664,54 @@ const MAX_WEEKLY_UPDATE_CONFERENCES = 50
  * null for a draft, as for a host it does not know. `memberAuthority` tells the
  * two apart: it names the organization of a registered host, hidden or not.
  *
- * Only platform hosts are asked. The platform registers them as verified, while
- * an unverified custom domain is hidden on a live edition too. One host that
- * answers a lifecycle is proof that the edition is not a draft. An edition of a
- * suspended organization is hidden the same way and reads as a draft.
+ * Only platform hosts can say `draft`. The platform registers them as verified,
+ * while an unverified custom domain is hidden on a live edition too. One host
+ * that answers a lifecycle is proof that the edition is not a draft; the custom
+ * domains are asked for that proof when the platform hosts leave it open. An
+ * edition of a suspended organization is hidden the same way and reads as a
+ * draft.
  */
-async function readDraftState(
+export async function readDraftState(
   conference: Conference,
 ): Promise<'draft' | 'not-draft' | 'unknown'> {
   const orgId = conference.organization?._ref
-  const hosts = (conference.domains ?? [])
-    .map(normalizeDomain)
-    .filter((host) => isPlatformZoneHost(host))
-  if (!orgId || hosts.length === 0) return 'unknown'
+  if (!orgId) return 'unknown'
+  const hosts = (conference.domains ?? []).map(normalizeDomain)
+  const ask = (host: string) => readHostDraftState(host, orgId)
 
   const states = await Promise.all(
-    hosts.map(async (host) => {
-      try {
-        const data = await readKonfApi<{
-          conferenceLifecycle?: string | null
-          memberAuthority?: { orgId: string } | null
-        }>(host, '{ conferenceLifecycle memberAuthority { orgId } }')
-        if (data.conferenceLifecycle) return 'not-draft'
-        return data.conferenceLifecycle === null &&
-          data.memberAuthority?.orgId === orgId
-          ? 'draft'
-          : 'unknown'
-      } catch (error) {
-        console.warn(
-          `[weekly-update] lifecycle read failed for ${host}:`,
-          (error as Error).message,
-        )
-        return 'unknown'
-      }
-    }),
+    hosts.filter((h) => isPlatformZoneHost(h)).map(ask),
   )
   if (states.includes('not-draft')) return 'not-draft'
-  return states.includes('unknown') ? 'unknown' : 'draft'
+  if (states.includes('draft'))
+    return states.includes('unknown') ? 'unknown' : 'draft'
+  const custom = await Promise.all(
+    hosts.filter((h) => !isPlatformZoneHost(h) && !h.includes('*')).map(ask),
+  )
+  return custom.includes('not-draft') ? 'not-draft' : 'unknown'
+}
+
+async function readHostDraftState(
+  host: string,
+  orgId: string,
+): Promise<'draft' | 'not-draft' | 'unknown'> {
+  try {
+    const data = await readKonfApi<{
+      conferenceLifecycle?: string | null
+      memberAuthority?: { orgId: string } | null
+    }>(host, '{ conferenceLifecycle memberAuthority { orgId } }')
+    if (data.conferenceLifecycle) return 'not-draft'
+    return data.conferenceLifecycle === null &&
+      data.memberAuthority?.orgId === orgId
+      ? 'draft'
+      : 'unknown'
+  } catch (error) {
+    console.warn(
+      `[draft-state] lifecycle read failed for ${host}:`,
+      (error as Error).message,
+    )
+    return 'unknown'
+  }
 }
 
 /**

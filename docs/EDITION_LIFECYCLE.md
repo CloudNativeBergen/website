@@ -36,7 +36,7 @@ reopen  │             │            ▼
 ```
 
 - **States:**
-  - `draft`: In preparation. The edition's own host does not resolve in the API, for signed-in org members either (#2308). The website reads this state only to skip drafts in the weekly Slack update (#2332); an edition without a directory row still gets one. A new organization's first edition is registered as a draft and cannot be taken live yet ([#2325](https://github.com/CloudNativeBergen/website/issues/2325), item 9), so it gets no weekly update, even when its visibility is public. Anyone with the `<org>-<year>` address can open the pages, but they are `unlisted` (noindex, no sitemap). Registration closed; CFP closed until its dates are set.
+  - `draft`: In preparation. The edition's own host does not resolve in the API, for signed-in org members either (#2308). The website reads this state in two places: to skip drafts in the weekly Slack update (#2332), where an edition without a directory row still gets one, and to refuse the workshop reminder (#2325). The reminder mails attendees, so it is refused when the state cannot be read too, and for an edition without a directory row. A new organization's first edition is registered as a draft and cannot be taken live yet ([#2325](https://github.com/CloudNativeBergen/website/issues/2325), item 9), so it gets no weekly update, even when its visibility is public. Anyone with the `<org>-<year>` address can open the pages, but they are `unlisted` (noindex, no sitemap). Registration closed; CFP closed until its dates are set.
   - `live`: Active edition. Publicly routed. Exactly one edition holds the bare `<org>.konf.run` alias unless extra concurrent live editions are licensed.
   - `archived`: Ended edition. Permanent historical record at `<org>-<year>.konf.run` and `<year>.<customDomain>`. Admin is read-only; programme and content frozen. That is the design: today Archive changes only the status, and `/admin` stays editable. Stores `archived_by` and `archived_at`.
   - `cancelled`: Explicit abort before or during event. Public homepage shows cancellation notice.
@@ -60,7 +60,7 @@ An edition can be in Sanity without a row in D1, for example when the wizard mad
 To take it live:
 
 1. Check in `/admin/settings` that its Visibility is "Unlisted", and keep it so until step 3 is done. Step 2 inserts the row as published, and the public API lists a published edition with public visibility on the organization's other hosts, also while the directory says `draft`.
-2. Give it a row in the conference D1. `setConferenceLifecycle` fails without one.
+2. Give it a row in the conference D1. `setConferenceLifecycle` refuses to take it live without one, with `EDITION_NOT_REGISTERED`, and changes nothing.
    - Generate the SQL: `fnox exec -- pnpm backfill:conference -- --only settings-phase3 --out tmp/backfill`. This inserts new rows with every column.
    - The file has one `INSERT` for every edition of every organization, and `--only settings-phase3` still overwrites the ticketing and workshop settings of the ones that have a row. Keep only the statement for this edition.
    - Never use `--all-columns`. It overwrites every setting of the existing rows with old Sanity values.
@@ -88,27 +88,31 @@ A stop before step 3 leaves the edition a draft, but the site may already have m
 
 The answer's `bindingMismatch` names the ticketing settings that differ between Sanity and D1. They are never copied and never stop the go-live. Show them to whoever published. Null means they could not be compared.
 
-Reopening a cancelled or archived edition skips step 1. The plan is checked before the first write, on the ticketing settings in both D1 and Sanity. Step 4 checks it again. `PLAN_REQUIRED` on an edition that is already live can mean that it is live but not published; if it was published before, it still is. Upgrade the plan and go live again.
+Reopening a cancelled or archived edition skips step 1, and so does a repeat on a live one. Before the first write, the edition must have a row in the conference D1, and the plan is checked on the ticketing settings in Sanity. Step 4 checks the plan again, on the settings in both D1 and Sanity. `PLAN_REQUIRED` on an edition that is already live can mean that it is live but not published; if it was published before, it still is. Upgrade the plan and go live again.
 
 **Setting `draft` again** takes the conference row down first and changes the lifecycle second. The edition then disappears from the public API. If either step fails the answer is `DRAFT_INCOMPLETE`: the change is not finished, and the edition may or may not be public. Set `draft` again to finish, or go live to publish it. If setting `draft` again is refused, set `live`. `draft` on an edition that is already a draft takes the row down again. Do not set `draft` and `live` on the same edition at the same time. If that happens, repeat the one you want.
 
-**There is no supported undo.** `repointAlias` changes D1 only, so moving the short address back also needs a manual edit in Sanity. What an operator can do is in [the runbook](EDITION_GO_LIVE_RUNBOOK.md#2-take-an-edition-down).
+**Clearing the override** (`status: null`) never finishes a stopped change. On a live edition whose settings are not published it is refused with `EDITION_NOT_PUBLISHED`: set `live` to publish the edition, or `draft` if it should not be public. It cannot see a failed step 5, so follow `GO_LIVE_INCOMPLETE` and go live again. Clearing the override in `/admin` still publishes the edition for an organization with `d1_write`, because that save writes the settings too.
+
+**There is no supported undo.** `repointAlias` refuses a draft and changes D1 only, so moving the short address back also needs a manual edit in Sanity. What an operator can do is in [the runbook](EDITION_GO_LIVE_RUNBOOK.md#2-take-an-edition-down).
 
 To roll back the Workers, follow the order in [api/README.md](../api/README.md#rolling-back).
 
 Refusals are `BAD_USER_INPUT` with a `reason`:
 
-| Reason                      | When                                                                                                                              |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `API_READ_WITHOUT_D1_WRITE` | A draft with `api_read` on and `d1_write` off goes live, or is cancelled or archived. Later saves would not reach the public API. |
-| `LAST_ADDRESS`              | The short address is the only address of the edition that has it.                                                                 |
-| `EDITION_CHANGED`           | The edition, its flags or the short address changed during the call. Try again.                                                   |
-| `GO_LIVE_INCOMPLETE`        | The edition is live, but publishing the row or refreshing the site failed. Go live again.                                         |
-| `DRAFT_INCOMPLETE`          | The change to `draft` did not finish. Set `draft` again, or go live. If `draft` is refused, set `live`.                           |
-| `D1_WRITE_ON`               | `draft` on an edition with `d1_write` on.                                                                                         |
-| `HOLDS_SHORT_ADDRESS`       | `draft` on the edition that holds the short address.                                                                              |
-| `ONLY_LIVE_EDITION`         | `draft` on the organization's only live edition.                                                                                  |
-| `EDITION_IS_DRAFT`          | An operator calls `updateConference` on a draft. Going live would replace the edit with Sanity's value.                           |
+| Reason                      | When                                                                                                                                                                     |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `API_READ_WITHOUT_D1_WRITE` | A draft with `api_read` on and `d1_write` off goes live, or is cancelled or archived. Later saves would not reach the public API.                                        |
+| `LAST_ADDRESS`              | The short address is the only address of the edition that has it.                                                                                                        |
+| `EDITION_CHANGED`           | The edition, its flags or the short address changed during the call. Try again.                                                                                          |
+| `GO_LIVE_INCOMPLETE`        | The edition is live, but publishing the row or refreshing the site failed. Go live again.                                                                                |
+| `DRAFT_INCOMPLETE`          | The change to `draft` did not finish. Set `draft` again, or go live. If `draft` is refused, set `live`.                                                                  |
+| `D1_WRITE_ON`               | `draft` on an edition with `d1_write` on.                                                                                                                                |
+| `HOLDS_SHORT_ADDRESS`       | `draft` on the edition that holds the short address.                                                                                                                     |
+| `ONLY_LIVE_EDITION`         | `draft` on the organization's only live edition.                                                                                                                         |
+| `EDITION_IS_DRAFT`          | An operator calls `updateConference` on a draft: going live would replace the edit with Sanity's value. Also the workshop reminder's lock and `repointAlias` on a draft. |
+| `EDITION_NOT_REGISTERED`    | The edition has no row in the conference D1, so it cannot be published. Nothing was changed. Add the row first, see "An edition D1 does not know".                       |
+| `EDITION_NOT_PUBLISHED`     | `null` on a live edition whose settings are not published. Set `live` or `draft`.                                                                                        |
 
 A draft that is set to `cancelled` or `archived` has its settings copied first too, because D1 holds them from then on.
 

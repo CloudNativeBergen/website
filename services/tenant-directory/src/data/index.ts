@@ -105,12 +105,14 @@ export interface DataEnv extends CloudflareEnv {
       lifecycle: string,
       plan: unknown,
     ): Promise<{ bindingMismatch: string[] }>
-    /** Reopening: refuses a plan that cannot publish the edition. */
+    /** Going live, not from draft: refuses a missing row or a plan too low. */
     requirePublishPlan(
       orgId: string,
       conferenceId: string,
       plan: unknown,
     ): Promise<void>
+    /** Whether the row is published; refuses an edition without one. */
+    isPublished(orgId: string, conferenceId: string): Promise<boolean>
     /** Becoming a draft again. Idempotent, also without a row. */
     unpublish(orgId: string, conferenceId: string): Promise<void>
     /** Going live, once the lifecycle here is `live`. */
@@ -208,6 +210,8 @@ type Reason =
   | 'D1_WRITE_ON'
   | 'API_READ_WITHOUT_D1_WRITE'
   | 'EDITION_CHANGED'
+  | 'EDITION_IS_DRAFT'
+  | 'EDITION_NOT_PUBLISHED'
   | 'GO_LIVE_INCOMPLETE'
   | 'DRAFT_INCOMPLETE'
 const refuse = (reason: Reason, message: string, field?: string) =>
@@ -795,8 +799,19 @@ export function createData(
       const next =
         status ??
         (['draft', 'live'].includes(conf.lifecycle) ? conf.lifecycle : 'live')
-      if (next === conf.lifecycle && status !== 'live' && status !== 'draft')
+      if (next === conf.lifecycle && status !== 'live' && status !== 'draft') {
+        // Clearing the override does nothing on a live edition, so it must not
+        // answer that all is well after an interrupted change (#2325).
+        if (
+          next === 'live' &&
+          !(await editions(env.EDITIONS.isPublished(orgId, id)))
+        )
+          throw refuse(
+            'EDITION_NOT_PUBLISHED',
+            'the edition is live, but its settings are not published; set it to live to publish it, or to draft if it should not be public',
+          )
         return conf
+      }
 
       // Every write below holds only while what was checked here still does.
       const unchanged = and(
@@ -886,7 +901,7 @@ export function createData(
 
       // Before any write: without the site, going live cannot be finished.
       const site = siteUrl()
-      if (!wasDraft && conf.lifecycle !== 'live')
+      if (!wasDraft)
         await editions(env.EDITIONS.requirePublishPlan(orgId, id, plan))
       const prepared = wasDraft
         ? await editions(
@@ -1866,6 +1881,12 @@ export function createData(
     async repointAlias(conferenceId: string) {
       const conf = await conference(conferenceId)
       if (!conf) throw fail('NOT_FOUND', 'conference not found')
+      // A draft's hosts answer nobody, so the public address would go dark.
+      if (conf.lifecycle === 'draft')
+        throw refuse(
+          'EDITION_IS_DRAFT',
+          'this edition is a draft; take it live to give it the short address',
+        )
       await db
         .update(domains)
         // Also stamps aliases written before #2207 phase 3.

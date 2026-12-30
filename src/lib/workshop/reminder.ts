@@ -13,6 +13,9 @@
  *   rule. A holder who is only on a waitlist has signed up, and is not in it.
  *   Someone can sign up between the press and the read, so the email never
  *   says the recipient has no seat.
+ * - NEVER FOR A DRAFT EDITION, AND NOT WHEN THE DIRECTORY CANNOT SAY (#2325):
+ *   a draft must cause nothing outside. Asked first, before the hour or any
+ *   ticket is touched.
  * - NO LINK, NO REMINDER. No ticket is read and nothing is sent while
  *   `workshopPortalUrl` has no link: the email exists to send people there.
  * - NOT AFTER REGISTRATION HAS CLOSED: the email would only say so. Checked
@@ -49,6 +52,7 @@ import { groq } from 'next-sanity'
 import { readTicketHolders } from './holders'
 import { workshopRegistrationWindow } from './registration-window'
 import { workshopMainHost, workshopPortalUrl } from './sign-in'
+import { readDraftState } from '@/lib/conference/sanity'
 import { mergeKonfApiConference, rolloutFlags } from '@/lib/conference/konf-api'
 import {
   recordReminderViaApi,
@@ -80,6 +84,9 @@ export type ReminderOutcome =
    * may not have been delivered.
    */
   | { kind: 'sent'; sent: number; failed: number; unconfirmed: number }
+  | { kind: 'draft' }
+  /** Nobody could say whether the edition is a draft. */
+  | { kind: 'draft-unknown' }
   | { kind: 'email-unavailable' }
   | { kind: 'portal-unavailable' }
   | { kind: 'registration-closed' }
@@ -253,6 +260,10 @@ export async function sendWorkshopReminder(
   { note }: { note?: string },
   now: number = Date.now(),
 ): Promise<ReminderOutcome> {
+  const state = await readDraftState(conference)
+  if (state === 'draft') return { kind: 'draft' }
+  if (state === 'unknown') return { kind: 'draft-unknown' }
+
   const host = workshopMainHost(conference)
   if (host && (await rolloutFlags(host, conference)).apiRead) {
     conference = (await mergeKonfApiConference(
