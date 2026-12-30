@@ -227,7 +227,8 @@ export function parseOrgRoles(raw: string | null): Set<'owner' | 'admin' | 'memb
 - **`site:server` is a lane marker, not a role.** `can()` grants it exactly two machine
   capabilities: the reminder lock (C4) and the ticket-setup read (C5). It does **not** get
   `conference.read_draft`; drafts follow the user token the site forwards. Its C3 arm goes
-  in phase 2b.
+  in phase 2b. The organizer proposal reads (#2079) require the scope beside the role:
+  there it only narrows a role and never grants one (§4).
 - **Tests.** The `can()` test table is generated from the §4 matrix as a fixture (one file
   both the doc table and the test read), plus negative tests: unknown role strings,
   `"Admin"`, `"member,admin"`, an expired row, a role row for another conference, an
@@ -375,6 +376,20 @@ conference offers it; the stored one may stay after the conference drops it. On 
 accepted or confirmed talk it changes only the title and the abstract, and only until the
 program is published (decision 9 in §9). A client may still send the whole form: a field
 that equals the stored value is ignored, any other change refuses the whole edit.
+
+Organizer proposal reads (`proposal.read`, `proposal.read_reviews`, #2079): the cfp queries
+`proposals` (the envelope's conference, without drafts, review averages only) and `proposal`
+(any conference of the envelope's organization, with its reviews, so it needs both actions).
+Both ask for more than the matrix row: the `site:server` scope, a signed-in user, and `owner`
+or `admin` in the envelope's own org role. The scope only narrows a role here and never
+grants one. The reason is that organizer roles still come from the site's own organizer list
+(#2101), which the site checks on every request before it asks the API. Drop the scope
+requirement when identity is the source for every organization. The user must also have
+exactly one linked speaker profile, because the answer says which proposals they have
+reviewed. Everything is checked before the first Sanity read of a proposal, and a refusal is
+always FORBIDDEN. For an allowed caller, a proposal of another organization answers NOT_FOUND
+exactly like a missing one. Review averages of a speaker's talk in another organization are
+null. The matrix allows operators, but both queries are not yet open to operators.
 
 Domains (`domain.manage`, #2207): the tenant-directory `domains` query and the
 `claimDomain`, `recheckDomain` and `removeDomain` mutations, on the tenant lane for the

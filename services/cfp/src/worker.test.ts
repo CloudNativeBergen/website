@@ -244,18 +244,28 @@ describe('cfp subgraph', () => {
       'cfp',
       'myProposal',
       'myProposals',
+      'proposal',
+      'proposals',
     ])
-    // Every object type but MyProposal, the speaker's own data, whose list
-    // mine.test.ts pins.
-    for (const t of Object.values(schema.getTypeMap()))
-      if (
-        t instanceof GraphQLObjectType &&
-        !t.name.startsWith('_') &&
-        t.name !== 'MyProposal'
-      )
-        for (const f of Object.keys(t.getFields()))
-          expect(f).not.toMatch(
-            /email|phone|bio|status|review|score|note|outline|feedback|private|draft|address|slack|travel/i,
-          )
+    // Every public object type. Not the speaker's own data (mine.test.ts) nor
+    // the organizer reads (organizer.test.ts), whose lists are pinned there, nor
+    // the operator-only counts.
+    // By constructor name: the schema is built by another copy of graphql, so
+    // instanceof is false for every type.
+    const open = Object.values(schema.getTypeMap()).filter(
+      (t): t is GraphQLObjectType =>
+        t.constructor.name === 'GraphQLObjectType' &&
+        !/^(_|MyProposal|CoSpeakerInvitation$|Organizer|ReviewStats$|ProposalCounts$|ProposalStatusCount$|Query$|Mutation$)/.test(
+          t.name,
+        ),
+    )
+    expect(open.map((t) => t.name)).toEqual(
+      expect.arrayContaining(['CallForPapers', 'CfpSpeakerRef', 'CfpTalk']),
+    )
+    for (const t of open)
+      for (const f of Object.keys(t.getFields()))
+        expect(f, t.name).not.toMatch(
+          /email|phone|bio|status|review|score|note|outline|feedback|private|draft|address|slack|travel/i,
+        )
   })
 })

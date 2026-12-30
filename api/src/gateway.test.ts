@@ -433,6 +433,50 @@ describe('gateway', () => {
     expect(envelopes).toEqual([])
   })
 
+  // #2079: @listSize is a static estimate, so the row count does not matter.
+  describe('query cost of the organizer reads', () => {
+    const STATS = 'reviewStats { count content relevance speaker total }'
+    const TALK = `{ id title status createdAt topics { id title description color } conferenceId ${STATS} }`
+    const BASE = `id title status createdAt format level language audiences description outline
+      topics { id title description color }
+      coSpeakerInvitations { id invitedEmail invitedName status expiresAt createdAt respondedAt declineReason lastRemindedAt }
+      attachments { key kind attachmentType title description filename url uploadedAt }
+      ${STATS} reviewedByMe`
+    const SPEAKER = 'id name email image flags hasPreviousAcceptedTalk'
+    const LIST = `proposals { ${BASE} speakers { ${SPEAKER} } }`
+    const DETAIL = `proposal(id: "t") { ${BASE} updatedAt conferenceId withdrawnReason
+      speakers { ${SPEAKER} title bio links submittedTalks ${TALK} previousAcceptedTalks ${TALK} }
+      reviews { id createdAt updatedAt comment content relevance speaker reviewer { id name image } } }`
+    const ask = async (query: string) => {
+      const { env } = makeEnv()
+      const fetch = vi.fn(async () =>
+        Response.json({
+          errors: [{ message: 'x', extensions: { code: 'NOT_FOUND' } }],
+        }),
+      )
+      const res = await gateway.fetch(
+        post({ query }),
+        Object.assign(env, { CFP: { fetch } }),
+      )
+      return { body: await res.text(), fetch }
+    }
+
+    it.each([
+      ['proposals', `{ ${LIST} }`],
+      ['proposal', `{ ${DETAIL} }`],
+    ])('runs %s with every field', async (_, query) => {
+      const { body, fetch } = await ask(query)
+      expect(fetch, body).toHaveBeenCalledTimes(1)
+      expect(body).toContain('NOT_FOUND')
+    })
+
+    it('refuses the whole list twice in one request', async () => {
+      const { body, fetch } = await ask(`{ a: ${LIST} b: ${LIST} }`)
+      expect(fetch).not.toHaveBeenCalled()
+      expect(body).toMatch(/cost/i)
+    })
+  })
+
   it('rejects 300 aliased __schema fields', async () => {
     const { env } = makeEnv()
     const aliases = Array.from(

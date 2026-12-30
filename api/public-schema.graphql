@@ -558,6 +558,134 @@ type OperatorConferenceStats {
   ticketsSold: Int
 }
 
+"""A proposal in the organizer list: review averages, never a review."""
+type OrganizerProposal {
+  attachments: [MyProposalAttachment!]!
+  audiences: [String!]!
+  coSpeakerInvitations: [CoSpeakerInvitation!]!
+  createdAt: String!
+
+  """The Portable Text blocks as stored."""
+  description: JSON
+  format: String
+  id: ID!
+  language: String
+  level: String
+  outline: String
+  reviewStats: ReviewStats!
+
+  """
+  Whether the caller has a review here. False once it is deleted after the retention period.
+  """
+  reviewedByMe: Boolean!
+  speakers: [OrganizerProposalSpeaker!]!
+
+  """As stored, also a value this API does not list."""
+  status: String
+  title: String
+  topics: [CfpTopic!]!
+}
+
+"""One proposal with its reviews, for organizers."""
+type OrganizerProposalDetail {
+  attachments: [MyProposalAttachment!]!
+  audiences: [String!]!
+  coSpeakerInvitations: [CoSpeakerInvitation!]!
+  conferenceId: ID!
+  createdAt: String!
+
+  """The Portable Text blocks as stored."""
+  description: JSON
+  format: String
+  id: ID!
+  language: String
+  level: String
+  outline: String
+  reviewStats: ReviewStats!
+
+  """
+  Whether the caller has a review here. False once it is deleted after the retention period.
+  """
+  reviewedByMe: Boolean!
+
+  """Newest first."""
+  reviews: [OrganizerProposalReview!]!
+  speakers: [OrganizerProposalSpeakerDetail!]!
+
+  """As stored, also a value this API does not list."""
+  status: String
+  title: String
+  topics: [CfpTopic!]!
+  updatedAt: String!
+  withdrawnReason: String
+}
+
+type OrganizerProposalReview {
+  comment: String
+  content: Float
+  createdAt: String!
+  id: ID!
+  relevance: Float
+  reviewer: OrganizerProposalReviewer
+  speaker: Float
+  updatedAt: String!
+}
+
+type OrganizerProposalReviewer {
+  id: ID!
+  image: String
+  name: String
+}
+
+type OrganizerProposalSpeaker {
+  email: String
+
+  """Organizer flags, as stored."""
+  flags: [String!]!
+
+  """Accepted or confirmed at another conference."""
+  hasPreviousAcceptedTalk: Boolean!
+  id: ID!
+  image: String
+  name: String
+}
+
+type OrganizerProposalSpeakerDetail {
+  bio: String
+  email: String
+
+  """Organizer flags, as stored."""
+  flags: [String!]!
+
+  """Accepted or confirmed at another conference."""
+  hasPreviousAcceptedTalk: Boolean!
+  id: ID!
+  image: String
+  links: [String!]!
+  name: String
+
+  """Accepted or confirmed at other conferences."""
+  previousAcceptedTalks: [OrganizerSpeakerTalk!]!
+
+  """Their other proposals to the talk's conference."""
+  submittedTalks: [OrganizerSpeakerTalk!]!
+  title: String
+}
+
+"""Another talk by one of the proposal's speakers."""
+type OrganizerSpeakerTalk {
+  """Title and dates: `conferenceEditions`."""
+  conferenceId: ID
+  createdAt: String!
+  id: ID!
+
+  """Null for another organization's talk."""
+  reviewStats: ReviewStats
+  status: String
+  title: String
+  topics: [CfpTopic!]!
+}
+
 """Every proposal of the conference, draft and deleted included."""
 type ProposalCounts {
   """Sorted by status; a status with no proposals is absent."""
@@ -583,6 +711,16 @@ type Query {
   The session user's proposals in the request's conference, including those they are a co-speaker on and deleted ones (as the site lists them), newest update first. For another conference, ask that conference's host.
   """
   myProposals: [MyProposal!]
+
+  """
+  One proposal of the request's organization, in any of its conferences, for the same callers as proposals. NOT_FOUND for anything else, existing or not.
+  """
+  proposal(id: ID!): OrganizerProposalDetail!
+
+  """
+  Every proposal of the request's conference except drafts, newest first. For the site acting for a signed-in owner or admin of the organization; anyone else gets FORBIDDEN. More than 500 is an error, never a shorter list.
+  """
+  proposals: [OrganizerProposal!]!
 
   """
   The request's Conference. Null when the request has none, or it is unpublished and the caller is not an org member.
@@ -721,6 +859,19 @@ type Query {
   Whether identity, not Sanity, owns the org's roles (#2101): true or false. Public, for development and preview sites, whose hosts the directory does not hold. Null when the org is unknown or the gateway is not production; treat null and any error as unknown, never as false.
   """
   identityRoleSource(orgId: ID!): Boolean
+}
+
+"""
+Averages rounded to three decimals, 0 without reviews. Reviews deleted after the retention period still count.
+"""
+type ReviewStats {
+  content: Float!
+  count: Int!
+  relevance: Float!
+  speaker: Float!
+
+  """Average of the three categories summed."""
+  total: Float!
 }
 
 type ConferenceEdition {

@@ -213,8 +213,8 @@ export const SPEAKERS_BY_KEYS = `*[_type == "speaker" && !(_id in path("drafts.*
       _id, email, providers, knownEmails, "granted": ticketEmailGrants[].email
     }`
 
-type Row = Record<string, unknown>
-const strs = (v: unknown) =>
+export type Row = Record<string, unknown>
+export const strs = (v: unknown) =>
   Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
 const lower = (v: unknown) => strs(v).map((e) => e.trim().toLowerCase())
 
@@ -357,7 +357,7 @@ const checkLength = (text: string | null) => {
   if ((text?.length ?? 0) > MAX_TEXT)
     no('BAD_USER_INPUT', 'Description is too long')
 }
-const isObj = (v: unknown): v is Row =>
+export const isObj = (v: unknown): v is Row =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 const keyOf = (v: unknown) =>
   typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v) ? v : key()
@@ -512,7 +512,7 @@ function mergeAbstract(input: ProposalFields, cur: StoredText) {
 // src/lib/speaker/image-groq.ts SPEAKER_IMAGE_URL, and from
 // src/lib/proposal/data/sanity.ts COSPEAKER_INVITATIONS_PROJECTION and
 // SCHEDULE_INFO_PROJECTION.
-const SPEAKER_IMAGE_URL = `coalesce(
+export const SPEAKER_IMAGE_URL = `coalesce(
   image.asset->url + select(
     defined(image.crop) || defined(image.hotspot) =>
       "?rect=" + string(round(coalesce(image.crop.left, 0) * image.asset->metadata.dimensions.width))
@@ -565,7 +565,7 @@ export const CONFERENCE_CFP = `*[_type == "conference" && _id == $conferenceId &
 
 const ref = (id: string) => ({ _type: 'reference', _ref: id, _key: key() })
 
-const s = (v: unknown) => (typeof v === 'string' && v.trim()) || null
+export const s = (v: unknown) => (typeof v === 'string' && v.trim()) || null
 interface Stored extends MyProposal {
   rev: string
   /** The stored status is `draft` or missing; `status` also shows an unknown one as draft. */
@@ -574,7 +574,7 @@ interface Stored extends MyProposal {
   storedBlocks: Blocks
 }
 type StoredText = Pick<Stored, 'description' | 'storedBlocks'>
-const rows = (v: unknown) =>
+export const rows = (v: unknown) =>
   (Array.isArray(v) ? (v as Row[]) : []).filter(isObj)
 /** The site applies expiry on read (effectiveInvitationStatus). */
 const invitationStatus = (i: Row, now: Date) =>
@@ -604,6 +604,29 @@ const consent = (v: unknown): Consent => {
     photography: granted(c, 'photography'),
   }
 }
+export const toAttachments = (v: unknown): Attachment[] =>
+  rows(v).map((a) => ({
+    key: String(a._key ?? ''),
+    kind: a._type === 'urlAttachment' ? 'url' : 'file',
+    attachmentType: s(a.attachmentType),
+    title: s(a.title),
+    description: s(a.description),
+    filename: s(a.filename),
+    url: s(a.url) ?? s(a.fileUrl),
+    uploadedAt: s(a.uploadedAt),
+  }))
+export const toInvitations = (v: unknown, now: Date): Invitation[] =>
+  rows(v).map((i) => ({
+    id: String(i._id),
+    invitedEmail: s(i.invitedEmail),
+    invitedName: s(i.invitedName),
+    status: invitationStatus(i, now),
+    expiresAt: s(i.expiresAt),
+    createdAt: s(i.createdAt),
+    respondedAt: s(i.respondedAt),
+    declineReason: s(i.declineReason),
+    lastRemindedAt: s(i.lastRemindedAt),
+  }))
 // Allowlist mapping: nothing Sanity returns beyond these reaches the schema.
 const toProposal = (r: Row, speakerId: string, now: Date): Stored => {
   const people = rows(r.speakers).filter((p) => p._id)
@@ -645,27 +668,8 @@ const toProposal = (r: Row, speakerId: string, now: Date): Stored => {
     withdrawnReason: s(r.withdrawnReason),
     conference: { id: r.conferenceId as string },
     scheduleInfo: schedule(r.scheduleInfo),
-    attachments: rows(r.attachments).map((a) => ({
-      key: String(a._key ?? ''),
-      kind: a._type === 'urlAttachment' ? 'url' : 'file',
-      attachmentType: s(a.attachmentType),
-      title: s(a.title),
-      description: s(a.description),
-      filename: s(a.filename),
-      url: s(a.url) ?? s(a.fileUrl),
-      uploadedAt: s(a.uploadedAt),
-    })),
-    coSpeakerInvitations: rows(r.coSpeakerInvitations).map((i) => ({
-      id: String(i._id),
-      invitedEmail: s(i.invitedEmail),
-      invitedName: s(i.invitedName),
-      status: invitationStatus(i, now),
-      expiresAt: s(i.expiresAt),
-      createdAt: s(i.createdAt),
-      respondedAt: s(i.respondedAt),
-      declineReason: s(i.declineReason),
-      lastRemindedAt: s(i.lastRemindedAt),
-    })),
+    attachments: toAttachments(r.attachments),
+    coSpeakerInvitations: toInvitations(r.coSpeakerInvitations, now),
     createdAt: s(r._createdAt),
     updatedAt: s(r._updatedAt),
   }

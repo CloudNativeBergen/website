@@ -537,6 +537,8 @@ const ALONE = new Set([
   'ticketOrders',
   'domains',
   'siteDomainRecords',
+  'proposals',
+  'proposal',
 ])
 
 function queries(tenants: T[]) {
@@ -870,6 +872,8 @@ describe.each([
           // domains (#2207): checked exactly below.
           roots[String(e.path?.[0])] !== 'domains' &&
           roots[String(e.path?.[0])] !== 'siteDomainRecords' &&
+          // Organizer reads (#2079): checked exactly below.
+          !/^proposals?$/.test(roots[String(e.path?.[0])] ?? '') &&
           // API credentials (#2115) are a contract only: a caller with access
           // gets NOT_IMPLEMENTED. Drop this when they are implemented.
           !(
@@ -897,6 +901,15 @@ describe.each([
       // siteDomainRecords (#2207 phase 6): site server lane only, and no
       // walker is the site lane, so every walker is refused before any read.
       if (Object.values(roots).includes('siteDomainRecords'))
+        expect(
+          errors.map((e) => e.extensions?.code),
+          query,
+        ).toEqual(['FORBIDDEN'])
+      // Organizer reads (#2079): only for the site acting for an organizer, and
+      // no walker is the site lane. A's admin is refused like anyone else, for
+      // every probe id. services/cfp/src/organizer.test.ts holds the callers
+      // that are served to their own organization.
+      if (Object.values(roots).some((f) => /^proposals?$/.test(f)))
         expect(
           errors.map((e) => e.extensions?.code),
           query,
