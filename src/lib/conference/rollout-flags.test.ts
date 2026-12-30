@@ -49,11 +49,11 @@ describe('rolloutFlags (#1925)', () => {
     expect(init.headers['x-konf-service']).toBe('signed:a.example')
   })
 
-  it('gives the read 500 ms (#1939)', async () => {
+  it('gives the read 2 s (#2405)', async () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout')
     reply(null)
     await rolloutFlags('a.example', conf)
-    expect(timeout).toHaveBeenCalledWith(500)
+    expect(timeout).toHaveBeenCalledWith(2000)
   })
 
   it('counts only a literal true', async () => {
@@ -77,11 +77,11 @@ describe('rolloutFlags (#1925)', () => {
     expect(await rolloutFlags('a.example', conf)).toEqual(off)
   })
 
-  it('gives the read 500 ms (#1939)', async () => {
+  it('gives the read 2 s (#2405)', async () => {
     const timeout = vi.spyOn(AbortSignal, 'timeout')
     reply(null)
     await rolloutFlags('a.example', conf)
-    expect(timeout).toHaveBeenCalledWith(500)
+    expect(timeout).toHaveBeenCalledWith(2000)
   })
 
   it.each([
