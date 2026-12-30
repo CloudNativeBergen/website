@@ -227,19 +227,6 @@ export const ProposalAdminCreateSchema = ProposalInputBaseSchema.omit({
       MAX_SPEAKERS_PER_PROPOSAL,
     { message: TOO_MANY_SPEAKERS_MESSAGE, path: ['speakers'] },
   )
-  .refine(
-    (data) => {
-      // Workshop formats require capacity
-      if (isWorkshopFormat(data.format) && !data.capacity) {
-        return false
-      }
-      return true
-    },
-    {
-      message: 'Workshop capacity is required for workshop formats',
-      path: ['capacity'],
-    },
-  )
 
 // Draft proposal schema — derived from base with relaxed validation for drafts.
 // Fields that have strict validators in the base (description, audiences, topics,
@@ -299,18 +286,6 @@ export const ProposalAdminUpdateSchema = ProposalInputBaseSchema.partial()
       .max(MAX_SPEAKERS_PER_PROPOSAL, TOO_MANY_SPEAKERS_MESSAGE)
       .optional(),
   })
-  .refine(
-    (data) => {
-      if (data.format && isWorkshopFormat(data.format) && !data.capacity) {
-        return false
-      }
-      return true
-    },
-    {
-      message: 'Workshop capacity is required for workshop formats',
-      path: ['capacity'],
-    },
-  )
 
 // Proposal action schema
 // Used for validating proposal status change actions (submit, accept, reject, etc.)

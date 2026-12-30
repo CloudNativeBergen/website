@@ -346,13 +346,13 @@ describe('ProposalAdminCreateSchema', () => {
     expect(result.success).toBe(false)
   })
 
-  it('requires capacity for workshop format', () => {
+  it('does not require capacity for workshop format', () => {
     const result = ProposalAdminCreateSchema.safeParse({
       ...fullProposal,
       format: Format.workshop_240,
       speakers: ['s1'],
     })
-    expect(result.success).toBe(false)
+    expect(result.success).toBe(true)
   })
 })
 

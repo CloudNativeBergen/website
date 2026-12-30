@@ -303,6 +303,30 @@ describe('proposal.admin.update and a workshop capacity (#1344)', () => {
   )
 })
 
+describe('proposal.admin.update of a workshop without a capacity in the payload', () => {
+  // The admin modal does not seed its capacity field from the stored talk.
+  const fromModal = { title: 'Renamed', format: 'workshop_120' }
+
+  it('saves', async () => {
+    await expect(update(fromModal)).resolves.toMatchObject({ _id: 'talk-1' })
+  })
+
+  it('leaves the stored capacity untouched', async () => {
+    await update(fromModal)
+
+    expect(h.changeCapacity).not.toHaveBeenCalled()
+    expect(h.updateProposal).toHaveBeenCalledWith('talk-1', fromModal)
+  })
+
+  it.each([0, -1, 1.5, 501])('still refuses capacity %s', async (capacity) => {
+    await expect(update({ ...fromModal, capacity })).rejects.toMatchObject({
+      code: 'BAD_REQUEST',
+    })
+    expect(h.changeCapacity).not.toHaveBeenCalled()
+    expect(h.updateProposal).not.toHaveBeenCalled()
+  })
+})
+
 describe('a capacity change in an edit that is refused for another reason (#1344)', () => {
   it('a speaker the organizer may not add: nothing is written, the capacity neither', async () => {
     vi.mocked(requireSpeakersInCurrentOrg).mockRejectedValueOnce(
