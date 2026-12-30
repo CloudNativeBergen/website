@@ -20,7 +20,15 @@ function fakeGateway(kind: string | null = 'demo') {
     id: string
     title: string
     primaryHost: string | null
-  }[] = [{ id: 'conf-current', title: 'Current', primaryHost: HOST }]
+    lifecycleStatus: string
+  }[] = [
+    {
+      id: 'conf-current',
+      title: 'Current',
+      primaryHost: HOST,
+      lifecycleStatus: 'live',
+    },
+  ]
   const client: DemoGraphQLClient = {
     async request<T>(
       host: string | null,
@@ -45,9 +53,19 @@ function fakeGateway(kind: string | null = 'demo') {
           const input = vars!.input as { title: string }
           const id = `conf-${editions.length}`
           // No verified host: the seeder must target it by id.
-          editions.push({ id, title: input.title, primaryHost: null })
+          editions.push({
+            id,
+            title: input.title,
+            primaryHost: null,
+            lifecycleStatus: 'draft',
+          })
           return answer({ provisionConference: { conferenceId: id } })
         }
+        case 'setConferenceLifecycle':
+          editions.find(
+            (e) => e.id === (conferenceId ?? 'conf-current'),
+          )!.lifecycleStatus = vars!.status as string
+          return answer({ [op]: true })
         default:
           return answer({ [op]: true })
       }
@@ -185,5 +203,43 @@ describe('seedDemoD1', () => {
     ])
     const dry = await seedDemoD1(mixed, g.client, { host: HOST, dryRun: true })
     expect(dry.counts).toMatchObject({ settings: 2, lifecycle: 2 })
+  })
+})
+
+describe('seedDemoD1, run again (#2325)', () => {
+  /** Every edition wants `status`; returns what the second run sent. */
+  const rerun = async (status: 'cancelled' | 'archived', then = status) => {
+    const all = (lifecycle: 'live' | 'cancelled' | 'archived') => ({
+      ...fixtures,
+      d1: {
+        ...fixtures.d1,
+        editions: fixtures.d1.editions.map((e) => ({ ...e, lifecycle })),
+      },
+    })
+    const g = fakeGateway()
+    await seedDemoD1(all(status), g.client, { host: HOST })
+    const before = g.writes().length
+    await seedDemoD1(all(then), g.client, { host: HOST })
+    return g
+      .writes()
+      .slice(before)
+      .filter((c) =>
+        ['updateConference', 'setConferenceLifecycle'].includes(c.op),
+      )
+      .map((c) => (c.vars as { status?: string }).status ?? 'input')
+  }
+
+  it.each(['cancelled', 'archived'] as const)(
+    'never sets a %s edition live, the current one included',
+    async (status) => {
+      expect(await rerun(status)).toEqual(
+        fixtures.d1.editions.flatMap(() => ['input', status]),
+      )
+    },
+  )
+
+  it('reopens a cancelled edition that is to be live', async () => {
+    const g = await rerun('cancelled', 'live' as 'cancelled')
+    expect(g).toEqual(fixtures.d1.editions.flatMap(() => ['live', 'input']))
   })
 })

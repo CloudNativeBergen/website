@@ -950,6 +950,67 @@ describe('provisioning', () => {
     expect(holder()).toEqual(before)
   })
 
+  /** Repoints to c2 while `meanwhile` lands between the read and the write. */
+  const repointWhile = async (meanwhile: string) => {
+    const org = await provision()
+    for (const [id, year] of [
+      ['c2', '2027'],
+      ['c3', '2028'],
+    ])
+      sqlite
+        .prepare(
+          "INSERT INTO conferences (id, org_id, slug, name, lifecycle) VALUES (?, ?, ?, 'Conf', 'live')",
+        )
+        .run(id, org.id, year)
+    const real = sqlite.prepare.bind(sqlite)
+    let ran = false
+    const spy = vi.spyOn(sqlite, 'prepare').mockImplementation((sql) => {
+      if (!ran && sql.startsWith('update "domains"')) {
+        ran = true
+        real(meanwhile).run()
+      }
+      return real(sql)
+    })
+    const { body } = await gql(
+      `mutation { repointAlias(conferenceId: "c2") { id } }`,
+      {},
+      operator,
+    )
+    spy.mockRestore()
+    expect(ran).toBe(true)
+    const holder = sqlite
+      .prepare(
+        "SELECT conference_id AS id FROM domains WHERE hostname = 'acme.konf.run'",
+      )
+      .get()
+    return { body, holder: holder?.id, first: conferenceOf(org.id) }
+  }
+  const CHANGED = { code: 'BAD_USER_INPUT', reason: 'EDITION_CHANGED' }
+
+  it('does not overwrite a move made since the alias was read (#2346)', async () => {
+    const { body, holder } = await repointWhile(
+      "UPDATE domains SET conference_id = 'c3' WHERE kind = 'platform-alias'",
+    )
+    expect(body.errors[0].extensions).toMatchObject(CHANGED)
+    expect(holder).toBe('c3')
+  })
+
+  it('succeeds when the address was moved to the same edition meanwhile', async () => {
+    const { body, holder } = await repointWhile(
+      "UPDATE domains SET conference_id = 'c2' WHERE kind = 'platform-alias'",
+    )
+    expect(body.errors).toBeUndefined()
+    expect(holder).toBe('c2')
+  })
+
+  it('does not repoint to an edition that became a draft meanwhile', async () => {
+    const { body, holder, first } = await repointWhile(
+      "UPDATE conferences SET lifecycle = 'draft' WHERE id = 'c2'",
+    )
+    expect(body.errors[0].extensions).toMatchObject(CHANGED)
+    expect(holder).toBe(first)
+  })
+
   it('repoints the latest-edition alias', async () => {
     const org = await provision()
     // An alias written before #2207 phase 3 carries no method or status.

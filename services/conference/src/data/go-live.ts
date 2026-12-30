@@ -29,7 +29,7 @@ async function stored(env: ScheduledEnv, orgId: string, conferenceId: string) {
   // Said to people as it is (#2325): trying again does not help.
   if (!row)
     throw createGraphQLError(
-      'this edition has no settings in the new database, so it cannot be published; ask a platform operator to add them, then try again',
+      'this edition has no settings in the new database, so this change cannot be made; ask a platform operator to add them, then try again',
       {
         extensions: {
           code: 'BAD_USER_INPUT',

@@ -55,7 +55,7 @@ export class NotDemoOrgError extends Error {}
 
 const ORG = '{ organization { id kind } }'
 const EDITIONS =
-  '{ conference { id } conferenceEditions { id title primaryHost } }'
+  '{ conference { id } conferenceEditions { id title primaryHost lifecycleStatus } }'
 const PROVISION = `mutation($key: String!, $input: ProvisionConferenceInput!) {
   provisionConference(idempotencyKey: $key, input: $input) { conferenceId } }`
 const UPDATE = `mutation($input: ConferencePatch!) { updateConference(input: $input) { id } }`
@@ -68,7 +68,12 @@ const INVITE = `mutation($email: String!, $role: MemberRole!, $status: SeedInvit
 const ORDERS = `mutation($event: TicketEventRefInput!, $orders: [TicketOrderInput!]!) {
   seedTicketOrders(event: $event, orders: $orders) }`
 
-type Edition = { id: string; title: string | null; primaryHost: string | null }
+type Edition = {
+  id: string
+  title: string | null
+  primaryHost: string | null
+  lifecycleStatus: string | null
+}
 
 export async function seedDemoD1(
   fixtures: DemoFixtures,
@@ -157,7 +162,13 @@ export async function seedDemoD1(
     if (!idOf.has(e.key)) continue
     const setLifecycle = (status: string) =>
       client.request(host, LIFECYCLE, { status }, target(e.key))
-    await setLifecycle('live')
+    // A re-run must not reopen an edition that is to stay closed.
+    const id = target(e.key) ?? state.conference.id
+    const now = state.conferenceEditions.find((x) => x.id === id)
+    const closed = ['cancelled', 'archived'].includes(
+      now?.lifecycleStatus ?? '',
+    )
+    if (e.lifecycle === 'live' || !closed) await setLifecycle('live')
     await client.request(host, UPDATE, { input: patchOf(e) }, target(e.key))
     counts.settings++
     if (e.lifecycle !== 'live') await setLifecycle(e.lifecycle)

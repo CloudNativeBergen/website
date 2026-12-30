@@ -1905,15 +1905,39 @@ export function createData(
           'EDITION_IS_DRAFT',
           'this edition is a draft; take it live to give it the short address',
         )
-      await db
+      const alias = and(
+        eq(domains.orgId, conf.orgId),
+        eq(domains.kind, 'platform-alias'),
+      )
+      const held = await db.query.domains.findFirst({ where: alias })
+      if (!held) return conf
+      const [moved] = await db
         .update(domains)
         // Also stamps aliases written before #2207 phase 3.
         .set({ conferenceId, ...PLATFORM_HOST })
         .where(
           and(
-            eq(domains.orgId, conf.orgId),
-            eq(domains.kind, 'platform-alias'),
+            alias,
+            // Another operator or a go-live may have moved it since the read.
+            inArray(domains.conferenceId, [held.conferenceId, conferenceId]),
+            exists(
+              db
+                .select({ id: conferences.id })
+                .from(conferences)
+                .where(
+                  and(
+                    eq(conferences.id, conferenceId),
+                    ne(conferences.lifecycle, 'draft'),
+                  ),
+                ),
+            ),
           ),
+        )
+        .returning()
+      if (!moved)
+        throw refuse(
+          'EDITION_CHANGED',
+          'the edition or the short address changed meanwhile, so the address was not moved; check which edition has it, then try again',
         )
       return conf
     },
