@@ -134,7 +134,7 @@ const ConferenceEdition = builder
       lifecycleStatus: t.exposeString('lifecycle', {
         nullable: true,
         description:
-          '`draft`, `live`, `cancelled` or `archived`. Org members see every value; anyone else only `live`, and null otherwise.',
+          '`draft`, `live`, `cancelled` or `archived`. Org members and platform operators acting for the org see every value; anyone else only `live`, and null otherwise.',
       }),
       primaryHost: t.string({
         nullable: true,
@@ -165,8 +165,9 @@ const ConferenceEdition = builder
 builder.asEntity(ConferenceEdition, {
   key: builder.selection<{ id: string }>('id'),
   // Only the envelope's own org's editions: an `_entities` call naming
-  // another org's id gets null. Non-members (anonymous, operators acting
-  // for the org) get `live` or nothing, never draft or archived.
+  // another org's id gets null. Members and operators acting for the
+  // org get every lifecycle (`conference.read_draft`); anyone else gets
+  // `live` or nothing.
   resolveReference: async ({ id }, ctx) => {
     const e = ctx.envelope
     if (e?.typ !== 'tenant') return null

@@ -410,11 +410,12 @@ const DraftInput = builder.inputType('MyProposalDraftInput', {
 })
 const UpdateInput = builder.inputType('UpdateMyProposalInput', {
   description:
-    'Only the fields to change. After acceptance only title and abstract, until the program is published.',
+    'The fields to change; one you leave out keeps its value. On an accepted or confirmed proposal only title and abstract (or description) can change, until the program is published. Any other field may be sent with its current value, which is ignored; another value is refused and nothing is saved.',
   fields: (t) => ({
     ...fields(false)(t),
     tos: t.boolean({
-      description: 'Drafts only: a submitted proposal keeps its acceptance.',
+      description:
+        'Saved on a draft only. A submitted, accepted or confirmed proposal keeps its acceptance: true is ignored, false is refused.',
     }),
   }),
 })
@@ -424,7 +425,7 @@ builder.mutationType({
     submitProposal: t.field({
       type: MyProposalType,
       description:
-        "Submit a proposal to the request's conference while its CFP is open. Snapshots the speaker profile into it.",
+        "Submit a proposal to the request's conference while its CFP is open. Snapshots the speaker profile into it. Refused with the reason FORMATS_NOT_ANNOUNCED while the conference has not announced its session formats.",
       args: { input: t.arg({ type: SubmitInput, required: true }) },
       resolve: (_, { input }, ctx) =>
         ctx.data.mine().submit(input as ProposalFields),
@@ -460,6 +461,8 @@ builder.mutationType({
     }),
     updateMyProposal: t.field({
       type: MyProposalType,
+      description:
+        'Edit a draft or submitted proposal while the CFP is open, or an accepted or confirmed one within the limits of the input. A new format on a draft or submitted proposal is refused with the reason FORMATS_NOT_ANNOUNCED while the conference has not announced its session formats.',
       args: {
         id: t.arg.id({ required: true }),
         input: t.arg({ type: UpdateInput, required: true }),

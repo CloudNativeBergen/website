@@ -369,7 +369,10 @@ must be the speaker's own or a verified address of the login. `submitMyProposalD
 and `createMyProposalDraft` name a refusal a client can act on in `extensions.reason`
 (`INPUT_REASONS` in `api/src/gateway.ts`). `submitProposal` and `updateMyProposal` name
 only `FORMATS_NOT_ANNOUNCED`. `updateMyProposal` takes a new session format only if the
-conference offers it; the stored one may stay after the conference drops it.
+conference offers it; the stored one may stay after the conference drops it. On an
+accepted or confirmed talk it changes only the title and the abstract, and only until the
+program is published (decision 9 in §9). A client may still send the whole form: a field
+that equals the stored value is ignored, any other change refuses the whole edit.
 
 Domains (`domain.manage`, #2207): the tenant-directory `domains` query and the
 `claimDomain`, `recheckDomain` and `removeDomain` mutations, on the tenant lane for the
