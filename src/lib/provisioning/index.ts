@@ -24,4 +24,8 @@ export {
   deleteExpiredProvisioningRateLimits,
 } from './rateLimit'
 export { authenticateProvisioningRequest } from './token'
-export { SERVICE_ASSERTION_HEADER, verifyServiceAssertion } from './service'
+export {
+  SERVICE_ASSERTION_HEADER,
+  TENANT_DIRECTORY_CALLER,
+  verifyServiceAssertion,
+} from './service'

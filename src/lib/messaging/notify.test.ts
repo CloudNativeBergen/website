@@ -64,6 +64,7 @@ vi.mock('@/lib/sanity/client', () => ({
 }))
 
 import { notifyNewMessage } from './notify'
+import { notifyNewSpeakerMessage } from '@/lib/slack/notify'
 import type { ConversationWithContext, Message } from './types'
 import type { Conference } from '@/lib/conference/types'
 
@@ -159,6 +160,63 @@ describe('notifyNewMessage — TEAMS-2 access-vs-routing split', () => {
     )
     expect(emails).toContain('spk2@ex.test')
     expect(emails).not.toContain('org2@ex.test')
+  })
+})
+
+describe('notifyNewMessage — organizersAlreadyNotified', () => {
+  const sendAs = (organizersAlreadyNotified?: boolean) =>
+    notifyNewMessage({
+      // org-3 is an organizer AND a co-speaker of the talk.
+      conversation: {
+        ...conversation,
+        participants: [
+          ...conversation.participants!,
+          { partyType: 'speaker', speakerId: 'org-3' },
+        ],
+      },
+      message,
+      authorId: 'spk-1',
+      conference,
+      organizersAlreadyNotified,
+    })
+  const emailed = () =>
+    emailMock.mock.calls.flatMap((c) =>
+      (c[0] as { email: string }[]).map((r) => r.email),
+    )
+
+  beforeEach(() => {
+    getOrganizerSpeakerIdsMock.mockResolvedValue(['org-1', 'org-2', 'org-3'])
+    getConferenceTeamsMock.mockResolvedValue([
+      { key: 'cfp', title: 'CFP', members: ['org-2'] },
+    ])
+  })
+
+  it('leaves the CFP team out of the hub, and still tells an organizer who is a co-speaker', async () => {
+    await sendAs(true)
+    expect(hubRecipients()).toEqual(['org-3', 'spk-2'])
+  })
+
+  it('leaves every organizer out of the hub when there is no CFP team', async () => {
+    getConferenceTeamsMock.mockResolvedValue([])
+    await sendAs(true)
+    expect(hubRecipients()).toEqual(['spk-2'])
+  })
+
+  it('posts nothing to Slack', async () => {
+    await sendAs(true)
+    expect(notifyNewSpeakerMessage).not.toHaveBeenCalled()
+  })
+
+  it('sends the same emails, the org-contact copy included', async () => {
+    await sendAs(true)
+    expect(emailed()).toEqual(['spk2@ex.test', 'hei@ex.test'])
+  })
+
+  it('changes nothing when left out', async () => {
+    await sendAs()
+    expect(hubRecipients()).toEqual(['org-2', 'org-3', 'spk-2'])
+    expect(notifyNewSpeakerMessage).toHaveBeenCalledOnce()
+    expect(emailed()).toEqual(['spk2@ex.test', 'hei@ex.test'])
   })
 })
 

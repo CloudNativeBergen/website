@@ -6,6 +6,7 @@ import {
   MAX_IDEMPOTENCY_KEY_LENGTH,
   MIN_IDEMPOTENCY_KEY_LENGTH,
   SERVICE_ASSERTION_HEADER,
+  TENANT_DIRECTORY_CALLER,
   verifyServiceAssertion,
 } from '@/lib/provisioning'
 import { provisionOrganization } from '@/lib/onboarding/provision'
@@ -58,6 +59,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       request.headers.get(SERVICE_ASSERTION_HEADER),
       process.env.TENANT_DIRECTORY_PUBLIC_KEYS,
       raw,
+      TENANT_DIRECTORY_CALLER,
     )
     if (!operatorId) {
       return NextResponse.json({ error: 'unauthorized' }, { status: 401 })

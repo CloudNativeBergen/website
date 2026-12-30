@@ -92,7 +92,8 @@ fixed withdrawal id means a talk's withdrawal is posted once: a second request
 within 10 minutes gets `MessageExistsError`, and then neither the thread nor the
 status alerts tell anyone again. If the stored message is older, or its age cannot
 be read, the withdrawal is a new one (the talk was reopened in between): it is
-posted as `message.<nanoid>` and everyone is told as usual. Messages
+posted as `message.<nanoid>` and everyone is told as usual. A withdrawal through
+the API uses the same id ([below](#withdrawals-through-the-api)). Messages
 carry **no per-document retention** — they are immortal until the whole conference
 ages out (see Lifecycle).
 
@@ -442,6 +443,61 @@ Notes on each channel:
   amplification). The map is size-capped (`MAX_RATE_ENTRIES = 10_000`). This is
   per warm serverless instance, with the email/Slack providers rate-limiting
   further downstream.
+
+### Withdrawals through the API
+
+A speaker who withdraws on the site goes through `proposal.action`, which does
+everything itself. A withdrawal through the API is stored by `konf-cfp`, and
+`konf-notifications` tells the routed organizers (the CFP team, otherwise all of
+them) in the hub and on Slack. The rest is the site's code, which `konf-cfp` will
+reach through `POST /api/cfp/service/proposal-effects`. The caller is not built
+yet (#2302).
+
+- **Request.** Header `x-konf-service`: a signed assertion over the exact body,
+  verified with `CFP_PUBLIC_KEYS` ([SECRETS.md](./SECRETS.md#cfp-effects-key)).
+  Its `sub` is the acting speaker. Body: `{ proposalId, event }` and nothing
+  else, where `event` is `withdrawn` or `updated`.
+- **Answers.** `200` (also when there was nothing to do), `400` for a body that
+  does not fit, `401` without a valid assertion, `404` when the talk does not
+  exist or the actor is not one of its speakers, `500` when something failed. A
+  `500` can be retried.
+- **A repeated call** within 10 minutes of the message tells nobody again. The
+  exception is a talk that was reopened and withdrawn again after that time: its
+  second message has a random id, so a repeat of that call posts and notifies
+  once more.
+- **Every accepted call** expires the conference's public reads and its Feedback
+  Code index.
+- **Only when `event` is `withdrawn` and the stored talk is withdrawn**, the
+  speakers without another confirmed talk leave the email audience, and the
+  reason is posted in the talk's thread as `message.withdrawn.<proposalId>`. No
+  reason, no message, as on the site.
+- **Fan-out.** Only the call that stored the message runs `notifyNewMessage`, with
+  `organizersAlreadyNotified`: no Slack post, and no hub item or push for the
+  routed organizers. The inbox counts unread `message_received` items, so for them
+  the thread does not turn unread; their notice is the status item from
+  `konf-notifications`. A co-speaker who is an organizer outside the CFP team still
+  gets a hub item. Emails follow the table above, the org-contact copy included.
+
+If the site stops after the message is stored, that fan-out is lost, not repeated.
+
+**Finding lost calls.** This lists withdrawn talks whose thread never got the
+withdrawal message. Run it in Vision with `$since` set to when the caller went
+live, for example `"2027-01-15T00:00:00Z"`:
+
+```groq
+*[_type == "talk" && status == "withdrawn"
+  && length(withdrawnReason) > 0
+  && !(_id in path("drafts.**")) && !(_id in path("versions.**"))
+  && _updatedAt > $since
+  && count(*[_id == "message.withdrawn." + ^._id]) == 0
+]{ _id, title, _updatedAt, "conference": conference->title }
+```
+
+A talk stores no time of withdrawal, so an older withdrawal that was edited after
+`$since` is listed too, and so is one made by hand in Studio. A talk that was
+reopened and withdrawn again keeps its first message, so a lost second call is not
+listed. A lost call for an edit leaves no trace here; the caches expire by
+themselves.
 
 ### Auto-mark-read
 
