@@ -628,6 +628,77 @@ describe('updateMyProposal', () => {
     expect(doc('t_sub')).toMatchObject({ title: 'Better', level: 'advanced' })
   })
 
+  const notOffered = {
+    message: 'This conference does not offer that session format',
+    extensions: { code: 'BAD_USER_INPUT' },
+  }
+
+  it('refuses a change to a format the conference does not offer', async () => {
+    for (const id of ['t_sub', 't_draft']) {
+      const input = { format: 'presentation_45' }
+      const r = await gql(UPDATE, as('u_me'), { id, input })
+      expect(r.errors?.[0]).toMatchObject(notOffered)
+      expect(doc(id).format).toBe('presentation_25')
+    }
+    doc('conf_a').formats = ['presentation_25', 'presentation_45']
+    const input = { format: 'presentation_45' }
+    const r = await gql(UPDATE, as('u_me'), { id: 't_sub', input })
+    expect(r.errors).toBeUndefined()
+    expect(doc('t_sub').format).toBe('presentation_45')
+  })
+
+  it('refuses a format change while no formats are announced', async () => {
+    doc('conf_a').formats = []
+    const input = { format: 'presentation_45' }
+    const r = await gql(UPDATE, as('u_me'), { id: 't_sub', input })
+    expect(r.errors?.[0]).toMatchObject({
+      message: 'This conference has not announced its session formats',
+      extensions: {
+        code: 'BAD_USER_INPUT',
+        reason: 'FORMATS_NOT_ANNOUNCED',
+      },
+    })
+    expect(doc('t_sub').format).toBe('presentation_25')
+  })
+
+  it.each([
+    ['has removed the stored format', ['presentation_45']],
+    ['has announced no formats', []],
+  ])(
+    'the same format sent back passes when the conference %s',
+    async (_, formats) => {
+      doc('conf_a').formats = formats
+      for (const id of ['t_sub', 't_draft']) {
+        const input = {
+          title: 'Better',
+          format: 'presentation_25',
+          topicIds: ['topic_conf_a'],
+        }
+        const r = await gql(UPDATE, as('u_me'), { id, input })
+        expect(r.errors).toBeUndefined()
+        expect(doc(id)).toMatchObject({
+          title: 'Better',
+          format: 'presentation_25',
+        })
+      }
+    },
+  )
+
+  it('an edit that sends no format, or clears a draft’s, is not checked', async () => {
+    doc('conf_a').formats = []
+    const title = await gql(UPDATE, as('u_me'), {
+      id: 't_sub',
+      input: { title: 'Better', topicIds: ['topic_conf_a'] },
+    })
+    expect(title.errors).toBeUndefined()
+    const cleared = await gql(UPDATE, as('u_me'), {
+      id: 't_draft',
+      input: { format: null, topicIds: ['topic_conf_a'] },
+    })
+    expect(cleared.errors).toBeUndefined()
+    expect(doc('t_draft').format).toBeNull()
+  })
+
   it('refuses a draft or submitted edit once the CFP has closed', async () => {
     win = { ...OPEN, cfpEndDate: '2026-01-02' }
     for (const id of ['t_sub', 't_draft'])

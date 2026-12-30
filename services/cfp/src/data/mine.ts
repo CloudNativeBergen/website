@@ -269,6 +269,8 @@ const AFTER_ACCEPTANCE = new Set(['title', 'abstract', 'description'])
 const MAX_PROPOSALS = 3
 const LIMIT = 'You have reached the maximum of 3 proposals per conference'
 const CHANGED = 'The proposal changed; reload and retry'
+const NOT_ANNOUNCED = 'This conference has not announced its session formats'
+const NOT_OFFERED = 'This conference does not offer that session format'
 const MAX_SPEAKER_CAPACITY = 200
 const MAX_CAPACITY = 500
 
@@ -756,14 +758,9 @@ export class MyProposals {
       no('FORBIDDEN', 'The Call for Papers is closed')
     const conf = await this.conference(w)
     const formats = strs(conf?.formats)
-    if (!formats.length)
-      refuse(
-        'FORMATS_NOT_ANNOUNCED',
-        'This conference has not announced its session formats',
-      )
+    if (!formats.length) refuse('FORMATS_NOT_ANNOUNCED', NOT_ANNOUNCED)
     validate(input)
-    if (!formats.includes(input.format!))
-      no('BAD_USER_INPUT', 'This conference does not offer that session format')
+    if (!formats.includes(input.format!)) no('BAD_USER_INPUT', NOT_OFFERED)
     const offered = new Set(strs(conf?.topicIds))
     if (!input.topicIds!.every((t) => offered.has(t)))
       no('BAD_USER_INPUT', 'Invalid topic reference')
@@ -864,17 +861,12 @@ export class MyProposals {
     }
     const conf = await this.conference(w)
     const formats = strs(conf?.formats)
-    if (!formats.length)
-      refuse(
-        'FORMATS_NOT_ANNOUNCED',
-        'This conference has not announced its session formats',
-      )
+    if (!formats.length) refuse('FORMATS_NOT_ANNOUNCED', NOT_ANNOUNCED)
     checkInput(raw)
     const input = withDescription(raw, cur.description)
     const next = { ...cur, ...input }
     validate(next, cur.capacity)
-    if (!formats.includes(next.format!))
-      no('BAD_USER_INPUT', 'This conference does not offer that session format')
+    if (!formats.includes(next.format!)) no('BAD_USER_INPUT', NOT_OFFERED)
     // The site lets a draft hold topics the conference does not offer.
     const ok = new Set([...strs(conf?.topicIds), ...cur.topicIds])
     if (!(input.topicIds ?? []).every((t) => ok.has(t)))
@@ -942,10 +934,17 @@ export class MyProposals {
         validateFields(input, cur.capacity)
         if (!merged.title?.trim()) no('BAD_USER_INPUT', 'Title is required')
       }
-      if (input.topicIds) {
+      // As with topics below, what is stored stays; only a change is checked.
+      const format = input.format === cur.format ? null : input.format
+      if (format != null || input.topicIds) {
         const conf = await this.conference(w)
+        if (format != null) {
+          const formats = strs(conf?.formats)
+          if (!formats.length) refuse('FORMATS_NOT_ANNOUNCED', NOT_ANNOUNCED)
+          if (!formats.includes(format)) no('BAD_USER_INPUT', NOT_OFFERED)
+        }
         const ok = new Set([...strs(conf?.topicIds), ...cur.topicIds])
-        if (!input.topicIds.every((t) => ok.has(t)))
+        if (!(input.topicIds ?? []).every((t) => ok.has(t)))
           no('BAD_USER_INPUT', 'Invalid topic reference')
       }
     } else if (ACCEPTED.includes(cur.status)) {
