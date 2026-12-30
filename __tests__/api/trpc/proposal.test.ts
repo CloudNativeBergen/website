@@ -6,6 +6,12 @@ vi.mock('@/lib/events/registry', () => ({}))
 
 vi.mock('@/lib/events/handlers/audienceUpdate', () => ({
   handleAudienceUpdate: vi.fn(async () => undefined),
+  removeSpeakersFromAudience: vi.fn(async () => undefined),
+  // Nobody has another confirmed talk unless a test says otherwise. The rule
+  // itself is tested in audienceUpdate.test.ts and proposal-audience.test.ts.
+  withoutOtherConfirmedTalk: vi.fn(
+    async (_: string, speakers: unknown) => speakers,
+  ),
 }))
 
 vi.mock('@/lib/events/bus', () => ({
@@ -142,6 +148,7 @@ import {
   ProposalDeletionBlockedError,
 } from '@/lib/proposal/data/sanity'
 import { getProposalSanity, updateProposalStatus } from '@/lib/proposal/server'
+import { withoutOtherConfirmedTalk } from '@/lib/events/handlers/audienceUpdate'
 import { eventBus } from '@/lib/events/bus'
 import { handleAudienceUpdate } from '@/lib/events/handlers/audienceUpdate'
 import { runAfterResponse } from '@/server/runAfterResponse'
@@ -745,7 +752,7 @@ describe('proposal router', () => {
 
       beforeEach(() => {
         vi.mocked(eventBus.publish).mockClear()
-        vi.mocked(getProposals).mockClear()
+        vi.mocked(withoutOtherConfirmedTalk).mockClear()
         vi.mocked(getProposalSanity).mockResolvedValue({
           proposal: confirmed as any,
           proposalError: null,
@@ -753,10 +760,6 @@ describe('proposal router', () => {
         vi.mocked(updateProposalStatus).mockResolvedValue({
           proposal: { ...confirmed, status: Status.canceled } as any,
           err: null,
-        })
-        vi.mocked(getProposals).mockResolvedValue({
-          proposals: [],
-          proposalsError: null,
         })
       })
 
@@ -766,7 +769,7 @@ describe('proposal router', () => {
           action: Action.cancel,
         })
         expect(published().metadata.ticketCancellation).toBeUndefined()
-        expect(getProposals).not.toHaveBeenCalled()
+        expect(withoutOtherConfirmedTalk).not.toHaveBeenCalled()
       })
 
       it('lists every speaker for manual ticket cancellation when asked', async () => {
@@ -784,12 +787,7 @@ describe('proposal router', () => {
       })
 
       it('skips a speaker who has another confirmed talk', async () => {
-        vi.mocked(getProposals).mockResolvedValue({
-          proposals: [
-            { _id: 'other-talk', speakers: [{ _id: regularSpeaker._id }] },
-          ] as any,
-          proposalsError: null,
-        })
+        vi.mocked(withoutOtherConfirmedTalk).mockResolvedValueOnce([])
         await createAdminCaller().proposal.action({
           id: 'proposal-1',
           action: Action.cancel,
@@ -802,16 +800,20 @@ describe('proposal router', () => {
       })
 
       it('marks the list unfiltered when the lookup fails', async () => {
-        vi.mocked(getProposals).mockResolvedValue({
-          proposals: [],
-          proposalsError: new Error('boom'),
-        })
+        vi.mocked(withoutOtherConfirmedTalk).mockRejectedValueOnce(
+          new Error('boom'),
+        )
         await createAdminCaller().proposal.action({
           id: 'proposal-1',
           action: Action.cancel,
           revokeTicket: true,
         })
-        expect(published().metadata.ticketCancellation.unfiltered).toBe(true)
+        expect(published().metadata.ticketCancellation).toEqual({
+          speakers: [
+            { name: regularSpeaker.name, email: 'speaker@example.com' },
+          ],
+          unfiltered: true,
+        })
       })
 
       it('ignores revokeTicket for a talk that was only accepted (no ticket yet)', async () => {
@@ -2225,7 +2227,11 @@ describe('proposal router', () => {
       })
       vi.mocked(deleteProposal).mockResolvedValue({
         err: null,
-        conferenceId: 'conf-of-the-talk',
+        deleted: {
+          conferenceId: 'conf-of-the-talk',
+          status: Status.draft,
+          speakers: [],
+        },
       })
 
       await createAuthenticatedCaller(regularSpeaker._id).proposal.action({
@@ -2241,7 +2247,11 @@ describe('proposal router', () => {
     it('an organizer’s delete expires it too', async () => {
       vi.mocked(deleteProposal).mockResolvedValue({
         err: null,
-        conferenceId: 'conf-of-the-talk',
+        deleted: {
+          conferenceId: 'conf-of-the-talk',
+          status: Status.draft,
+          speakers: [],
+        },
       })
 
       await createAdminCaller().proposal.admin.delete({ id: 'proposal-1' })
@@ -2254,7 +2264,7 @@ describe('proposal router', () => {
     it('a refused delete expires nothing', async () => {
       vi.mocked(deleteProposal).mockResolvedValue({
         err: new Error('network exploded'),
-        conferenceId: null,
+        deleted: null,
       })
 
       await expect(

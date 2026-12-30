@@ -589,7 +589,7 @@ describe('schedule resolution — official documents only', () => {
   })
 })
 
-describe('deleteProposal reports the deleted talk’s conference (speaker feedback §5.1)', () => {
+describe('deleteProposal reports the deleted talk (speaker feedback §5.1)', () => {
   // The routers expire that conference's Feedback Code index with it. Never
   // the host's: a speaker can delete their own proposal from another
   // tenant's host.
@@ -604,19 +604,24 @@ describe('deleteProposal reports the deleted talk’s conference (speaker feedba
   })
   afterEach(() => vi.restoreAllMocks())
 
+  const TALK = {
+    conferenceId: 'conf-talk',
+    status: 'confirmed',
+    speakers: [{ _id: 'sp-1', name: 'Ada', email: 'ada@x.test' }],
+  }
   const noReferences = () =>
     mockFetch
       .mockResolvedValueOnce([]) // referencing docs
       .mockResolvedValueOnce([]) // conversationIds
       .mockResolvedValueOnce([]) // messageNotificationIds
 
-  it('returns the conference read by id before the delete', async () => {
+  it('returns the talk read by id before the delete', async () => {
     noReferences()
-    mockWriteFetch.mockResolvedValueOnce('conf-talk')
+    mockWriteFetch.mockResolvedValueOnce(TALK)
 
     expect(await deleteProposal('proposal-1')).toEqual({
       err: null,
-      conferenceId: 'conf-talk',
+      deleted: TALK,
     })
     expect(mockWriteFetch).toHaveBeenCalledWith(
       expect.stringContaining('_id == $proposalId'),
@@ -625,7 +630,7 @@ describe('deleteProposal reports the deleted talk’s conference (speaker feedba
     )
   })
 
-  it('refuses the delete when the conference lookup fails, before writing anything', async () => {
+  it('refuses the delete when the lookup fails, before writing anything', async () => {
     // A proposal WITH a thread, so the cascade has commits of its own that a
     // late lookup would let through.
     mockFetch
@@ -639,7 +644,7 @@ describe('deleteProposal reports the deleted talk’s conference (speaker feedba
 
     expect(await deleteProposal('proposal-1')).toEqual({
       err: failure,
-      conferenceId: null,
+      deleted: null,
     })
     // Deleting without knowing what to expire would leave the code resolving,
     // and a half-done cascade would delete the thread but keep the talk.
@@ -649,22 +654,22 @@ describe('deleteProposal reports the deleted talk’s conference (speaker feedba
 
   it('reports none when the delete is blocked', async () => {
     mockFetch.mockResolvedValueOnce([{ _id: 'schedule-1', _type: 'schedule' }])
-    mockWriteFetch.mockResolvedValue('conf-talk')
+    mockWriteFetch.mockResolvedValue(TALK)
 
     const result = await deleteProposal('proposal-1')
 
     expect(result.err).toBeInstanceOf(ProposalDeletionBlockedError)
-    expect(result.conferenceId ?? null).toBeNull()
+    expect(result.deleted ?? null).toBeNull()
   })
 
   it('reports none when the commit fails', async () => {
     noReferences()
-    mockWriteFetch.mockResolvedValueOnce('conf-talk')
+    mockWriteFetch.mockResolvedValueOnce(TALK)
     mockTxCommit.mockRejectedValueOnce(new Error('commit failed'))
 
     const result = await deleteProposal('proposal-1')
 
     expect(result.err).toBeTruthy()
-    expect(result.conferenceId).toBeNull()
+    expect(result.deleted).toBeNull()
   })
 })

@@ -35,6 +35,7 @@ export { getMyProposals } from './my-proposals'
 export {
   ProposalDeletionBlockedError,
   buildProposalDocument,
+  type DeletedTalk,
 } from './data/sanity'
 export type { ProposalExisting, ProposalInput } from './types'
 export type { OrganizerProposal, OrganizerProposalDetail } from './organizer'
@@ -218,7 +219,7 @@ export function updateProposalStatus(
 /** Delete a proposal; refuses with {@link ProposalDeletionBlockedError}. */
 export function deleteProposal(
   proposalId: string,
-): Promise<{ err: Error | null; conferenceId?: string | null }> {
+): ReturnType<typeof store.deleteProposal> {
   return store.deleteProposal(proposalId)
 }
 

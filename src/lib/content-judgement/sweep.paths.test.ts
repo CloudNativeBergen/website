@@ -348,7 +348,7 @@ describe('one orphan sweep after the existing real deletion paths', () => {
     ])
     expect(await deleteProposal('talk-delete')).toEqual({
       err: null,
-      conferenceId: 'conf-A',
+      deleted: expect.objectContaining({ conferenceId: 'conf-A' }),
     })
     await expectSwept(
       [

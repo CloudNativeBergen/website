@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { revalidateTag } from 'next/cache'
 import { appRouter } from '@/server/_app'
-import { getProposal, getProposals } from '@/lib/proposal/data/sanity'
-import { clientWrite } from '@/lib/sanity/client'
+import { feedbackCodeIndexTag } from '@/lib/cache/tags'
+import { getProposal } from '@/lib/proposal/data/sanity'
+import { clientReadUncached, clientWrite } from '@/lib/sanity/client'
 import { Status, Format } from '@/lib/proposal/types'
 import { createNotifications } from '@/lib/notification/sanity'
 import { addMessage, getConversationById } from '@/lib/messaging/sanity'
@@ -25,12 +26,12 @@ vi.mock('@/lib/sanity/client', () => ({
     fetch: vi.fn().mockResolvedValue([]),
     transaction: vi.fn(() => mockTransaction),
   },
+  clientReadUncached: { fetch: vi.fn() },
 }))
 vi.mock('@/lib/proposal/data/sanity')
 vi.mock('@/lib/cospeaker/sanity')
 vi.mock('@/lib/cospeaker/server')
 vi.mock('@/lib/slack/notify')
-vi.mock('@/lib/feedback/server')
 vi.mock('@/lib/messaging/notify')
 vi.mock('@/lib/notification/sanity')
 vi.mock('@/lib/messaging/sanity', async (importOriginal) => ({
@@ -56,6 +57,7 @@ vi.mock('@/lib/conference/sanity', () => ({
     domain: 'test.com',
     error: null,
   }),
+  getConferenceById: vi.fn().mockResolvedValue(null),
 }))
 
 const regularSpeaker = speakers.find((s) => !s.isOrganizer)!
@@ -98,10 +100,7 @@ describe('proposal.admin.removeSpeaker', () => {
       proposal: proposal() as any,
       proposalError: null,
     })
-    vi.mocked(getProposals).mockResolvedValue({
-      proposals: [],
-      proposalsError: null,
-    } as any)
+    vi.mocked(clientReadUncached.fetch).mockResolvedValue([] as never)
   })
 
   it('refuses a non-organizer', async () => {
@@ -152,17 +151,21 @@ describe('proposal.admin.removeSpeaker', () => {
   })
 
   it.each([
-    [Status.confirmed, { expire: 0 }],
-    [Status.submitted, 'default'],
-  ])('expires the programme of a %s talk with %o', async (status, profile) => {
+    [
+      Status.confirmed,
+      [
+        ['sanity:conference-conf-1', { expire: 0 }],
+        [feedbackCodeIndexTag('conf-1'), { expire: 0 }],
+      ],
+    ],
+    [Status.submitted, [['sanity:conference-conf-1', 'default']]],
+  ])('expires the programme of a %s talk with %j', async (status, expired) => {
     vi.mocked(getProposal).mockResolvedValue({
       proposal: proposal({ status }) as any,
       proposalError: null,
     })
     await remove(organizerSpeaker)
-    expect(vi.mocked(revalidateTag).mock.calls).toEqual([
-      ['sanity:conference-conf-1', profile],
-    ])
+    expect(vi.mocked(revalidateTag).mock.calls).toEqual(expired)
   })
 
   it('answers CONFLICT when the talk changed since it was read', async () => {
@@ -258,10 +261,9 @@ describe('proposal.admin.removeSpeaker', () => {
   })
 
   it('keeps the ticket of a speaker with another confirmed talk', async () => {
-    vi.mocked(getProposals).mockResolvedValue({
-      proposals: [{ _id: 'other', speakers: [{ _ref: coSpeaker._id }] }],
-      proposalsError: null,
-    } as any)
+    vi.mocked(clientReadUncached.fetch).mockResolvedValue([
+      { speakers: [{ id: coSpeaker._id }] },
+    ] as never)
     await remove(organizerSpeaker, { revokeTicket: true })
     expect(vi.mocked(notifySpeakerRemoved).mock.calls[0][5]?.speakers).toEqual(
       [],
