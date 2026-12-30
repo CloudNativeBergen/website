@@ -246,7 +246,7 @@ async function explainRefusals(
       : ((await versionsClient().fetch<
           (ConferenceCandidate & { title?: string | null })[]
         >(
-          // groq-global: ids from the plan, narrowed to this organization's own.
+          // groq-global-scoped: ids from the plan, narrowed to this organization.
           groq`*[_id in $ids && organization._ref == $orgId]{ _id, title, domains, organization }`,
           { ids: shown.map((t) => t.conferenceId), orgId },
           { cache: 'no-store', perspective: 'raw' },
