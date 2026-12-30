@@ -308,9 +308,14 @@ describe('findLogin', () => {
           email: 'TWIN@example.com',
         })
       ).map((l) => l.userId)
-    expect(await ids()).toEqual([a.id, b.id])
+    // The ids tie-break as text, so u-10 sorts before u-9.
+    expect((await ids()).sort()).toEqual([a.id, b.id].sort())
     expect(
-      await members().deleteLogin(platform(op.id), a.id, ' twin@EXAMPLE.com '),
+      await members().deleteLogin(
+        platform(op.id),
+        ` ${a.id} `,
+        ' twin@EXAMPLE.com ',
+      ),
     ).toBe(a.id)
     expect(await ids()).toEqual([b.id])
     expect(

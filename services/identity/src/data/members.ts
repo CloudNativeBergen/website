@@ -517,10 +517,11 @@ export function createMembers(env: AuthEnv & { DB: D1Database }) {
    */
   async function deleteLogin(
     envelope: Envelope | null,
-    userId: string,
+    userIdArg: string,
     emailArg: string,
   ): Promise<string> {
     const actorId = requirePlatform(envelope, 'user.delete')
+    const userId = userIdArg.trim()
     const email = emailArg.trim()
     const found = await env.DB.prepare(
       `SELECT u.id = ?3 AS self, u.platformOperator AS operator,
