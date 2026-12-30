@@ -151,6 +151,7 @@ Adjust as needed; document exceptions.
 - Marketing snapshots (`marketingSnapshot`): 24 months after the conference ends (same cron)
 - Content judgements: with their content; orphans deleted daily by `/api/cron/content-judgement-sweep`
 - Agreement tally: indefinitely (counts only)
+- Identity audit log (`audit_event` in the identity service; ids, never names or email addresses): no period is decided yet, and nothing deletes the rows (#2330). They stay after the login is deleted
 
 ---
 
@@ -178,6 +179,9 @@ Organizers handle a request for their organization on the admin Privacy page
 belongs to that organization alone; a shared profile is left for the other
 organization or for the platform operator's CLI. The runbook's section "The
 admin Privacy page" has the rules.
+
+The Konf login at `id.konf.app` is not covered either, and nothing deletes it on
+request today (#2359). See the runbook's section on it before you reply.
 
 Attendee and volunteer records are keyed on different identities and are
 **not** covered by that runbook; handle them as separate requests under this
