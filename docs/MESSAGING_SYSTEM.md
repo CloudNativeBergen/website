@@ -82,8 +82,8 @@ speaker, and `notification` is the shared hub document.
 
 ### `message` (created in `src/lib/messaging/sanity.ts`)
 
-`_id` `message.<nanoid>`, or `message.withdrawn.<proposalId>` for the message a
-withdrawal posts, with `conversation` (strong ref), `author` (ref), `body`
+`_id` `message.<nanoid>`, or `message.withdrawn.<proposalId>` (then `.2` to `.10`
+after it) for the message a withdrawal posts, with `conversation` (strong ref), `author` (ref), `body`
 (≤5000, trimmed), `createdAt`, optional `origin` (`person` or `system`; absent means
 person). Proposal-action relays use `system` and supply their event category;
 person openings are judged after delivery. `addMessage` creates the message **and** patches
@@ -92,8 +92,11 @@ fixed withdrawal id means a talk's withdrawal is posted once: a second request
 within 10 minutes gets `MessageExistsError`, and then neither the thread nor the
 status alerts tell anyone again. If the stored message is older, or its age cannot
 be read, the withdrawal is a new one (the talk was reopened in between): it is
-posted as `message.<nanoid>` and everyone is told as usual. A withdrawal through
-the API uses the same id ([below](#withdrawals-through-the-api)). Messages
+posted as `message.withdrawn.<proposalId>.2`, then `.3` and so on, each with the
+same 10 minutes, and everyone is told as usual. After `.10` `addMessage` throws and
+posts nothing more for that talk. Older second withdrawals have a
+`message.<nanoid>` id. Find a thread's messages by `conversation`, never by id. A
+withdrawal through the API uses the same id ([below](#withdrawals-through-the-api)). Messages
 carry **no per-document retention** — they are immortal until the whole conference
 ages out (see Lifecycle).
 
@@ -460,11 +463,11 @@ yet (#2302).
 - **Answers.** `200` (also when there was nothing to do), `400` for a body that
   does not fit, `401` without a valid assertion, `404` when the talk does not
   exist or the actor is not one of its speakers, `500` when something failed. A
-  `500` can be retried.
-- **A repeated call** within 10 minutes of the message tells nobody again. The
-  exception is a talk that was reopened and withdrawn again after that time: its
-  second message has a random id, so a repeat of that call posts and notifies
-  once more.
+  `500` can be retried, but see the lost answer below.
+- **A repeated call** within 10 minutes of the talk's newest withdrawal message
+  tells nobody again. A call after that counts as a new withdrawal while the talk
+  is withdrawn: it posts under the next numbered id and tells people once. After
+  ten messages for one talk the answer is `500` and nothing is posted.
 - **Every accepted call** expires the conference's public reads and its Feedback
   Code index.
 - **Only when `event` is `withdrawn` and the stored talk is withdrawn**, the
@@ -479,6 +482,9 @@ yet (#2302).
   gets a hub item. Emails follow the table above, the org-contact copy included.
 
 If the site stops after the message is stored, that fan-out is lost, not repeated.
+The same happens when Sanity stores the message but its answer is lost: the call
+answers `500`, and a retry within 10 minutes finds the message, answers `200` and
+tells nobody. The query below does not list these talks, because the message exists.
 
 **Finding lost calls.** This lists withdrawn talks whose thread never got the
 withdrawal message. Run it in Vision with `$since` set to when the caller went

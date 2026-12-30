@@ -401,6 +401,31 @@ describe('POST /api/cfp/service/proposal-effects: a withdrawal', () => {
   })
 })
 
+describe('POST /api/cfp/service/proposal-effects: a talk withdrawn again', () => {
+  beforeEach(() => {
+    h.docs.set(MESSAGE_ID, {
+      _id: MESSAGE_ID,
+      _type: 'message',
+      _createdAt: new Date(Date.now() - 11 * 60_000).toISOString(),
+      body: 'Withdrawn: earlier',
+    })
+  })
+
+  it('tells people once, however often the call is repeated', async () => {
+    const overlapping = await Promise.all([call(WITHDRAWN), call(WITHDRAWN)])
+    const later = await call(WITHDRAWN)
+    expect([...overlapping, later].map((res) => res.status)).toEqual([
+      200, 200, 200,
+    ])
+    await runTasks()
+    expect(messages().map((m) => m._id)).toEqual([
+      MESSAGE_ID,
+      `${MESSAGE_ID}.2`,
+    ])
+    expect(h.notifyNewMessage).toHaveBeenCalledOnce()
+  })
+})
+
 describe('POST /api/cfp/service/proposal-effects: failures', () => {
   it.each([
     ['thread', 'conversation'],

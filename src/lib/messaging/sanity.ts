@@ -1663,6 +1663,9 @@ export async function createGeneralConversation({
 /** Overlapping requests and retries land within minutes; anything later is a new event. */
 const REPEAT_WINDOW_MS = 10 * 60 * 1000
 
+/** Messages one fixed id can hold: the id itself, then `<id>.2` up to this number. */
+const MAX_FIXED_IDS = 10
+
 /**
  * What a fixed message id holds: nothing (`free`), a message posted within
  * {@link REPEAT_WINDOW_MS} (`repeat`), or an older one (`spent`). Reads the
@@ -1703,7 +1706,9 @@ async function fixedIdState(
  * When that message was stored less than {@link REPEAT_WINDOW_MS} ago nothing is
  * written, the conversation included, and this throws
  * {@link MessageExistsError}. An older one belongs to an earlier event, so the
- * new message is posted under a random id.
+ * new message takes the next numbered id (`<id>.2`, `<id>.3`, ...), each under
+ * the same rule. After {@link MAX_FIXED_IDS} messages this throws: a random id
+ * would let every repeat post again.
  */
 export async function addMessage({
   messageId: fixedId,
@@ -1755,6 +1760,7 @@ export async function addMessage({
 }): Promise<Message> {
   const now = new Date().toISOString()
   let messageId = fixedId ?? `message.${nanoid()}`
+  let fixedIdNumber = 1
 
   // DENORMALIZED tenant key (CaaS T1-1): a message has no conference key of its
   // own, so copy the organization down from the parent conversation's conference
@@ -1846,11 +1852,13 @@ export async function addMessage({
       // Sanity documents that `create` fails on a taken id, but not the status,
       // and a revision conflict is a 409 too: ask whether the message is there.
       // Not after a 5xx or a lost answer, where it may be this call's own.
-      if (messageId === fixedId && statusCode >= 400 && statusCode < 500) {
+      if (fixedId && statusCode >= 400 && statusCode < 500) {
         const state = await fixedIdState(messageId)
         if (state === 'repeat') throw new MessageExistsError(messageId)
         if (state === 'spent') {
-          messageId = `message.${nanoid()}`
+          if (++fixedIdNumber > MAX_FIXED_IDS)
+            throw new Error(`No free message id left for ${fixedId}`)
+          messageId = `${fixedId}.${fixedIdNumber}`
           continue
         }
       }
