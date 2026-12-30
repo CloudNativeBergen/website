@@ -40,6 +40,9 @@ let failVerification = false
 let conferences: Record<string, unknown>[] = []
 /** Apply the erasure, but answer it with this status. */
 let commitStatus = 200
+/** What the CLI had printed when a write reached the server. */
+let onMutate: ((stdout: string) => void) | null = null
+let stdoutSoFar = ''
 
 function answer(query: string): unknown {
   if (query.includes('releases::all()')) return []
@@ -91,6 +94,7 @@ const server = createServer(async (req, res) => {
   })
   res.setHeader('content-type', 'application/json')
   if (url.pathname.includes('/data/mutate/')) {
+    onMutate?.(stdoutSoFar)
     if (commitStatus < 400 || commitStatus >= 500) {
       applyMutations(body as { mutations?: [] })
     }
@@ -148,6 +152,8 @@ beforeEach(() => {
   seen.length = 0
   failVerification = false
   commitStatus = 200
+  onMutate = null
+  stdoutSoFar = ''
   conferences = []
   speaker = {
     _id: SPEAKER,
@@ -167,7 +173,7 @@ function run(
   env: Record<string, string> = {},
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    execFile(
+    const child = execFile(
       'pnpm',
       ['--silent', 'erase-speaker', SPEAKER, '--actor', 'test', ...args],
       {
@@ -186,6 +192,7 @@ function run(
       (error, stdout, stderr) =>
         resolve({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr }),
     )
+    child.stdout?.on('data', (chunk) => (stdoutSoFar += chunk))
   })
 }
 
@@ -262,6 +269,18 @@ describe('erase-speaker --commit', () => {
     ).toBeGreaterThan(-1)
     expect(result.stdout).toContain('  - conf-a: ')
     expect(result.code).toBe(1)
+  }, 90_000)
+
+  it('prints the addresses before it sends the commit (#2386)', async () => {
+    speaker.knownEmails = ['ada@example.com', 'ada@old.example']
+    let printed: string | undefined
+    onMutate = (stdout) => (printed ??= stdout)
+
+    await run()
+
+    expect(printed).toContain(
+      'Addresses about to be erased (keep until the run is done): ada@example.com, ada@old.example',
+    )
   }, 90_000)
 
   // NODE_ENV=test skips the key check, so these runs must not have it.

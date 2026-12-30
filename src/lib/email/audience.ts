@@ -9,7 +9,8 @@ import {
   isRateLimitError,
   EMAIL_CONFIG,
 } from './config'
-import { failureCode } from '@/lib/speaker/email'
+import { canonicalEmail, failureCode } from '@/lib/speaker/email'
+import { findSpeakerOptOuts } from '@/lib/speaker/opt-outs'
 
 /**
  * AUDIENCES ARE ACCOUNT-SCOPED, WHICH MAKES THEM DIFFERENT FROM A MESSAGE (#843).
@@ -421,6 +422,8 @@ export interface Contact {
   firstName: string
   lastName: string
   organization?: string
+  /** Speakers only: whose earlier opt-out the sync looks for (#2384). */
+  speakerId?: string
 }
 
 /**
@@ -925,9 +928,10 @@ export async function addContactToAudience(
   /**
    * Leave out `unsubscribed: false`, so a create that lands on an existing
    * opted-out contact cannot flip it back to subscribed. New contacts are
-   * subscribed by default either way.
+   * subscribed by default either way. `optedOut` creates the contact as
+   * unsubscribed.
    */
-  options: { preserveOptOut?: boolean } = {},
+  options: { preserveOptOut?: boolean; optedOut?: boolean } = {},
 ): Promise<{ success: boolean; error?: Error }> {
   const trimmedEmail = contact.email?.trim()
   try {
@@ -945,7 +949,11 @@ export async function addContactToAudience(
           email: trimmedEmail,
           firstName: contact.firstName,
           lastName: contact.lastName,
-          ...(options.preserveOptOut ? {} : { unsubscribed: false }),
+          ...(options.optedOut
+            ? { unsubscribed: true }
+            : options.preserveOptOut
+              ? {}
+              : { unsubscribed: false }),
         }),
     )
 
@@ -1128,6 +1136,42 @@ export async function removeContactFromAudience(
   return removeContactById(client, audienceId, contact, options)
 }
 
+/**
+ * Which of `added`, none of them in the audience yet, must be added as
+ * unsubscribed: those whose speaker opted out at an address they had before
+ * (#2384). Keyed by the canonical address. An address without an entry could
+ * not be decided and must not be added. Never throws.
+ */
+async function carriedOptOuts(
+  audience: ResendContact[],
+  added: { email: string; speakerId: string }[],
+): Promise<Map<string, boolean>> {
+  const result = new Map<string, boolean>()
+  if (added.length === 0) return result
+  try {
+    const bySpeaker = await findSpeakerOptOuts(
+      [...new Set(added.map((a) => a.speakerId))],
+      audience.filter((c) => c.unsubscribed).map((c) => c.email),
+    )
+    for (const [email, group] of Map.groupBy(added, (a) =>
+      canonicalEmail(a.email),
+    )) {
+      // Two profiles with one mailbox: one opt-out is enough, whoever is first.
+      const answers = group.map((a) => bySpeaker.get(a.speakerId))
+      if (answers.includes(true)) result.set(email, true)
+      else if (!answers.includes(undefined)) result.set(email, false)
+    }
+  } catch (error) {
+    console.error(
+      '[Audience] Could not look up earlier opt-outs, so no new speaker is added:',
+      { speakers: added.length, ...failureCode(error) },
+    )
+  }
+  return result
+}
+
+const UNKNOWN_OPT_OUT = 'could not check for an earlier opt-out'
+
 export async function addSpeakerToAudience(
   client: Resend,
   audienceId: string,
@@ -1138,9 +1182,29 @@ export async function addSpeakerToAudience(
     firstName: speaker.name.split(' ')[0] || '',
     lastName: speaker.name.split(' ').slice(1).join(' ') || '',
   }
+  let optedOut: boolean | undefined = false
+  try {
+    const listing = await listAllContacts(client, audienceId)
+    if (!listing.complete) {
+      throw new ContactListTruncatedError(listing, { audienceId })
+    }
+    const key = canonicalEmail(speaker.email)
+    if (key && !listing.items.some((c) => canonicalEmail(c.email) === key)) {
+      const carried = await carriedOptOuts(listing.items, [
+        { email: speaker.email, speakerId: speaker._id },
+      ])
+      optedOut = carried.get(key)
+      if (optedOut === undefined) throw new Error(UNKNOWN_OPT_OUT)
+    }
+  } catch (error) {
+    // Not added, rather than subscribed against an opt-out nobody could read.
+    // The caller logs it, and the sync before the next broadcast adds them.
+    return { success: false, error: error as Error }
+  }
   // Speakers never re-subscribe on re-add (#1715).
   return addContactToAudience(client, audienceId, contact, {
     preserveOptOut: true,
+    optedOut,
   })
 }
 
@@ -1257,6 +1321,17 @@ export async function syncAudienceWithContacts(
         !(c.unsubscribed && keepsOptOut(c.email)),
     )
 
+    // From the list already read, so no extra Resend request. Before the dedupe:
+    // two profiles can have the same address.
+    const carried = await carriedOptOuts(
+      existingContacts,
+      contacts.flatMap(({ email, speakerId }) =>
+        speakerId && email?.trim() && !existingEmails.has(normalizeEmail(email))
+          ? [{ email, speakerId }]
+          : [],
+      ),
+    )
+
     let writes = 0
     const progress = async () => {
       if (options.onProgress && ++writes % SYNC_PROGRESS_EVERY === 0) {
@@ -1267,11 +1342,18 @@ export async function syncAudienceWithContacts(
     let addedCount = 0
     const contactErrors: string[] = []
     for (const contact of contactsToAdd) {
+      const optedOut = contact.speakerId
+        ? carried.get(normalizeEmail(contact.email))
+        : false
+      if (optedOut === undefined) {
+        contactErrors.push(`add ${contact.email}: ${UNKNOWN_OPT_OUT}`)
+        continue
+      }
       const { success, error: addError } = await addContactToAudience(
         client,
         audienceId,
         contact,
-        { preserveOptOut: audienceType === 'speakers' },
+        { preserveOptOut: audienceType === 'speakers', optedOut },
       )
       if (success) {
         addedCount++
@@ -1350,6 +1432,7 @@ export async function syncConferenceAudience(
   const contacts: Contact[] = eligibleSpeakers
     .filter((s) => s.email)
     .map((speaker) => ({
+      speakerId: speaker._id,
       email: speaker.email!,
       firstName: speaker.name.split(' ')[0] || '',
       lastName: speaker.name.split(' ').slice(1).join(' ') || '',

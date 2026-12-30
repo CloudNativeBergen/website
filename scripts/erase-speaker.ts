@@ -173,6 +173,11 @@ async function main(): Promise<number> {
     actor: actor ?? 'dry-run',
     dryRun: !commit,
     acceptSharedHandles: has('accept-shared-handles'),
+    // The commit erases the addresses, and the run can stop before it returns.
+    beforeCommit: (plan) =>
+      console.log(
+        `\nAddresses about to be erased (keep until the run is done): ${plan.emails.join(', ') || 'no address'}`,
+      ),
   })
 
   if (result.plan) printPlan(result.plan)
