@@ -165,7 +165,9 @@ export async function seedDemoD1(
     // A re-run must not reopen an edition that is to stay closed.
     const id = target(e.key) ?? state.conference.id
     const now = state.conferenceEditions.find((x) => x.id === id)
-    const closed = ['cancelled', 'archived'].includes(now?.lifecycleStatus ?? '')
+    const closed = ['cancelled', 'archived'].includes(
+      now?.lifecycleStatus ?? '',
+    )
     if (e.lifecycle === 'live' || !closed) await setLifecycle('live')
     await client.request(host, UPDATE, { input: patchOf(e) }, target(e.key))
     counts.settings++
