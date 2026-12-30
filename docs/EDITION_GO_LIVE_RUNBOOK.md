@@ -123,9 +123,9 @@ The warning names one or more of: Checkin event ID, Tito account slug, Tito even
 3. Send the names from the warning to the operator.
 4. The operator opens **Ticketing** in `/admin/settings` on the edition and checks the event IDs. The form shows the ones in the old database, so they can be the wrong ones, for example after a save that answered "Only partly saved".
    - **The event IDs shown are right:** click **Save** without changing anything. This copies them to the new database and replaces the ones there. Nothing else in the form is saved.
-   - **They are wrong or old:** do not save the form unchanged, because that puts the old value back in the new database. Enter the right event ID and save. That writes both databases.
+   - **They are wrong or old:** do not save the form unchanged, because that puts the old value back in the new database. Enter the right event ID and save. That writes both databases when `d1_write` is on for the edition. When it is off, it writes the old one only.
 
-   Only a platform operator can do this. The unchanged save is refused when the form has no event ID, and when `d1_write` is off for the edition. Then nothing is saved. A blank ID is never copied: to remove an ID that only the new database has, enter it, save, clear it and save again.
+   Only a platform operator can do this. The unchanged save is refused when the form has no event ID, and when `d1_write` is off for the edition. Then nothing is saved. A blank ID is never copied. To remove an ID that only the new database has, enter it, save, clear it and save again (this needs `d1_write` on). Between the two saves the website uses that event, so **do not do this while tickets are on sale**.
 
 5. Publish again. The warning is gone when the databases agree.
 

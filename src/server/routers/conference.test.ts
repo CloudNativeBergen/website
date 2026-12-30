@@ -1840,6 +1840,7 @@ describe('conference router — D1 write path (#1881)', () => {
         checkinCustomerId?: number
         checkinEventId?: null
         resave?: true
+        partlySaved?: string[]
       } = { resave: true },
     ) =>
       makeCaller({ isOrganizer: true, platformOperator }).updateTicketingIds({
@@ -1851,6 +1852,23 @@ describe('conference router — D1 write path (#1881)', () => {
       vi.stubEnv('PLATFORM_ORG_ID', PLATFORM_ORG_ID)
       ticketingByConference[CONFERENCE_ID] = { checkinEventId: 77 }
     })
+
+    // The event was changed to another, which only D1 took, then typed back.
+    it.each([
+      [true, ['checkinEventId'], { checkinEventId: 77 }],
+      [true, ['checkinCustomerId'], {}],
+      [false, ['checkinEventId'], {}],
+    ])(
+      'operator %s finishing a partial save of %j writes that event ID to D1',
+      async (operator, partlySaved, event) => {
+        await save(operator, { partlySaved })
+        expect(sentToD1()).toEqual({
+          ticketingProvider: null,
+          checkinCustomerId: 6,
+          ...event,
+        })
+      },
+    )
 
     // Provider and customer in the form can be older than what is stored.
     it('by an operator writes only the event ID, and only to D1', async () => {
