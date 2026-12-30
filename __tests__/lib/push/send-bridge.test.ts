@@ -430,3 +430,69 @@ describe('sendPushForNotifications', () => {
     )
   })
 })
+
+describe('push payload size', () => {
+  async function sent(over: Partial<NotificationInput>) {
+    await sendPushForNotifications([item(over)])
+    const json = sendNotification.mock.calls[0][1] as string
+    return { json, payload: JSON.parse(json) }
+  }
+
+  // 4096 bytes on the wire minus 103 bytes of aes128gcm overhead.
+  const MAX_JSON_BYTES = 3993
+
+  it.each([
+    ['Norwegian letters', 'æ'],
+    ['Chinese', '语'],
+    ['emoji', '😀'],
+    ['control characters (6 bytes each in JSON)', '\u0001'],
+  ])('keeps a long payload of %s within the byte limit', async (_, char) => {
+    const { json } = await sent({
+      title: char.repeat(2000),
+      message: char.repeat(2000),
+      link: '/cfp/proposal/0f8fad5b-d9cb-469f-a165-70867728950e#messages',
+      tag: 'conversation.proposal.0f8fad5b-d9cb-469f-a165-70867728950e',
+    })
+    expect(Buffer.byteLength(json, 'utf8')).toBeLessThanOrEqual(MAX_JSON_BYTES)
+  })
+
+  it('ends a cut title and body with an ellipsis', async () => {
+    const { payload } = await sent({
+      title: 't'.repeat(201),
+      message: 'b'.repeat(401),
+    })
+    expect(payload.title).toBe(`${'t'.repeat(199)}…`)
+    expect(payload.body).toBe(`${'b'.repeat(399)}…`)
+  })
+
+  it('never cuts inside a surrogate pair', async () => {
+    const { payload } = await sent({
+      title: `${'t'.repeat(198)}😀tail`,
+      message: `${'b'.repeat(398)}😀tail`,
+    })
+    expect(payload.title).toBe(`${'t'.repeat(198)}…`)
+    expect(payload.body).toBe(`${'b'.repeat(398)}…`)
+  })
+
+  it('leaves short texts, url and tag as they are', async () => {
+    const over = {
+      title: 't'.repeat(200),
+      message: 'b'.repeat(400),
+      link: `/cfp/${'u'.repeat(500)}`,
+      tag: 'g'.repeat(500),
+    }
+    const { payload } = await sent(over)
+    expect(payload).toEqual({
+      title: over.title,
+      body: over.message,
+      url: over.link,
+      tag: over.tag,
+    })
+  })
+
+  it('does not shorten the notification the hub and email read', async () => {
+    const original = item({ message: 'b'.repeat(2000) })
+    await sendPushForNotifications([original])
+    expect(original.message).toBe('b'.repeat(2000))
+  })
+})

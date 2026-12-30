@@ -6,6 +6,7 @@ import {
 } from './vapid'
 import { getSpeakerPushStates, prunePushSubscription } from './sanity'
 import { isValidPushEndpoint } from './validate'
+import { truncateToGraphemeBoundary } from '@/lib/messaging/links'
 import { getUnreadCounts } from '@/lib/notification/sanity'
 import type {
   PushCategory,
@@ -47,6 +48,21 @@ function isGoneStatus(statusCode: number | undefined): boolean {
 const MAX_LOGGED_BODY = 300
 /** Cap the composed error summary we hand back to callers/clients. */
 const MAX_ERROR_MESSAGE = 200
+
+/**
+ * Push services accept 4096 bytes, so about 3990 of JSON after encryption
+ * overhead. JSON needs at most 6 bytes per UTF-16 unit (\uXXXX), so these caps
+ * take at most 3600 bytes and leave the rest for url, tag and badge.
+ */
+const MAX_PUSH_TITLE = 200
+const MAX_PUSH_BODY = 400
+
+/** Fit a push text within `max` UTF-16 units, ellipsis included. */
+function shortenPushText(text: string, max: number): string {
+  return text.length > max
+    ? `${truncateToGraphemeBoundary(text, max - 1)}…`
+    : text
+}
 
 /** Truncate with an ellipsis so long push-service responses stay bounded. */
 function truncate(value: string, max: number): string {
@@ -109,7 +125,11 @@ export async function sendPush(
           auth: subscription.keys.auth,
         },
       },
-      JSON.stringify(payload),
+      JSON.stringify({
+        ...payload,
+        title: shortenPushText(payload.title, MAX_PUSH_TITLE),
+        body: shortenPushText(payload.body, MAX_PUSH_BODY),
+      }),
     )
     return { ok: true, statusCode: response.statusCode, gone: false }
   } catch (error) {
