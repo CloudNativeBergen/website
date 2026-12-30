@@ -351,16 +351,18 @@ export function ImageGrid({
                   : 'opacity-0 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
               }`}
             >
-              <a
-                href={downloadHref(image)}
-                download
-                onClick={(e) => e.stopPropagation()}
-                className="pointer-events-auto rounded-full bg-white p-2 text-gray-700 shadow-lg hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-                title="Download full-size photo"
-                aria-label={`Download full-size photo: ${image.imageAlt || 'image'}`}
-              >
-                <ArrowDownTrayIcon className="size-5" aria-hidden="true" />
-              </a>
+              {downloadHref(image) && (
+                <a
+                  href={downloadHref(image)}
+                  download
+                  onClick={(e) => e.stopPropagation()}
+                  className="pointer-events-auto rounded-full bg-white p-2 text-gray-700 shadow-lg hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                  title="Download full-size photo"
+                  aria-label={`Download full-size photo: ${image.imageAlt || 'image'}`}
+                >
+                  <ArrowDownTrayIcon className="size-5" aria-hidden="true" />
+                </a>
+              )}
               {!readOnly && (
                 <>
                   <button

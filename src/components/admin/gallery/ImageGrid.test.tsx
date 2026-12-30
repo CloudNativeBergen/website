@@ -122,4 +122,19 @@ describe('ImageGrid', () => {
     )
     expect(screen.queryByRole('button', { name: /^Delete/ }) === null).toBe(ro)
   })
+
+  it('offers no download on a card without a photo', () => {
+    render(
+      <ImageGrid
+        images={[{ ...image, image: undefined, imageUrl: undefined } as never]}
+        onImageUpdate={vi.fn()}
+        onImageDelete={vi.fn()}
+        onToggleFeatured={vi.fn()}
+        selectedImages={[]}
+        onSelectionChange={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('No image')).toBeTruthy()
+    expect(screen.queryByLabelText(/Download/)).toBeNull()
+  })
 })
