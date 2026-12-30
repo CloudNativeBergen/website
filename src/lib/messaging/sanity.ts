@@ -48,6 +48,7 @@ import {
   sponsorConversationId,
   conversationLinkPath,
   truncateToGraphemeBoundary,
+  MessageExistsError,
   ORGANIZERS_LABEL,
 } from './links'
 import { SPEAKER_IMAGE_URL } from '@/lib/speaker/image-groq'
@@ -1660,6 +1661,22 @@ export async function createGeneralConversation({
 }
 
 /**
+ * Whether `messageId` is stored. Reads the document endpoint, which does not
+ * wait for the query index, so it sees a message another request just wrote.
+ * A failed read is `false`: only a message that was seen counts as posted.
+ */
+async function messageExists(messageId: string): Promise<boolean> {
+  try {
+    const doc = await clientReadUncached.getDocument(messageId)
+    // getDocument('a,b') reads a list; validate the returned identity too.
+    return doc?._id === messageId
+  } catch (error) {
+    console.error(`Could not check for message ${messageId}:`, error)
+    return false
+  }
+}
+
+/**
  * Append a message AND bump the parent conversation's `lastMessageAt` in ONE
  * transaction (the two must never drift apart). Returns the created message.
  *
@@ -1670,8 +1687,13 @@ export async function createGeneralConversation({
  * window where the message exists but the thread is still resolved). Organizer
  * replies never pass it (an organizer answering a resolved thread keeps it
  * resolved).
+ *
+ * POST ONCE: pass `messageId` for a message that may only be posted once. When
+ * it is already stored nothing is written, the conversation included, and this
+ * throws {@link MessageExistsError}.
  */
 export async function addMessage({
+  messageId: fixedId,
   conversationId,
   authorId,
   sponsorAuthor,
@@ -1685,6 +1707,8 @@ export async function addMessage({
   | { origin?: 'person'; category?: never }
   | { origin: 'system'; category: Category }
 ) & {
+  /** A fixed id, for a message that may only be posted once. */
+  messageId?: string
   conversationId: string
   /**
    * The SPEAKER/organizer author id. Provide this OR {@link sponsorAuthor},
@@ -1717,7 +1741,7 @@ export async function addMessage({
   }
 }): Promise<Message> {
   const now = new Date().toISOString()
-  const messageId = `message.${nanoid()}`
+  const messageId = fixedId ?? `message.${nanoid()}`
 
   // DENORMALIZED tenant key (CaaS T1-1): a message has no conference key of its
   // own, so copy the organization down from the parent conversation's conference
@@ -1805,7 +1829,19 @@ export async function addMessage({
     try {
       await transaction.commit()
     } catch (error) {
-      if (first && (error as { statusCode?: number })?.statusCode === 409) {
+      const statusCode = (error as { statusCode?: number })?.statusCode ?? 0
+      // Sanity documents that `create` fails on a taken id, but not the status,
+      // and a revision conflict is a 409 too: ask whether the message is there.
+      // Not after a 5xx or a lost answer, where it may be this call's own.
+      if (
+        fixedId &&
+        statusCode >= 400 &&
+        statusCode < 500 &&
+        (await messageExists(messageId))
+      ) {
+        throw new MessageExistsError(messageId)
+      }
+      if (first && statusCode === 409) {
         const latest = await readConversationOpening(conversationId)
         // An outreach Task also has a revision precondition. Only retry a
         // changed PARENT, never a stale Task revision (which must still refuse).

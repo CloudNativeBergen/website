@@ -273,7 +273,8 @@ the same (one read per cache refresh), and expiries take effect.
   the time and on `programDate`.
 - The tag is expired with `revalidateTag(tag, { expire: 0 })` (immediate, not
   the default stale-while-revalidate) on: **mint**, **rotation**, a **talk
-  status change** (so a withdrawn talk stops resolving), **proposal delete**,
+  status change** (so a withdrawn talk stops resolving), an **edit of a
+  confirmed talk** or of its speakers, **proposal delete**,
   **speaker erasure** and **fold** (§12), and **schedule changes** through both
   `schedule.save` and `schedule.action` (promote). Studio edits outside these
   paths are picked up by the index's `cacheLife` of **5 minutes** (revalidate

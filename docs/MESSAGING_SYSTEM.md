@@ -82,11 +82,15 @@ speaker, and `notification` is the shared hub document.
 
 ### `message` (created in `src/lib/messaging/sanity.ts`)
 
-`_id` `message.<nanoid>`, with `conversation` (strong ref), `author` (ref), `body`
+`_id` `message.<nanoid>`, or `message.withdrawn.<proposalId>` for the message a
+withdrawal posts, with `conversation` (strong ref), `author` (ref), `body`
 (≤5000, trimmed), `createdAt`, optional `origin` (`person` or `system`; absent means
 person). Proposal-action relays use `system` and supply their event category;
 person openings are judged after delivery. `addMessage` creates the message **and** patches
-the parent `lastMessageAt` in one transaction so the two can never drift. Messages
+the parent `lastMessageAt` in one transaction so the two can never drift. The
+fixed withdrawal id means a talk's withdrawal is posted once: a second request
+gets `MessageExistsError`, and then neither the thread nor the status alerts tell
+anyone again. Messages
 carry **no per-document retention** — they are immortal until the whole conference
 ages out (see Lifecycle).
 

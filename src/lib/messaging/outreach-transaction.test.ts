@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   transaction: vi.fn(),
   create: vi.fn(),
   createIfNotExists: vi.fn(),
+  getDocument: vi.fn(),
 }))
 vi.mock('@/lib/sanity/client', () => ({
   clientWrite: {
@@ -12,7 +13,7 @@ vi.mock('@/lib/sanity/client', () => ({
     create: h.create,
     createIfNotExists: h.createIfNotExists,
   },
-  clientReadUncached: { fetch: vi.fn(), getDocument: vi.fn() },
+  clientReadUncached: { fetch: vi.fn(), getDocument: h.getDocument },
   clientReadCached: { fetch: vi.fn() },
 }))
 vi.mock('@/lib/organization/sanity', () => ({
@@ -25,6 +26,7 @@ vi.mock('@/lib/notification/sanity', () => ({
 }))
 vi.mock('@/lib/teams', () => ({ getViewerTeamKeys: vi.fn(async () => []) }))
 
+import { MessageExistsError } from './links'
 import { addMessage, createGeneralConversation } from './sanity'
 
 type Document = { _id: string; _rev?: string; [key: string]: unknown }
@@ -46,6 +48,8 @@ type Mutation =
 let documents: Map<string, Document>
 let failAfterCreate: boolean
 let stagedCreates: number
+/** Sanity documents that `create` fails on a taken id, not with which status. */
+let takenIdStatus: number
 
 /**
  * This models the Sanity transaction boundary, not the backend implementation.
@@ -85,6 +89,11 @@ function transaction() {
       )
       for (const mutation of mutations) {
         if ('create' in mutation) {
+          if (documents.has(mutation.create._id)) {
+            throw Object.assign(new Error('Document already exists'), {
+              statusCode: takenIdStatus,
+            })
+          }
           pending.set(mutation.create._id, mutation.create)
           stagedCreates += 1
           if (failAfterCreate) {
@@ -133,6 +142,7 @@ beforeEach(() => {
   ])
   failAfterCreate = false
   stagedCreates = 0
+  takenIdStatus = 409
   h.transaction.mockImplementation(transaction)
   h.createIfNotExists.mockImplementation(async (doc: Document) => {
     if (!documents.has(doc._id)) documents.set(doc._id, doc)
@@ -311,5 +321,104 @@ describe('retryable outreach conversation', () => {
         subjectSpeaker: { _type: 'reference', _ref: 'speaker-1', _weak: true },
       }),
     ])
+  })
+})
+
+describe('addMessage with a fixed id posts once', () => {
+  const messageId = 'message.withdrawn.talk-1'
+  const withdrawal = {
+    conversationId: 'conversation-1',
+    authorId: 'speaker-1',
+    body: 'Withdrawn: Ill',
+    origin: 'system' as const,
+    category: 'proposal_status' as const,
+    messageId,
+  }
+  const conversation = (_rev: string, openedAt?: string): Document => ({
+    _id: 'conversation-1',
+    _type: 'conversation',
+    _rev,
+    conference: { _ref: 'conf-1' },
+    conversationType: 'proposal',
+    subject: 'My Talk',
+    ...(openedAt && { openedAt }),
+  })
+
+  beforeEach(() => {
+    documents.set('conversation-1', conversation('initial'))
+    h.getDocument.mockImplementation(async (id: string) => documents.get(id))
+  })
+
+  it.each([409, 400])(
+    'refuses the second message when a taken id answers %i',
+    async (status) => {
+      takenIdStatus = status
+      await addMessage(withdrawal)
+      const afterFirst = documents.get('conversation-1')
+
+      await expect(
+        addMessage({ ...withdrawal, body: 'Withdrawn: again' }),
+      ).rejects.toBeInstanceOf(MessageExistsError)
+
+      expect(messages()).toMatchObject([
+        { _id: messageId, body: 'Withdrawn: Ill' },
+      ])
+      expect(documents.get('conversation-1')).toEqual(afterFirst)
+    },
+  )
+
+  it('lets one of two overlapping withdrawals post', async () => {
+    const results = await Promise.allSettled([
+      addMessage(withdrawal),
+      addMessage(withdrawal),
+    ])
+
+    expect(messages()).toHaveLength(1)
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({
+      reason: expect.any(MessageExistsError),
+    })
+  })
+
+  it('retries a 409 that is about the conversation, not the message', async () => {
+    // Read at `initial`, changed by someone else before the commit.
+    h.getDocument.mockImplementationOnce(async () => conversation('stale'))
+
+    await expect(addMessage(withdrawal)).resolves.toMatchObject({
+      _id: messageId,
+    })
+    expect(messages()).toHaveLength(1)
+  })
+
+  it.each([
+    ['a 409 with no such message', 409],
+    ['a server error', 500],
+    ['a lost answer', undefined],
+  ])('passes %s on as it is', async (_name, statusCode) => {
+    const failure = Object.assign(new Error('Refused'), { statusCode })
+    h.transaction.mockImplementation(() => ({
+      ...transaction(),
+      create: () => ({
+        patch: () => ({ commit: () => Promise.reject(failure) }),
+      }),
+    }))
+    // After a 5xx or a lost answer the stored message may be this call's own.
+    if (statusCode !== 409) documents.set(messageId, { _id: messageId })
+
+    await expect(addMessage(withdrawal)).rejects.toBe(failure)
+  })
+
+  it('does not take a failed check for an existing message', async () => {
+    documents.set('conversation-1', conversation('initial', 'earlier'))
+    documents.set(messageId, { _id: messageId })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.getDocument.mockImplementation(async (id: string) => {
+      if (id === messageId) throw new Error('down')
+      return documents.get(id)
+    })
+
+    await expect(addMessage(withdrawal)).rejects.toThrow(
+      'Document already exists',
+    )
   })
 })

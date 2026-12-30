@@ -24,6 +24,19 @@ export function proposalConversationId(proposalId: string): string {
   return `conversation.proposal.${proposalId}`
 }
 
+/** Deterministic id for the one thread message a talk's withdrawal posts. */
+export function withdrawnMessageId(proposalId: string): string {
+  return `message.withdrawn.${proposalId}`
+}
+
+/** `addMessage` was given a fixed id, and that message is already stored. */
+export class MessageExistsError extends Error {
+  constructor(readonly messageId: string) {
+    super(`Message ${messageId} already exists`)
+    this.name = 'MessageExistsError'
+  }
+}
+
 /**
  * Deterministic id for the SINGLE sponsor↔organizer conversation attached to a
  * `sponsorForConference` (messaging G2b). EXTENDS the id scheme alongside

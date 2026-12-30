@@ -115,6 +115,7 @@ import { normalizeEmail, canonicalEmail } from '@/lib/speaker/email'
 import { eventBus } from '@/lib/events/bus'
 import { runAfterResponse } from '@/server/runAfterResponse'
 import { notifyNewProposal } from '@/lib/slack/notify'
+import { handleAudienceUpdate } from '@/lib/events/handlers/audienceUpdate'
 import { ProposalStatusChangeEvent } from '@/lib/events/types'
 import {
   updateProposalStatus,
@@ -130,6 +131,7 @@ import {
   getConversationById,
   syncProposalConversationParticipants,
 } from '@/lib/messaging/sanity'
+import { MessageExistsError, withdrawnMessageId } from '@/lib/messaging/links'
 import { notifyNewMessage } from '@/lib/messaging/notify'
 import '@/lib/events/registry'
 
@@ -892,8 +894,8 @@ async function loadInvitationForOrganizer(
 
 /**
  * After a change to a confirmed talk's title, description or speakers: expire
- * the public programme of its conference. Only confirmed talks are public, so
- * a draft or submitted talk leaves the cache alone.
+ * the public programme and the Feedback Code index of its conference. Only
+ * confirmed talks are in them, so a draft or submitted talk leaves both alone.
  */
 function expirePublicTalkReads(
   talk: Pick<ProposalExisting, 'status' | 'conference'>,
@@ -903,7 +905,9 @@ function expirePublicTalkReads(
   const conference = talk.conference as
     { _ref?: string; _id?: string } | undefined
   const conferenceId = conference?._ref ?? conference?._id
-  if (conferenceId) revalidateTag(conferenceTag(conferenceId), 'default')
+  if (!conferenceId) return
+  revalidateTag(conferenceTag(conferenceId), 'default')
+  expireFeedbackCodeIndex(conferenceId)
 }
 
 /** A talk's conference as either a reference or a dereferenced document. */
@@ -2007,6 +2011,8 @@ export const proposalRouter = router({
         // Set only when the message fanned out, so it can stand in for the
         // organizer status alert.
         let postedToThread = false
+        // Another request already posted this talk's withdrawal.
+        let alreadyWithdrawn = false
         // A cancel/withdraw message belongs in the talk's own conference
         // thread; the owner arm admits a proposal of another conference.
         const foreignTalk = isRemoval && talkConferenceId !== conference._id
@@ -2028,6 +2034,10 @@ export const proposalRouter = router({
             const message = await addMessage({
               conversationId,
               authorId: ctx.speaker._id,
+              // One message per withdrawal, however many requests post it.
+              ...(action === Action.withdraw && {
+                messageId: withdrawnMessageId(id),
+              }),
               body: relayBody,
               origin: 'system',
               category: 'proposal_status',
@@ -2050,10 +2060,17 @@ export const proposalRouter = router({
               }
             }
           } catch (error) {
-            console.error(
-              'Failed to mirror decision comment into the proposal thread:',
-              error,
-            )
+            if (error instanceof MessageExistsError) {
+              alreadyWithdrawn = true
+              console.warn(
+                `Withdrawal of proposal ${id} was already announced; nobody is told again`,
+              )
+            } else {
+              console.error(
+                'Failed to mirror decision comment into the proposal thread:',
+                error,
+              )
+            }
           }
         }
 
@@ -2115,7 +2132,15 @@ export const proposalRouter = router({
             )
           }
         }
-        if (publish) {
+        if (alreadyWithdrawn) {
+          // The request that posted the message told everyone. Removing the
+          // speakers from the audience sends nothing and is safe to repeat.
+          runAfterResponse(() =>
+            handleAudienceUpdate(statusChangeEvent).catch((error) => {
+              console.error('Failed to update the audience:', error)
+            }),
+          )
+        } else if (publish) {
           runAfterResponse(() =>
             eventBus.publish(statusChangeEvent).catch((error) => {
               console.error('Failed to publish status change event:', error)
