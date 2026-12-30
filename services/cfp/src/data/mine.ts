@@ -30,7 +30,7 @@ import { OPTIONS, type Tenant } from './source'
 
 /** A committed change the site must act on (site-effects.ts). */
 export interface SiteEffect {
-  event: 'withdrawn' | 'updated'
+  event: 'submitted' | 'withdrawn' | 'updated'
   proposalId: string
   /** The acting speaker's Sanity id, as stored on the talk. */
   actorSpeakerId: string
@@ -799,6 +799,11 @@ export class MyProposals {
       proposalId: created._id,
       actorSpeakerId: w.speakerId,
     })
+    this.siteEffects({
+      event: 'submitted',
+      proposalId: created._id,
+      actorSpeakerId: w.speakerId,
+    })
     return this.get(w, created._id)
   }
 
@@ -903,6 +908,11 @@ export class MyProposals {
       id: `proposal.submitted:${id}:${done._rev}`,
       orgId: w.orgId,
       conferenceId: w.conferenceId,
+      proposalId: id,
+      actorSpeakerId: w.speakerId,
+    })
+    this.siteEffects({
+      event: 'submitted',
       proposalId: id,
       actorSpeakerId: w.speakerId,
     })

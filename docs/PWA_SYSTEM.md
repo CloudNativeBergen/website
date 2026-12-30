@@ -79,6 +79,11 @@ reloading, a Private/Incognito tab bypasses the installed SW.
 
 ### Web push & `notificationclick`
 
+The site sends all web push: it holds the VAPID keys, the subscriptions and the
+preferences. For proposals submitted or withdrawn through the API, `konf-cfp` calls
+the site, which sends the push (#2220, see
+[MESSAGING_SYSTEM.md](./MESSAGING_SYSTEM.md#withdrawals-through-the-api)).
+
 On a `push`, the worker shows a notification with a **stable `tag`** so
 successive pushes for the same subject replace each other on the device (rather
 than stacking) and stores the deep link in `notification.data.url` (a sanitized,

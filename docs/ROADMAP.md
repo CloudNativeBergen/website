@@ -47,15 +47,15 @@ G Retire Sanity for structured data: needs A, B, D and F
 
 A, B, C and D run in parallel. E can start when a lane is free. F fills a free lane.
 
-| Stream                 | Now                                       | Next                                                               | Waiting for                                                 | Milestones         |
-| ---------------------- | ----------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------- | ------------------ |
-| A. Access              | #2108; the hourly drift check runs        | First organization switches (owner decides); #2110 after #2108     | The 2027 edition is live                                    | Platform 7         |
-| B. CFP                 | #2302                                     | #2220, then submit, edit and withdraw together (#2210), then #2079 | One contract PR at a time; secrets for `konf-notifications` | Platform 8, 9      |
-| C. Onboarding, revenue | 2027 draft and #2308, top priority        | #2312, #2325, #2332, #2179, #2254, then checkout (#2129)           | Dates for the next edition; Stripe keys for checkout        | Platform 3, 10, 14 |
-| D. Operations          | Uptime and Sanity-fallback alerts (#1895) | First cron moves (#1769)                                           | Workers Paid                                                | Platform 4, 5, 12  |
-| E. API clients         | Not started                               | #2115, then MCP and konfctl                                        | A free lane                                                 | Platform 11        |
-| F. Data                | Not started                               | Settings phase 4, #2091, #1868                                     | A free lane                                                 | Platform 2, 13     |
-| G. Retire Sanity       | Not started                               | Remove remaining structured reads and writes                       | A, B, D and F                                               | Platform 13        |
+| Stream                 | Now                                       | Next                                                           | Waiting for                                          | Milestones         |
+| ---------------------- | ----------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------- | ------------------ |
+| A. Access              | #2108; the hourly drift check runs        | First organization switches (owner decides); #2110 after #2108 | The 2027 edition is live                             | Platform 7         |
+| B. CFP                 | #2302                                     | Submit, edit and withdraw together (#2210), then #2079         | One contract PR at a time                            | Platform 8, 9      |
+| C. Onboarding, revenue | 2027 draft and #2308, top priority        | #2312, #2325, #2332, #2179, #2254, then checkout (#2129)       | Dates for the next edition; Stripe keys for checkout | Platform 3, 10, 14 |
+| D. Operations          | Uptime and Sanity-fallback alerts (#1895) | First cron moves (#1769)                                       | Workers Paid                                         | Platform 4, 5, 12  |
+| E. API clients         | Not started                               | #2115, then MCP and konfctl                                    | A free lane                                          | Platform 11        |
+| F. Data                | Not started                               | Settings phase 4, #2091, #1868                                 | A free lane                                          | Platform 2, 13     |
+| G. Retire Sanity       | Not started                               | Remove remaining structured reads and writes                   | A, B, D and F                                        | Platform 13        |
 
 ### Who does what
 
