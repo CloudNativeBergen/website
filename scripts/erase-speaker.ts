@@ -160,6 +160,12 @@ async function main(): Promise<number> {
     return 1
   }
 
+  // The module needs RESEND_API_KEY on load. A dry run and --verify must work
+  // without it, and a commit must stop here, while the addresses still exist.
+  const audiences = commit
+    ? await import('@/lib/speaker/audience-erasure')
+    : null
+
   console.log(commit ? '=== ERASING (writes) ===' : '=== DRY RUN ===')
 
   const result = await eraseSpeakerInPlace({
@@ -170,6 +176,28 @@ async function main(): Promise<number> {
   })
 
   if (result.plan) printPlan(result.plan)
+
+  // Only this run has the addresses: the commit erased them, so a re-run does
+  // not. A failure is therefore printed for the operator to finish by hand.
+  const emails = result.plan?.emails ?? []
+  let audienceFailures: string[] = []
+  if (audiences && result.committed) {
+    // Before the calls, so that a run stopped halfway still leaves them.
+    console.log(
+      `\nRemoving from the speaker audiences: ${emails.join(', ') || 'no address'}`,
+    )
+    audienceFailures = await audiences.removeFromSpeakerAudiences(emails, null)
+    if (audienceFailures.length > 0) {
+      console.log(
+        `\nNOT REMOVED from these speaker audiences (remove ${emails.join(', ')} by hand, runbook, step 2):`,
+      )
+      for (const failure of audienceFailures) console.log(`  - ${failure}`)
+    }
+  } else if (result.outcomeUnknown) {
+    console.log(
+      `\nSpeaker audiences NOT updated. If the re-run says "already erased", remove ${emails.join(', ')} from them by hand (runbook, step 2).`,
+    )
+  }
 
   if (result.err) {
     const outcome = result.committed
@@ -250,7 +278,7 @@ async function main(): Promise<number> {
   else
     console.log(`\nVerification: speaker ${speakerId}: ${ERASED_NOT_VERIFIED}`)
 
-  return result.verification?.clean ? 0 : 1
+  return result.verification?.clean && audienceFailures.length === 0 ? 0 : 1
 }
 
 main().then(

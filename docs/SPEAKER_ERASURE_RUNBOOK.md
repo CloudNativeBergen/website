@@ -93,8 +93,9 @@ line:
   the address may still be on a Resend audience. For failed removals, the
   `[speaker-erasure]` or `[contact-erasure]` log line names them. For a stopped
   run, check the speaker or sponsor audience (the line says which) of each of
-  the organization's conferences. Remove the address there by hand. No CLI
-  removes it from a speaker audience. `pnpm erase-sponsor-contact --commit`
+  the organization's conferences. Remove the address there by hand.
+  `pnpm erase-speaker --commit` cannot do it afterwards, because the erased
+  profile no longer has the address. `pnpm erase-sponsor-contact --commit`
   removes it from the sponsor audiences, but of **every** organization, and it
   redacts the send records there too.
 - A `Workshop login` line that sends you to the server log: the signups that
@@ -144,7 +145,12 @@ person's `emailSignInToken` documents in every organization. They belong to the
 person's address, not to a tenant, and a live token is a way into their account.
 
 **Also on erase:** the address is removed from the speaker audiences (Resend)
-of this organization's conferences. The erase runs at
+of this organization's conferences, together with the person's other known
+addresses. An unsubscribed contact is removed too. This is also done when no
+speaker profile is found, because an opt-out stays on the list after the talk is
+gone. It is not done when the only profile found is a shared one that is kept:
+the next sync could add the person again, as subscribed. When one profile is
+erased and another with the same address is kept, the address is removed. The erase runs at
 `POST /api/admin/privacy/erase`, which has its own 300-second limit for the
 Session Feedback wait.
 
@@ -205,6 +211,10 @@ set. An erroneous erasure destroys another person's account.
 
 - You have the production Sanity **write** token in the environment
   (`SANITY_API_TOKEN_WRITE`) and `NEXT_PUBLIC_SANITY_*` set.
+- For `--commit` you also have the production `RESEND_API_KEY`, and the email
+  secret of every organization that has its own Resend account. Without the key
+  the tool stops before it writes. Without an organization's secret it looks in
+  the platform account instead and does not find that organization's contacts.
 - Identity is verified and logged (above).
 - You have the speaker's document `_id`. Find it without printing personal data
   into a shared channel:
@@ -264,6 +274,15 @@ affected document between the read and the commit (a speaker saving their own
 profile is the likeliest case), the whole transaction fails with a 409 and
 nothing lands. Re-run it: the operation is idempotent, so re-running is always
 safe.
+
+After the commit the tool prints the person's addresses and removes them from the
+speaker audiences on Resend, for every organization's conferences, opt-outs
+included. If the run stops before it is done, remove the printed addresses by
+hand. If it prints `NOT REMOVED from these speaker audiences`, remove the listed addresses
+there by hand. The tool exits 1, and a re-run cannot do it: the erased profile no
+longer has the addresses. After `OUTCOME UNKNOWN` it does not touch the
+audiences. Re-run it, and if the re-run says `already erased`, remove the printed
+addresses by hand.
 
 ### 3. Confirm the image asset was deleted
 
@@ -792,6 +811,10 @@ matches co-speaker invitations by address, deletes the organization's ones and
 prints `CLEAN` once none are left. Invitations at another organization's
 conferences are that organization's to delete; the page does not show them.
 
+The page also handles a person who is only left as an unsubscribed contact in a
+speaker audience. The preview finds no records, and erasing still removes the
+address from the organization's speaker and sponsor audiences.
+
 ### The limit: no live speaker document, no erasure
 
 The tool works from the subject's **live** `speaker` document. If they have none,
@@ -1019,7 +1042,8 @@ post variant loses its records of them, and an unposted one their tag and
 name (see step 3c); and a talk no other live speaker is left on loses its
 Feedback Code, and its Session Feedback responses (colours and comments) are
 folded into totals and deleted (see step 3d); and the profile snapshot on their
-talks (name, bio, links, photo key) is cleared whole (see step 3e).
+talks (name, bio, links, photo key) is cleared whole (see step 3e); and their
+addresses are removed from the speaker audiences on Resend (see step 2).
 
 ### A property worth understanding before you answer questions about it
 

@@ -23,11 +23,12 @@
 const h = vi.hoisted(() => ({
   resolveEmailSender: vi.fn(),
   isRateLimitError: vi.fn(() => false),
+  retryWithBackoff: vi.fn(),
 }))
 
 vi.mock('@/lib/email/config', () => ({
   resolveEmailSender: h.resolveEmailSender,
-  retryWithBackoff: async (fn: () => unknown) => await fn(),
+  retryWithBackoff: h.retryWithBackoff,
   delay: async () => {},
   isRateLimitError: h.isRateLimitError,
   EMAIL_CONFIG: { RATE_LIMIT_DELAY: 0, MAX_RETRIES: 3 },
@@ -59,6 +60,7 @@ let account: FakeAccount
 
 beforeEach(() => {
   vi.clearAllMocks()
+  h.retryWithBackoff.mockImplementation(async (fn: () => unknown) => await fn())
   account = fakeAccount()
   h.resolveEmailSender.mockResolvedValue({ client: account.client })
 })
@@ -194,6 +196,29 @@ describe('a removal must find the contact wherever it is (#895)', () => {
     expect(error?.message).toContain('Failed to list contacts')
     expect(account.contactsRemove).not.toHaveBeenCalled()
     expect(account.contactsIn(audienceId)).toHaveLength(30)
+  })
+
+  it('lists again when Resend answers a list call with a rate limit', async () => {
+    const real =
+      await vi.importActual<typeof import('@/lib/email/config')>(
+        '@/lib/email/config',
+      )
+    h.retryWithBackoff.mockImplementation(real.retryWithBackoff)
+    const audienceId = await liveAudience()
+    account.fillWith(audienceId, emails(3))
+    account.contactsList.mockResolvedValueOnce({
+      data: null,
+      error: { message: 'Too many requests' },
+    } as never)
+
+    const { success } = await removeContactFromAudience(
+      account.client,
+      audienceId,
+      'speaker-1@example.test',
+    )
+
+    expect(success).toBe(true)
+    expect(account.contactsIn(audienceId)).toHaveLength(2)
   })
 
   it('treats a failure on a LATER page as a failure, not as a short list', async () => {
@@ -664,7 +689,7 @@ describe('the speaker audience keeps its opt-outs (#1715)', () => {
   const speakers = (list: string[]) =>
     list.map((email) => ({ email, name: 'A Speaker', proposals: [] })) as never
 
-  it('keeps an unsubscribed speaker who is no longer eligible but still exists', async () => {
+  it('keeps an unsubscribed speaker who is no longer eligible', async () => {
     const { data } = await account.create({
       name: `Alpha Speakers [${CONF_ID}]`,
     })
@@ -677,13 +702,6 @@ describe('the speaker audience keeps its opt-outs (#1715)', () => {
     const result = await syncConferenceAudience(
       conference,
       speakers(['in@a.test']),
-      {
-        keepUnsubscribedIn: new Set([
-          'in@a.test',
-          'out@a.test',
-          'optout@a.test',
-        ]),
-      },
     )
 
     expect(result.success).toBe(true)
@@ -693,18 +711,83 @@ describe('the speaker audience keeps its opt-outs (#1715)', () => {
     ])
   })
 
-  it('removes the unsubscribed speaker once they no longer exist', async () => {
-    const { data } = await account.create({
-      name: `Alpha Speakers [${CONF_ID}]`,
-    })
-    account.fillWith(data.id, ['in@a.test', 'gone@a.test'], ['gone@a.test'])
+  it('leaves a speaker with no talk left unsubscribed when a later sync adds them again (#2374)', async () => {
+    const audienceId = await liveAudience()
+    // Past the first page of 100, and cased as Resend holds it.
+    account.fillWith(
+      audienceId,
+      ['in@a.test', ...emails(150), 'Gone@a.test'],
+      ['Gone@a.test'],
+    )
 
-    await syncConferenceAudience(conference, speakers(['in@a.test']), {
-      keepUnsubscribedIn: new Set(['in@a.test']),
-    })
+    await syncConferenceAudience(conference, speakers(['in@a.test']))
+    expect(account.contactsIn(audienceId)).toEqual(['in@a.test', 'Gone@a.test'])
 
-    expect(account.contactsIn(data.id)).toEqual(['in@a.test'])
+    await syncConferenceAudience(
+      conference,
+      speakers(['in@a.test', 'gone@a.test']),
+    )
+    expect(account.contactsCreate).not.toHaveBeenCalled()
+    const listed = await account.contactsList({ audienceId })
+    expect(listed.data!.data).toContainEqual(
+      expect.objectContaining({ email: 'Gone@a.test', unsubscribed: true }),
+    )
   })
+
+  it.each([
+    [
+      'the sync',
+      (_: string) => syncConferenceAudience(conference, speakers([])),
+    ],
+    [
+      'a single removal',
+      (audienceId: string) =>
+        removeSpeakerFromAudience(account.client, audienceId, 'late@a.test'),
+    ],
+  ])('keeps someone who unsubscribes while %s runs', async (_, run) => {
+    const audienceId = await liveAudience()
+    account.fillWith(audienceId, ['late@a.test'])
+    const list = account.contactsList.getMockImplementation()!
+    account.contactsList.mockImplementation(async (options) => {
+      const page = structuredClone(await list(options))
+      account.unsubscribe(audienceId, 'late@a.test')
+      return page
+    })
+
+    expect((await run(audienceId)).success).toBe(true)
+    expect(account.contactsIn(audienceId)).toEqual(['late@a.test'])
+  })
+
+  it('does not count a kept contact as removed', async () => {
+    const audienceId = await liveAudience()
+    account.fillWith(audienceId, ['late@a.test', 'out@a.test'])
+    account.contactsGet.mockResolvedValueOnce({
+      data: { id: 'x', email: 'late@a.test', unsubscribed: true },
+      error: null,
+    })
+
+    const result = await syncAudienceWithContacts(conference, 'speakers', [])
+
+    expect(result).toMatchObject({ success: true, removedCount: 1 })
+  })
+
+  it.each([
+    ['fails', { data: null, error: { message: 'Resend 500 on get' } }],
+    ['is empty', { data: null, error: null }],
+    ['has no status', { data: { id: 'x', email: 'out@a.test' }, error: null }],
+  ])(
+    'removes nobody when the read before the delete %s',
+    async (_, response) => {
+      const audienceId = await liveAudience()
+      account.fillWith(audienceId, ['out@a.test'])
+      account.contactsGet.mockResolvedValueOnce(response as never)
+
+      const result = await syncConferenceAudience(conference, speakers([]))
+
+      expect(result.success).toBe(false)
+      expect(account.contactsIn(audienceId)).toEqual(['out@a.test'])
+    },
+  )
 
   it('re-adding an existing unsubscribed speaker leaves them unsubscribed', async () => {
     const { data } = await account.create({

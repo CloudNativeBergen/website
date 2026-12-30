@@ -65,6 +65,10 @@ import type { ProposalExisting } from '@/lib/proposal/types'
 import { sendBroadcastEmail } from '@/lib/email/broadcast'
 import { syncConferenceAudience } from '@/lib/email/audience'
 import { removeFromSpeakerAudiences } from '@/lib/speaker/audience-erasure'
+import {
+  speakerEmailMatchSet,
+  type ErasureSpeakerDoc,
+} from '@/lib/speaker/erasure'
 import { isValidPortableText } from '@/lib/portabletext/validation'
 import type { PortableTextBlock } from '@portabletext/types'
 import {
@@ -173,31 +177,9 @@ async function syncConfirmedSpeakerAudience(
     })
   }
 
-  // Every speaker who still exists for the conference, in any status: their
-  // opt-out stays in the audience so a later re-add cannot resurrect it (#1715).
-  const { speakers: existingSpeakers, err: existingErr } =
-    await getSpeakersUncached(
-      conferenceId,
-      Object.values(Status),
-      false,
-      conference.organization?._ref ?? null,
-    )
-  if (existingErr) {
-    throw new TRPCError({
-      code: 'INTERNAL_SERVER_ERROR',
-      message: 'Failed to fetch speakers',
-    })
-  }
-  const keepUnsubscribedIn = new Set(
-    existingSpeakers
-      .map((s) => s.email?.trim().toLowerCase())
-      .filter((email): email is string => Boolean(email)),
-  )
-
   const { audienceId, syncedCount, error } = await syncConferenceAudience(
     conference,
     eligibleSpeakers,
-    { keepUnsubscribedIn },
   )
 
   if (error) {
@@ -1056,16 +1038,19 @@ export const speakerRouter = router({
         const orgId = await requireSpeakerInCurrentOrg(input.id, {
           requireExclusive: true,
         })
-        const email = await clientWrite.fetch<string | null>(
+        const person = await clientWrite.fetch<ErasureSpeakerDoc | null>(
           // groq-global-scoped: ownership checked by requireSpeakerInCurrentOrg above.
-          `*[_type == "speaker" && _id == $id][0].email`,
+          `*[_type == "speaker" && _id == $id][0]{ _id, _type, email, knownEmails }`,
           { id: input.id },
         )
         await deleteSpeaker(input.id)
-        // Best effort, after the delete: the sync keeps opt-outs of existing
-        // speakers, so a deleted one is taken out here (#1715).
-        if (email?.trim()) {
-          const failures = await removeFromSpeakerAudiences(email, orgId)
+        // Best effort, after the delete: the sync keeps every opt-out,
+        // so a deleted speaker is taken out here (#1715).
+        if (person) {
+          const failures = await removeFromSpeakerAudiences(
+            speakerEmailMatchSet(person),
+            orgId,
+          )
           if (failures.length > 0) {
             console.warn('[speaker.delete] audience removal incomplete:', {
               speakerId: input.id,

@@ -36,12 +36,15 @@ const seen: Seen[] = []
 let speaker: Record<string, unknown> = {}
 /** Refuse the merge-trail read once the erasure has been written. */
 let failVerification = false
+/** The conferences whose speaker audiences the CLI empties. */
+let conferences: Record<string, unknown>[] = []
 /** Apply the erasure, but answer it with this status. */
 let commitStatus = 200
 
 function answer(query: string): unknown {
   if (query.includes('releases::all()')) return []
   if (query.includes('_id == $speakerId')) return speaker
+  if (query.startsWith('*[_type == "conference"]{')) return conferences
   // Nothing else references the speaker or the asset: counts are 0 (the
   // asset is orphaned), lists are empty.
   const q = query.trim()
@@ -145,6 +148,7 @@ beforeEach(() => {
   seen.length = 0
   failVerification = false
   commitStatus = 200
+  conferences = []
   speaker = {
     _id: SPEAKER,
     _type: 'speaker',
@@ -158,11 +162,14 @@ beforeEach(() => {
   }
 })
 
-function run(): Promise<{ code: number; stdout: string; stderr: string }> {
+function run(
+  args = ['--commit'],
+  env: Record<string, string> = {},
+): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     execFile(
       'pnpm',
-      ['--silent', 'erase-speaker', SPEAKER, '--actor', 'test', '--commit'],
+      ['--silent', 'erase-speaker', SPEAKER, '--actor', 'test', ...args],
       {
         cwd: ROOT,
         timeout: 60_000,
@@ -173,6 +180,7 @@ function run(): Promise<{ code: number; stdout: string; stderr: string }> {
           NEXT_PUBLIC_SANITY_DATASET: 'test',
           SANITY_API_TOKEN_READ: 'read-token-for-test',
           SANITY_API_TOKEN_WRITE: WRITE_TOKEN,
+          ...env,
         },
       },
       (error, stdout, stderr) =>
@@ -235,6 +243,48 @@ describe('erase-speaker --commit', () => {
     expect(result.code).toBe(1)
   }, 90_000)
 
+  // Every call to Resend fails here: the preload refuses it.
+  it('exits 1 and names the addresses when a speaker audience is not reached (#2374)', async () => {
+    conferences = [{ _id: 'conf-a', title: 'Alpha', domains: [] }]
+    speaker.knownEmails = ['ada@example.com', 'ada@old.example']
+
+    const result = await run()
+
+    expect(result.stdout).toContain('Verification: CLEAN')
+    expect(result.stdout).toContain(
+      'NOT REMOVED from these speaker audiences (remove ada@example.com, ada@old.example by hand',
+    )
+    // Printed before the calls: a run stopped halfway must leave them.
+    expect(
+      result.stdout.indexOf(
+        'Removing from the speaker audiences: ada@example.com, ada@old.example',
+      ),
+    ).toBeGreaterThan(-1)
+    expect(result.stdout).toContain('  - conf-a: ')
+    expect(result.code).toBe(1)
+  }, 90_000)
+
+  // NODE_ENV=test skips the key check, so these runs must not have it.
+  const noResendKey = { NODE_ENV: 'production', RESEND_API_KEY: '' }
+
+  it('a dry run and --verify need no Resend key (#2374)', async () => {
+    const dryRun = await run([], noResendKey)
+    expect(dryRun.stderr).not.toContain('RESEND_API_KEY')
+    expect(dryRun.stdout).toContain('=== DRY RUN ===')
+
+    const verify = await run(['--verify'], noResendKey)
+    expect(verify.stdout).toContain('Verification: ')
+    expect(verify.code).toBe(0)
+  }, 90_000)
+
+  it('--commit without a Resend key stops before it writes (#2374)', async () => {
+    const result = await run(['--commit'], noResendKey)
+
+    expect(result.stderr).toContain('RESEND_API_KEY is not set')
+    expect(result.code).toBe(1)
+    expect(seen.filter((s) => s.path.includes('/data/mutate/'))).toEqual([])
+  }, 90_000)
+
   it('exits 1 and says the outcome is unknown when the commit gets no clear answer', async () => {
     commitStatus = 502
 
@@ -242,6 +292,9 @@ describe('erase-speaker --commit', () => {
 
     expect(speaker.name).toBe('Deleted speaker')
     expect(result.stderr).toContain('OUTCOME UNKNOWN')
+    expect(result.stdout).toContain(
+      'Speaker audiences NOT updated. If the re-run says "already erased", remove ada@example.com',
+    )
     expect(result.stderr).not.toContain('FAILED')
     expect(result.code).toBe(1)
     // The commit is sent once: a retry could answer 409 for our own write.

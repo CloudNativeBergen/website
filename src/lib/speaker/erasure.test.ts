@@ -297,6 +297,13 @@ describe('the field patch — replace, never unset', () => {
     expect(alreadyErased.speakerSetIfMissing).toEqual({})
   })
 
+  it('lists the addresses to take off the mailing lists (#2374)', () => {
+    expect(buildErasurePlan(inputs()).emails.sort()).toEqual([
+      'ada.l@work.io',
+      'ada@example.com',
+    ])
+  })
+
   it('builds the email match-set from email + knownEmails, normalised', () => {
     expect(speakerEmailMatchSet(speakerDoc())).toEqual([
       'ada@example.com',
@@ -469,6 +476,8 @@ describe('idempotency — the whole patch is a fixed point', () => {
 
     const second = buildErasurePlan(inputsFromStore(store))
     expect(second.noop).toBe(true)
+    // The placeholder address is on no mailing list.
+    expect(second.emails).toEqual([])
     expect(second.speakerSet).toEqual({})
     expect(second.speakerSetIfMissing).toEqual({})
     expect(second.speakerUnset).toEqual([])

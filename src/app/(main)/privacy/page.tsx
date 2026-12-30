@@ -130,7 +130,7 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
     )
   }
 
-  const lastUpdated = 'December 29, 2026'
+  const lastUpdated = 'December 30, 2026'
   const legal = await resolveLegalConfig(conference)
   const contactEmail = legal.contactEmail
   // EMPTY when no legal entity could be resolved. `legal.controllerResolved`
@@ -2122,6 +2122,13 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
                                 sponsor record; on an erasure request the
                                 recipient name and email are replaced by a
                                 marker and the rest of the record stays
+                              </div>
+                              <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                                If you unsubscribe from a conference&apos;s
+                                speaker emails, the email provider keeps your
+                                address, marked as unsubscribed, so that we do
+                                not email you again. It stays until you ask us
+                                to erase it.
                               </div>
                             </td>
                             <td className="px-6 py-4 text-sm text-gray-700 dark:text-gray-300">
