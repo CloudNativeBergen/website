@@ -152,6 +152,11 @@ interface FieldsetDef {
    * confirm token (supplied at runtime via the `currentDomain` prop).
    */
   dangerous?: { warning: string }
+  /**
+   * Save stays enabled on an unchanged form, unless some fields are read-only:
+   * saving again repairs a copy in D1 that differs (#2332).
+   */
+  resavable?: boolean
 }
 
 /**
@@ -490,6 +495,7 @@ export const FIELDSET_DEFS: Record<ConferenceFieldsetKey, FieldsetDef> = {
   ticketingIds: {
     title: 'External Integrations',
     subtitle: 'Ticketing provider & identifiers',
+    resavable: true,
     fields: [
       {
         name: 'ticketingProvider',
@@ -1287,7 +1293,7 @@ export function EditConferenceCard({
               size="md"
               disabled={
                 mutation.isPending ||
-                !isDirty ||
+                (!isDirty && !(def.resavable && !readOnlyFields?.length)) ||
                 !confirmSatisfied ||
                 liveTakenDomains.length > 0
               }

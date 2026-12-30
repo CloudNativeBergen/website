@@ -74,6 +74,7 @@ let ticketingByConference: Record<
   string,
   {
     ticketingProvider?: string | null
+    checkinCustomerId?: number | null
     checkinEventId?: number | null
     titoAccountSlug?: string | null
     titoEventSlug?: string | null
@@ -235,7 +236,7 @@ beforeEach(() => {
       // is checked against the EFFECTIVE binding, not just the fields sent.
       if (
         query.includes(
-          '{ ticketingProvider, checkinEventId, titoAccountSlug, titoEventSlug }',
+          '{ ticketingProvider, checkinEventId, titoAccountSlug, titoEventSlug',
         )
       ) {
         return ticketingByConference[CONFERENCE_ID] ?? null
@@ -1798,6 +1799,67 @@ describe('conference router — D1 write path (#1881)', () => {
     expect(lastSet).toMatchObject({ titoAccountSlug: 'acme' })
   })
 
+  // #2332: D1 can hold another event than the one the form shows.
+  describe('saving the shown ticketing settings again', () => {
+    const SHOWN = {
+      ticketingProvider: null,
+      checkinCustomerId: 5,
+      checkinEventId: 77,
+      titoAccountSlug: null,
+      titoEventSlug: null,
+    }
+    const save = (
+      platformOperator: boolean,
+      over: { checkinCustomerId?: number } = {},
+    ) =>
+      makeCaller({ isOrganizer: true, platformOperator }).updateTicketingIds({
+        ...SHOWN,
+        ...over,
+      })
+    const sentToD1 = () => JSON.parse(apiCalls()[0][1].body).variables.input
+    beforeEach(() => {
+      vi.stubEnv('PLATFORM_ORG_ID', PLATFORM_ORG_ID)
+      ticketingByConference[CONFERENCE_ID] = {
+        checkinCustomerId: 5,
+        checkinEventId: 77,
+      }
+    })
+
+    it('by an operator sends the event to D1 too', async () => {
+      await save(true)
+      expect(sentToD1()).toEqual(SHOWN)
+    })
+
+    it('by an operator who changed another field leaves the event in D1 alone', async () => {
+      await save(true, { checkinCustomerId: 6 })
+      expect(sentToD1()).toEqual({
+        ticketingProvider: null,
+        checkinCustomerId: 6,
+      })
+    })
+
+    it('by an organizer never sends the event: only an operator may rebind', async () => {
+      await save(false)
+      expect(sentToD1()).toEqual({
+        ticketingProvider: null,
+        checkinCustomerId: 5,
+      })
+    })
+
+    it('fails, and leaves Sanity alone, for an edition without a D1 row', async () => {
+      const base = fetchMock.getMockImplementation()!
+      fetchMock.mockImplementation(async (url: URL | string, init) =>
+        String(init?.body).includes('updateConference')
+          ? ok({ errors: [{ message: 'conference not found' }] })
+          : base(url, init),
+      )
+      await expect(save(true)).rejects.toMatchObject({
+        message: 'Failed to update conference settings',
+      })
+      expect(commitMock).not.toHaveBeenCalled()
+    })
+  })
+
   it('for a d1_write tenant with only moved fields, writes only to D1 and leaves Sanity untouched (#1997)', async () => {
     await makeCaller({ isOrganizer: true }).updateVenue({
       venueName: 'Grieghallen',
@@ -1871,6 +1933,40 @@ describe('conference router — D1 write path (#1881)', () => {
       expect.stringContaining('were not refreshed'),
       expect.any(Error),
     )
+  })
+
+  // #2325: a reopen waits for the site, up to twice.
+  it('waits longer for the lifecycle change, and for nothing else', async () => {
+    const limits = vi.spyOn(AbortSignal, 'timeout')
+    const limitOf = (text: string) => {
+      const [, init] = fetchMock.mock.calls.find(([, i]) =>
+        String(i?.body).includes(text),
+      )!
+      const at = limits.mock.results.findIndex((r) => r.value === init.signal)
+      return limits.mock.calls[at][0]
+    }
+    await makeCaller({ isOrganizer: true }).updateLifecycleStatus({
+      lifecycleStatus: null,
+    })
+    expect(limitOf('setConferenceLifecycle')).toBe(40_000)
+    expect(limitOf('updateConference')).toBe(5000)
+    limits.mockRestore()
+  })
+
+  it('says that the outcome is unknown when the lifecycle change times out', async () => {
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (url: URL | string, init) => {
+      if (String(init?.body).includes('setConferenceLifecycle'))
+        throw new DOMException('internal detail', 'TimeoutError')
+      return base(url, init)
+    })
+    const error = await makeCaller({ isOrganizer: true })
+      .updateLifecycleStatus({ lifecycleStatus: null })
+      .catch((e) => e)
+    expect(error.code).toBe('GATEWAY_TIMEOUT')
+    expect(error.message).toContain('may or may not have changed')
+    expect(error.message).not.toContain('internal detail')
+    expect(commitMock).not.toHaveBeenCalled()
   })
 
   it('never calls Sanity or the conference write when the lifecycle write fails', async () => {

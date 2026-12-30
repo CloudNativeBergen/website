@@ -908,12 +908,13 @@ export const conferenceRouter = router({
       const conferenceId = await resolveConferenceId()
       const current = await clientReadUncached.fetch<{
         ticketingProvider?: 'checkin' | 'tito' | null
+        checkinCustomerId?: number | null
         checkinEventId?: number | null
         titoAccountSlug?: string | null
         titoEventSlug?: string | null
       } | null>(
         // groq-global: keyed by the SERVER-resolved conference id, never client input.
-        `*[_type == "conference" && _id == $id][0]{ ticketingProvider, checkinEventId, titoAccountSlug, titoEventSlug }`,
+        `*[_type == "conference" && _id == $id][0]{ ticketingProvider, checkinEventId, titoAccountSlug, titoEventSlug, checkinCustomerId }`,
         { id: conferenceId },
         { cache: 'no-store' },
       )
@@ -942,7 +943,8 @@ export const conferenceRouter = router({
         (effective.titoAccountSlug || null) !==
           (current?.titoAccountSlug || null) ||
         (effective.titoEventSlug || null) !== (current?.titoEventSlug || null)
-      if (bindingChanged && !(await isPlatformOperator(ctx.session?.speaker))) {
+      const operator = await isPlatformOperator(ctx.session?.speaker)
+      if (bindingChanged && !operator) {
         throw new TRPCError({
           code: 'FORBIDDEN',
           message:
@@ -967,13 +969,26 @@ export const conferenceRouter = router({
         })
       }
       // An ordinary save re-sends the binding: keep the unchanged keys out of
-      // the D1 write, so it never counts as a rebind there (#2080).
+      // the D1 write, so it never counts as a rebind there (#2080), nor
+      // replaces a newer D1 value nobody meant to touch.
       const unchanged = (
         ['checkinEventId', 'titoAccountSlug', 'titoEventSlug'] as const
       ).filter(
         (k) => k in input && (effective[k] || null) === (current?.[k] || null),
       )
-      return applyConferencePatch(conferenceId, input, { d1Omit: unchanged })
+      // A save that changes nothing here has one purpose: to repair a D1 that
+      // differs from what the form shows (#2332). It can rebind the event in
+      // D1, so it is the operator's, like any other change of the binding.
+      const repair =
+        operator &&
+        Object.entries(input).every(
+          ([k, v]) =>
+            v === undefined ||
+            (v || null) === (current?.[k as keyof typeof input] || null),
+        )
+      return applyConferencePatch(conferenceId, input, {
+        d1Omit: repair ? [] : unchanged,
+      })
     }),
 
   /**

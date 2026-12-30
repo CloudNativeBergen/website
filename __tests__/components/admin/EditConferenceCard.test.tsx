@@ -156,6 +156,32 @@ describe('EditConferenceCard', () => {
     expect(payload.tagline).toBeNull()
   })
 
+  // #2332: the same values again repair a copy in D1 that differs.
+  it('lets whoever may edit the event save the ticketing settings unchanged', () => {
+    const ticketing = {
+      fieldset: 'ticketingIds' as const,
+      initialValues: { checkinEventId: 77 },
+      defaultOpen: true,
+    }
+    renderCard({ ...ticketing, readOnlyFields: ['checkinEventId'] })
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+    cleanup()
+
+    renderCard(ticketing)
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(mutateMocks.updateTicketingIds).toHaveBeenCalledWith(
+      expect.objectContaining({ checkinEventId: 77 }),
+    )
+    cleanup()
+
+    renderCard({
+      fieldset: 'basicInfo',
+      initialValues: { title: 'DevOpsDays', organizer: 'CNB' },
+      defaultOpen: true,
+    })
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+
   it('wires the dirty-close guard: editing then closing prompts a discard confirm', () => {
     renderCard({
       fieldset: 'venue',
