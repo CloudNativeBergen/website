@@ -143,6 +143,15 @@ async function status() {
     .first<Record<string, unknown>>()
   return row && { ...row, detail: JSON.parse(String(row.detail)) }
 }
+/** The database, with a call before each batch. */
+const watched = (before: (statements: unknown[]) => unknown) =>
+  ({
+    prepare: (sql: string) => db.prepare(sql),
+    batch: async (statements: D1PreparedStatement[]) => {
+      await before(statements)
+      return db.batch(statements)
+    },
+  }) as unknown as D1Database
 const all = async <T = Record<string, unknown>>(sql: string) =>
   (await db.prepare(sql).all<T>()).results
 const records = () =>
@@ -518,6 +527,15 @@ describe('erased', () => {
     expect([(await people())[0], (await records()).slice(0, 2)]).toEqual(before)
   })
 
+  it('keeps the first erasure date', async () => {
+    erase('s1')
+    await run()
+    const first = (await people())[0].erased_at
+    doc('s1').erasedAt = '2026-12-30T20:00:00Z'
+    await run(1)
+    expect((await people())[0].erased_at).toBe(first)
+  })
+
   it('clears text that is still stored for an erased person', async () => {
     await run()
     erase('s1')
@@ -608,6 +626,21 @@ describe('two runs at once', () => {
     })
     expect(await brief()).toEqual(BASE)
   })
+})
+
+it('a person erased between the read of D1 and the write is not marked removed', async () => {
+  await run()
+  drop('s1')
+  let batches = 0
+  const DB = watched(async () => {
+    if (++batches === 2)
+      await db.exec(
+        "UPDATE speaker_person SET erased_at = 1 WHERE speaker_id = 's1'",
+      )
+  })
+  await run(1, 'write', DB)
+  expect((await people())[0]).toMatchObject({ erased_at: 1, removed_at: null })
+  expect((await records())[0]).toMatchObject(TEXT)
 })
 
 describe('removed and returned', () => {
@@ -733,6 +766,16 @@ describe('a document that cannot be mapped', () => {
       BASE[2],
     ])
     expect((await people())[1].removed_at).toBeNull()
+  })
+
+  it('does not include large ones: they are split over statements', async () => {
+    for (const id of ['s1', 's2']) doc(id).bio = 'b'.repeat(250_000)
+    const sizes: number[] = []
+    const DB = watched((statements) => sizes.push(statements.length))
+    const { detail } = (await run(0, 'write', DB))!
+    expect(detail).toMatchObject({ unreadable: 0, changed: 3 })
+    // The three reads. Then four fixed statements, and one for each record.
+    expect(sizes).toEqual([3, 7])
   })
 
   it('includes one that is too large for the database', async () => {
