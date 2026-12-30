@@ -330,7 +330,7 @@ export function ImageGrid({
                   : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100'
               }`}
             >
-              <div className="text-sm text-white">
+              <div className="pr-9 text-sm text-white">
                 <p className="font-medium">{image.photographer}</p>
                 <p className="text-xs opacity-90">{image.location}</p>
                 <p className="text-xs opacity-90">
@@ -344,72 +344,72 @@ export function ImageGrid({
               </div>
             </div>
 
-            <div
-              className={`pointer-events-none absolute inset-x-10 top-2 z-10 flex flex-wrap justify-center gap-1.5 transition-opacity ${
-                hoveredImage === image._id
-                  ? 'opacity-100'
-                  : 'opacity-0 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
-              }`}
-            >
-              {downloadHref(image) && (
-                <a
-                  href={downloadHref(image)}
-                  download
-                  onClick={(e) => e.stopPropagation()}
+            {downloadHref(image) && (
+              <a
+                href={downloadHref(image)}
+                download
+                className={`absolute right-2 bottom-2 z-10 rounded-full bg-white p-2 text-gray-700 shadow-lg transition-opacity hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700 ${
+                  hoveredImage === image._id
+                    ? 'opacity-100'
+                    : 'opacity-0 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
+                }`}
+                title="Download full-size photo"
+                aria-label={`Download full-size photo: ${image.imageAlt || 'image'}`}
+              >
+                <ArrowDownTrayIcon className="size-5" aria-hidden="true" />
+              </a>
+            )}
+
+            {!readOnly && (
+              <div
+                className={`pointer-events-none absolute inset-x-10 top-2 z-10 flex justify-center gap-1.5 transition-opacity ${
+                  hoveredImage === image._id
+                    ? 'opacity-100'
+                    : 'opacity-0 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
+                }`}
+              >
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onImageUpdate(image)
+                  }}
                   className="pointer-events-auto rounded-full bg-white p-2 text-gray-700 shadow-lg hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-                  title="Download full-size photo"
-                  aria-label={`Download full-size photo: ${image.imageAlt || 'image'}`}
+                  title="Edit metadata"
+                  aria-label={`Edit metadata for ${image.imageAlt || 'image'}`}
                 >
-                  <ArrowDownTrayIcon className="size-5" aria-hidden="true" />
-                </a>
-              )}
-              {!readOnly && (
-                <>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onImageUpdate(image)
-                    }}
-                    className="pointer-events-auto rounded-full bg-white p-2 text-gray-700 shadow-lg hover:bg-gray-100 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-                    title="Edit metadata"
-                    aria-label={`Edit metadata for ${image.imageAlt || 'image'}`}
-                  >
-                    <PencilIcon className="size-5" />
-                  </button>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      handleToggleFeatured(image._id, !image.featured)
-                    }}
-                    disabled={loadingStates[image._id]}
-                    className="pointer-events-auto rounded-full bg-white p-2 text-gray-700 shadow-lg hover:bg-gray-100 disabled:opacity-50 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
-                    title={
-                      image.featured
-                        ? 'Remove from featured'
-                        : 'Add to featured'
-                    }
-                    aria-label={`${image.featured ? 'Remove from featured' : 'Add to featured'}: ${image.imageAlt || 'image'}`}
-                  >
-                    {image.featured ? (
-                      <StarIconSolid className="size-5 text-yellow-500" />
-                    ) : (
-                      <StarIcon className="size-5" />
-                    )}
-                  </button>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setDeleteConfirmId(image._id)
-                    }}
-                    className="pointer-events-auto rounded-full bg-white p-2 text-red-600 shadow-lg hover:bg-red-50 dark:bg-gray-800 dark:text-red-400 dark:hover:bg-gray-700"
-                    title="Delete image"
-                    aria-label={`Delete ${image.imageAlt || 'image'}`}
-                  >
-                    <TrashIcon className="size-5" />
-                  </button>
-                </>
-              )}
-            </div>
+                  <PencilIcon className="size-5" />
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleToggleFeatured(image._id, !image.featured)
+                  }}
+                  disabled={loadingStates[image._id]}
+                  className="pointer-events-auto rounded-full bg-white p-2 text-gray-700 shadow-lg hover:bg-gray-100 disabled:opacity-50 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+                  title={
+                    image.featured ? 'Remove from featured' : 'Add to featured'
+                  }
+                  aria-label={`${image.featured ? 'Remove from featured' : 'Add to featured'}: ${image.imageAlt || 'image'}`}
+                >
+                  {image.featured ? (
+                    <StarIconSolid className="size-5 text-yellow-500" />
+                  ) : (
+                    <StarIcon className="size-5" />
+                  )}
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setDeleteConfirmId(image._id)
+                  }}
+                  className="pointer-events-auto rounded-full bg-white p-2 text-red-600 shadow-lg hover:bg-red-50 dark:bg-gray-800 dark:text-red-400 dark:hover:bg-gray-700"
+                  title="Delete image"
+                  aria-label={`Delete ${image.imageAlt || 'image'}`}
+                >
+                  <TrashIcon className="size-5" />
+                </button>
+              </div>
+            )}
           </div>
         ))}
       </div>
