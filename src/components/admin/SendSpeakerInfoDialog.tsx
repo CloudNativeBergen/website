@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { AdminButton } from '@/components/admin/AdminButton'
+import { SettingsUnavailable } from '@/components/admin/SettingsUnavailable'
 import { ModalShell } from '@/components/ModalShell'
 import { useNotification } from './NotificationProvider'
 import { api } from '@/lib/trpc/client'
@@ -117,6 +118,8 @@ export interface SendSpeakerInfoDialogProps {
   behind: number
   /** The saved channel, with or without `#`; empty when unset. */
   slackChannel: string
+  /** The current channel could not be read: it cannot be edited here. */
+  settingsUnavailable?: boolean
 }
 
 type Phase = 'compose' | 'sending' | 'slack-failed' | 'done'
@@ -133,6 +136,7 @@ export function SendSpeakerInfoDialog({
   speakers,
   behind,
   slackChannel,
+  settingsUnavailable = false,
 }: SendSpeakerInfoDialogProps) {
   const { showNotification } = useNotification()
   const utils = api.useUtils()
@@ -352,10 +356,14 @@ export function SendSpeakerInfoDialog({
                 <span className="text-gray-500">(no channel set)</span>
               )}
             </label>
-            <SlackChannelField
-              current={slackChannel}
-              onSaved={(c) => setSlack(!!c)}
-            />
+            {settingsUnavailable ? (
+              <SettingsUnavailable />
+            ) : (
+              <SlackChannelField
+                current={slackChannel}
+                onSaved={(c) => setSlack(!!c)}
+              />
+            )}
           </fieldset>
 
           {email && (

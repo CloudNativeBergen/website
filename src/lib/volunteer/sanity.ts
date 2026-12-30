@@ -8,10 +8,15 @@ import {
   VolunteerStatus,
   VolunteerWithConference,
 } from './types'
-import { mergeConferences } from '@/lib/conference/merge'
+import {
+  mergeConferences,
+  settingsFrozen,
+  type ConferenceCandidate,
+} from '@/lib/conference/merge'
 
 async function enrichVolunteersConference(
   volunteers: VolunteerWithConference[],
+  onFallback?: () => void,
 ): Promise<VolunteerWithConference[]> {
   if (!volunteers || volunteers.length === 0) return []
   const confCache = new Map<
@@ -29,7 +34,10 @@ async function enrichVolunteersConference(
     organization: c.organization?._ref ? { _ref: c.organization._ref } : null,
   }))
   // The volunteer Slack invite is members-only (#2038).
-  const mergedConfs = await mergeConferences(candidates, { settings: true })
+  const mergedConfs = await mergeConferences(candidates, {
+    settings: true,
+    onFallback,
+  })
   const confMap = new Map(mergedConfs.map((c) => [c._id, c]))
   return volunteers.map((v) => {
     const conf = v.conference
@@ -44,8 +52,9 @@ async function enrichVolunteersConference(
 
 async function enrichVolunteerConference(
   volunteer: VolunteerWithConference,
+  onFallback?: () => void,
 ): Promise<VolunteerWithConference> {
-  const [enriched] = await enrichVolunteersConference([volunteer])
+  const [enriched] = await enrichVolunteersConference([volunteer], onFallback)
   return enriched
 }
 
@@ -120,9 +129,20 @@ export async function getVolunteersByConference(
   }
 }
 
+/**
+ * One volunteer with the conference. With `checkSettings`, also whether the
+ * conference's links may be old ones, so they must not be offered for editing
+ * (#1997). It is beside the volunteer, never on it: the public confirm page
+ * reads here too.
+ */
 export async function getVolunteerById(
   id: string,
-): Promise<{ volunteer: VolunteerWithConference | null; error: Error | null }> {
+  { checkSettings = false }: { checkSettings?: boolean } = {},
+): Promise<{
+  volunteer: VolunteerWithConference | null
+  error: Error | null
+  settingsUnavailable?: boolean
+}> {
   try {
     // groq-global-scoped: point read by id; router callers assert
     // requireDocumentInCurrentConference(id, 'volunteer') or check the
@@ -180,9 +200,19 @@ export async function getVolunteerById(
       query,
       { id },
     )
+    if (!volunteer) return { volunteer: null, error: null }
+    let fellBack = false
+    const enriched = await enrichVolunteerConference(volunteer, () => {
+      fellBack = true
+    })
     return {
-      volunteer: volunteer ? await enrichVolunteerConference(volunteer) : null,
+      volunteer: enriched,
       error: null,
+      ...(checkSettings && {
+        settingsUnavailable:
+          fellBack &&
+          (await settingsFrozen(volunteer.conference as ConferenceCandidate)),
+      }),
     }
   } catch (error) {
     return {

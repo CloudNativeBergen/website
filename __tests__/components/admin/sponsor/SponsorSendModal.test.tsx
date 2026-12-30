@@ -757,6 +757,19 @@ describe('discount kind', () => {
     )
   })
 
+  it('offers no invite link field when the current link could not be loaded (#1997)', () => {
+    h.codeOptions = {
+      ...options,
+      hasSponsorInviteLink: false,
+      settingsUnavailable: true,
+    }
+    renderModal({}, 'discount')
+    expect(screen.queryByLabelText('Sponsor ticket invite link')).toBeNull()
+    expect(
+      screen.getByText(/could not be loaded.*Reload the page/),
+    ).toBeInTheDocument()
+  })
+
   it('lets the organizer paste the invite link and save it to the conference', async () => {
     h.codeOptions = {
       ...options,

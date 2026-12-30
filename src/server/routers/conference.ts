@@ -122,7 +122,7 @@ import { buildBriefingSlackMessage } from '@/lib/slack/speaker-briefing'
 import { postSlackMessage } from '@/lib/slack/client'
 import { resolveConferenceSlackToken } from '@/lib/slack/token'
 import { conferenceBaseUrl } from '@/lib/conference/baseUrl'
-import { mergeConference } from '@/lib/conference/merge'
+import { mergeConference, settingsFrozen } from '@/lib/conference/merge'
 import { osloTodayDateString } from '@/lib/time'
 import {
   redatePlanForConference,
@@ -131,20 +131,27 @@ import {
 
 /** The current domain's conference, for the speaker briefing procedures. */
 async function briefingConference() {
+  return (await readBriefingConference()).conference
+}
+
+/** {@link briefingConference}, and whether its channel can be edited. */
+async function readBriefingConference() {
   // Uncached: a send right after a save must see the saved info.
-  const { conference, error } = await getConferenceForCurrentDomain({
-    uncached: true,
-    // The speaker Slack invite (#164) is part of the briefing and its hash.
-    includeSpeakerRegistrationLink: true,
-    includeTicketSetup: true,
-  })
+  const { conference, error, settingsUnavailable } =
+    await getConferenceForCurrentDomain({
+      uncached: true,
+      // The speaker Slack invite (#164) is part of the briefing and its hash.
+      includeSpeakerRegistrationLink: true,
+      includeTicketSetup: true,
+      checkSettings: true,
+    })
   if (error || !conference?._id) {
     throw new TRPCError({
       code: 'NOT_FOUND',
       message: 'Could not resolve conference from domain',
     })
   }
-  return conference
+  return { conference, settingsUnavailable }
 }
 
 /**
@@ -598,9 +605,23 @@ export async function createEditionFromSource(
     })
   }
   // #1997: D1 owns the moved fields, the members-only channels included, so
-  // clone from the merged values; editorial fields stay Sanity's. Unflagged or
-  // failing: Sanity as-is.
-  const source = await mergeConference(sanitySource, { ticketSetup: true })
+  // clone from the merged values; editorial fields stay Sanity's. Unflagged:
+  // Sanity as-is. If D1 cannot be read, Sanity's copy of those fields may be
+  // old, and the new edition would keep the old values: refuse before any write.
+  let fellBack = false
+  const source = await mergeConference(sanitySource, {
+    ticketSetup: true,
+    onFallback: () => {
+      fellBack = true
+    },
+  })
+  if (fellBack && (await settingsFrozen(sanitySource))) {
+    throw new TRPCError({
+      code: 'SERVICE_UNAVAILABLE',
+      message:
+        'The current settings could not be loaded, so no edition was created. Wait a minute and try again.',
+    })
+  }
 
   // GLOBAL domain uniqueness — the authority. `input.domains` is already
   // normalized/validated for shape by the schema. Uniqueness is judged by
@@ -1148,7 +1169,7 @@ export const conferenceRouter = router({
    * confirmed speakers of THAT conference are loaded.
    */
   briefingSpeakers: adminProcedure.query(async () => {
-    const conference = await briefingConference()
+    const { conference, settingsUnavailable } = await readBriefingConference()
     const speakers = await loadBriefingSpeakers(conference)
     const version = briefingVersion(conference)
     const history = await getBriefingSendHistory(
@@ -1170,6 +1191,7 @@ export const conferenceRouter = router({
       version,
       history,
       slackChannel: conference.speakerSlackChannel ?? null,
+      settingsUnavailable,
       slackLastPostedAt: slack?.lastSentAt ?? null,
       ended: briefingClosed(conference),
     }

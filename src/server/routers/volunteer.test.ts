@@ -458,3 +458,18 @@ describe('volunteer.declineAttendance', () => {
     expect(declineVolunteerAttendanceMock).not.toHaveBeenCalled()
   })
 })
+
+describe('volunteer.admin.getById — conference links that may be old (#1997)', () => {
+  it.each([true, false])('settingsUnavailable %s', async (unavailable) => {
+    getVolunteerByIdMock.mockResolvedValue({
+      volunteer: { _id: 'vol-1', name: 'Ada' },
+      error: null,
+      settingsUnavailable: unavailable,
+    })
+    const res = await makeCaller().admin.getById({ id: 'vol-1' })
+    expect(getVolunteerByIdMock).toHaveBeenCalledWith('vol-1', {
+      checkSettings: true,
+    })
+    expect(res.settingsUnavailable ?? false).toBe(unavailable)
+  })
+})

@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { AdminButton } from '@/components/admin/AdminButton'
+import { SettingsUnavailable } from '@/components/admin/SettingsUnavailable'
 import { api } from '@/lib/trpc/client'
 import { formatDateTimeSafe } from '@/lib/time'
 import {
@@ -84,7 +85,12 @@ export function SpeakerBriefingPanel() {
         <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
           Slack
         </h3>
-        {data && <SlackChannelField current={data.slackChannel ?? ''} />}
+        {data &&
+          (data.settingsUnavailable ? (
+            <SettingsUnavailable />
+          ) : (
+            <SlackChannelField current={data.slackChannel ?? ''} />
+          ))}
         {data?.slackLastPostedAt && (
           <p className="text-sm text-gray-600 dark:text-gray-400">
             Last posted {formatDateTimeSafe(data.slackLastPostedAt)}
@@ -99,6 +105,7 @@ export function SpeakerBriefingPanel() {
           speakers={data.speakers}
           behind={behind}
           slackChannel={data.slackChannel ?? ''}
+          settingsUnavailable={data.settingsUnavailable}
         />
       )}
     </section>

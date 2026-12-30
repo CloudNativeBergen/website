@@ -3,6 +3,7 @@
 import { useState, useMemo, type ReactNode } from 'react'
 import { TicketSalesChartDisplay } from './TicketSalesChartDisplay'
 import { TargetConfigEditor } from './TargetConfigEditor'
+import { SettingsUnavailable } from './SettingsUnavailable'
 import type {
   TicketAnalysisOutcome,
   SalesTargetConfig,
@@ -48,6 +49,8 @@ interface TicketAnalysisClientProps {
   amountsIncludeVat?: boolean
   /** Replaces the chart below `sm` — see `TicketSalesChartDisplay`. */
   chartFallback?: ReactNode
+  /** The current capacity and targets could not be read: no editor. */
+  settingsUnavailable?: boolean
 }
 
 export function TicketAnalysisClient({
@@ -60,6 +63,7 @@ export function TicketAnalysisClient({
   defaultTargetConfig,
   amountsIncludeVat,
   chartFallback,
+  settingsUnavailable = false,
 }: TicketAnalysisClientProps) {
   const [includeFreeTickets, setIncludeFreeTickets] = useState(false)
 
@@ -128,11 +132,15 @@ export function TicketAnalysisClient({
       </div>
 
       <div className="mt-8">
-        <TargetConfigEditor
-          currentConfig={conference.ticketTargets || defaultTargetConfig}
-          capacity={conference.ticketCapacity ?? 0}
-          currentTicketsSold={currentData.count}
-        />
+        {settingsUnavailable ? (
+          <SettingsUnavailable />
+        ) : (
+          <TargetConfigEditor
+            currentConfig={conference.ticketTargets || defaultTargetConfig}
+            capacity={conference.ticketCapacity ?? 0}
+            currentTicketsSold={currentData.count}
+          />
+        )}
       </div>
     </>
   )

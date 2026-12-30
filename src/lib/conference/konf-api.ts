@@ -361,13 +361,19 @@ async function readKonfApiConference(
  * The lifecycle (#1997) maps onto Sanity's `lifecycleStatus` override:
  * `cancelled` and `archived` set it, `live` clears it, and null (a draft, to
  * a non-member) or an unknown value keeps Sanity's.
+ *
+ * `onFallback` is called when the settings are still Sanity's: any failure,
+ * and the lifecycle-only answer for a cancelled or archived edition.
  */
 export async function mergeKonfApiConference(
   host: string,
   conference: Conference,
+  onFallback?: () => void,
 ): Promise<Conference> {
   try {
     const api = await fetchKonfApiConference(host, conference._id)
+    // The lifecycle-only answer has no settings.
+    if (!('contactEmail' in api)) onFallback?.()
     const {
       id,
       primaryColor,
@@ -412,6 +418,7 @@ export async function mergeKonfApiConference(
       `[konf-api] falling back to Sanity for ${host}:`,
       (err as Error).message,
     )
+    onFallback?.()
     return conference
   }
 }
@@ -483,11 +490,15 @@ export const TICKET_SETUP_FIELDS = [
  * only when D1 holds a valid value; null, a bad value or any failure keeps
  * Sanity's. For a d1_write tenant that copy is frozen for the phase 2 settings,
  * ticketCapacity and ticketTargets (#1997), and still written for the rest.
+ * `onFallback` is called when the read failed.
  */
 export async function mergeTicketSetup<T extends { _id: string }>(
   host: string,
   conference: T,
-  { settingsOnly = false }: { settingsOnly?: boolean } = {},
+  {
+    settingsOnly = false,
+    onFallback,
+  }: { settingsOnly?: boolean; onFallback?: () => void } = {},
 ): Promise<T> {
   let p: PrivateConference
   try {
@@ -497,6 +508,7 @@ export async function mergeTicketSetup<T extends { _id: string }>(
       `[konf-api] members-only fields fall back to Sanity for ${host}:`,
       (err as Error).message,
     )
+    onFallback?.()
     return conference
   }
   const merged = { ...conference } as Record<string, unknown>

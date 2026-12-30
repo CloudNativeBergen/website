@@ -8,6 +8,7 @@ import {
 import { PencilSquareIcon, ArrowUpRightIcon } from '@heroicons/react/24/outline'
 import { CollapsibleGroup } from './CollapsibleGroup'
 import { FilterableCard } from './SettingsFilter'
+import { SettingsUnavailable } from '@/components/admin/SettingsUnavailable'
 
 /**
  * Presentational primitives for the admin Settings page. Extracted from the
@@ -36,6 +37,7 @@ export function InfoCard({
   editUrl,
   manageLink,
   action,
+  unavailable = false,
   id,
 }: {
   title: string
@@ -60,6 +62,11 @@ export function InfoCard({
    * read-only values and refreshes after a save.
    */
   action?: ReactNode
+  /**
+   * The current values could not be read: a notice replaces the values and
+   * every way to edit them.
+   */
+  unavailable?: boolean
 }) {
   return (
     <FilterableCard title={title}>
@@ -80,15 +87,17 @@ export function InfoCard({
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             {/* One or the other, per the contract above: an in-app manage
               link supersedes the Studio deep-link. */}
-            {manageLink ? (
+            {unavailable ? null : manageLink ? (
               <ManageLink {...manageLink} />
             ) : (
               <StudioEditLink editUrl={editUrl} />
             )}
-            {action}
+            {!unavailable && action}
           </div>
         </div>
-        <div className="space-y-3">{children}</div>
+        <div className="space-y-3">
+          {unavailable ? <SettingsUnavailable /> : children}
+        </div>
       </div>
     </FilterableCard>
   )

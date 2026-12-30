@@ -215,13 +215,18 @@ type TicketSweepConference = NonNullable<
 async function ticketSweepContext(): Promise<{
   conference: TicketSweepConference
   proposals: ProposalExisting[]
+  settingsUnavailable?: boolean
 }> {
-  const { conference, error: conferenceError } =
-    await getConferenceForCurrentDomain({
-      includeSpeakerRegistrationLink: true,
-      uncached: true,
-      includeTicketSetup: true,
-    })
+  const {
+    conference,
+    error: conferenceError,
+    settingsUnavailable,
+  } = await getConferenceForCurrentDomain({
+    includeSpeakerRegistrationLink: true,
+    uncached: true,
+    includeTicketSetup: true,
+    checkSettings: true,
+  })
 
   if (conferenceError || !conference) {
     throw new TRPCError({
@@ -242,7 +247,27 @@ async function ticketSweepContext(): Promise<{
     })
   }
 
-  return { conference, proposals }
+  return { conference, proposals, settingsUnavailable }
+}
+
+/**
+ * {@link hasUsableRegistrationLink}, refusing to answer "no" when the current
+ * settings could not be read (#1997): on a "no" the client offers to save a
+ * link, which would replace the current one.
+ */
+function hasLinkOrThrow(
+  conference: TicketSweepConference,
+  settingsUnavailable: boolean | undefined,
+): boolean {
+  const usable = hasUsableRegistrationLink(conference)
+  if (!usable && settingsUnavailable) {
+    throw new TRPCError({
+      code: 'SERVICE_UNAVAILABLE',
+      message:
+        'The current settings could not be loaded. Reload the page and try again.',
+    })
+  }
+  return usable
 }
 
 /** One proposal through the shared issuance path. */
@@ -1655,7 +1680,12 @@ export const speakerRouter = router({
      * disagree with the send is worse than no preview.
      */
     ticketInvitationPreview: adminProcedure.query(async () => {
-      const { conference, proposals } = await ticketSweepContext()
+      const { conference, proposals, settingsUnavailable } =
+        await ticketSweepContext()
+      const hasRegistrationLink = hasLinkOrThrow(
+        conference,
+        settingsUnavailable,
+      )
       const totals = await runTicketSweep(conference, proposals, {
         dryRun: true,
       })
@@ -1690,7 +1720,7 @@ export const speakerRouter = router({
          * invitation, is what produced the incident this guard exists for. The
          * link itself never leaves the server.
          */
-        hasRegistrationLink: hasUsableRegistrationLink(conference),
+        hasRegistrationLink,
       }
     }),
 
@@ -1704,11 +1734,13 @@ export const speakerRouter = router({
      * every row, and this is the cheap half of it.
      */
     ticketInvitationConfig: adminProcedure.query(async () => {
-      const { conference, error } = await getConferenceForCurrentDomain({
-        includeSpeakerRegistrationLink: true,
-        uncached: true,
-        includeTicketSetup: true,
-      })
+      const { conference, error, settingsUnavailable } =
+        await getConferenceForCurrentDomain({
+          includeSpeakerRegistrationLink: true,
+          uncached: true,
+          includeTicketSetup: true,
+          checkSettings: true,
+        })
       // A FAILED READ IS NOT "NO LINK". The read returns a normalized empty
       // conference alongside its error, which would answer `false` and tell
       // every row the organizer has not configured a link. Refuse instead: the
@@ -1719,7 +1751,9 @@ export const speakerRouter = router({
           message: 'Failed to fetch conference',
         })
       }
-      return { hasRegistrationLink: hasUsableRegistrationLink(conference) }
+      return {
+        hasRegistrationLink: hasLinkOrThrow(conference, settingsUnavailable),
+      }
     }),
 
     sendTicketInvitations: adminProcedure.mutation(async () => {

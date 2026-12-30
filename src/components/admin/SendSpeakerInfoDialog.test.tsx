@@ -29,6 +29,7 @@ const m = vi.hoisted(() => ({
   post: vi.fn(),
   send: vi.fn(),
   test: vi.fn(),
+  briefing: undefined as unknown,
 }))
 
 const mutation = (fn: (...a: unknown[]) => unknown) => ({
@@ -65,6 +66,7 @@ vi.mock('@/lib/trpc/client', () => ({
         useQuery: () => ({ data: { blocks: [{ text: { text: '*Conf*' } }] } }),
       },
       sendBriefingTest: { useMutation: () => mutation(m.test) },
+      briefingSpeakers: { useQuery: () => ({ data: m.briefing }) },
       sendBriefing: { useMutation: () => mutation(m.send) },
       postBriefingToSlack: { useMutation: () => mutation(m.post) },
     },
@@ -76,6 +78,7 @@ import {
   SlackChannelField,
 } from './SendSpeakerInfoDialog'
 import { NotificationProvider } from './NotificationProvider'
+import { SpeakerBriefingPanel } from './SpeakerBriefingPanel'
 
 const SPEAKERS = [
   { _id: 'a', name: 'Ada' },
@@ -83,7 +86,13 @@ const SPEAKERS = [
   { _id: 'c', name: 'Cy' },
 ]
 
-function dialog(props: { behind?: number; slackChannel?: string } = {}) {
+function dialog(
+  props: {
+    behind?: number
+    slackChannel?: string
+    settingsUnavailable?: boolean
+  } = {},
+) {
   return render(
     <NotificationProvider>
       <SendSpeakerInfoDialog
@@ -92,6 +101,7 @@ function dialog(props: { behind?: number; slackChannel?: string } = {}) {
         speakers={SPEAKERS}
         behind={props.behind ?? 2}
         slackChannel={props.slackChannel ?? '#cndn-2026-speakers'}
+        settingsUnavailable={props.settingsUnavailable}
       />
     </NotificationProvider>,
   )
@@ -387,6 +397,43 @@ describe('a stopped email loop', () => {
     expect(alert.textContent).toContain('Stopped after sending 0 of 2.')
     expect(alert.className).toContain('text-red')
   })
+})
+
+describe('a channel that could not be loaded (#1997)', () => {
+  const field = () => screen.queryAllByLabelText('Speakers Slack Channel')
+
+  it('the dialog offers no channel field, and says why', () => {
+    dialog({ settingsUnavailable: true })
+    expect(field()).toHaveLength(0)
+    expect(screen.getByText(/Reload the page to edit them/)).toBeTruthy()
+  })
+
+  it.each([
+    [true, 0, 0],
+    [false, 1, 2],
+  ])(
+    'the panel, settingsUnavailable %s: %i field, %i with the dialog open',
+    (settingsUnavailable, closed, open) => {
+      m.briefing = {
+        speakers: SPEAKERS,
+        history: { entries: [], currentCount: 0 },
+        version: 'v1',
+        ended: false,
+        slackChannel: '#old',
+        settingsUnavailable,
+      }
+      render(
+        <NotificationProvider>
+          <SpeakerBriefingPanel />
+        </NotificationProvider>,
+      )
+      expect(field()).toHaveLength(closed)
+      fireEvent.click(
+        screen.getByRole('button', { name: 'Send speaker info…' }),
+      )
+      expect(field()).toHaveLength(open)
+    },
+  )
 })
 
 describe('two channel fields', () => {

@@ -196,6 +196,11 @@ Each phase needs the same six things:
 Clearing a D1-only field also unsets it in Sanity, because the read keeps
 Sanity's value when D1 holds null.
 
+When D1 cannot be read, pages fall back to the Sanity values, which are old for
+these tenants. The admin editors of the phase 2 fields, capacity and sales
+targets then show a notice instead of a form, and an edition cannot be copied,
+so old values are not saved over the current ones.
+
 Phase 1 comes first because its fields are scalar, most are already in the
 patch inputs and the content subgraph already serves many of them. Phase 5
 comes last because it touches access control.

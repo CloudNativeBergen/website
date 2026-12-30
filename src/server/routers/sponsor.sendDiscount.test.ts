@@ -894,6 +894,18 @@ describe('sponsor.crm.discountCodeOptions', () => {
     ])
   })
 
+  it('tells the modal when the saved invite link may be an old one', async () => {
+    h.getConference.mockResolvedValue({
+      ...(await h.getConference()),
+      settingsUnavailable: true,
+    })
+    const result = await sponsor().crm.discountCodeOptions(OPTIONS)
+    expect(result.settingsUnavailable).toBe(true)
+    expect(h.getConference).toHaveBeenCalledWith(
+      expect.objectContaining({ checkSettings: true }),
+    )
+  })
+
   it("carries the provider's use count, limit and terms for the panel", async () => {
     const result = await sponsor().crm.discountCodeOptions(OPTIONS)
     expect(result.codes.find((c) => c.code === 'ACME-WORKSHOP')).toMatchObject({

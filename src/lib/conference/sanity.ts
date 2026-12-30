@@ -26,7 +26,7 @@ import { getPublicCfp } from '@/lib/proposal/cfp'
 import { selectConferenceSections, type RawConferenceRead } from './sections'
 import { CONFERENCE_QUERY_CORE, CONFERENCE_QUERY_FULL } from './query'
 import { CONFERENCE_CACHE_LIFE } from './cache-life'
-import { mergeConference, mergeConferences } from './merge'
+import { mergeConference, mergeConferences, settingsFrozen } from './merge'
 import { TICKET_SETUP_FIELDS } from './konf-api'
 
 const SLACK_CHANNEL_FIELDS = [
@@ -229,6 +229,7 @@ async function forCurrentDomain({
   includeSpeakerRegistrationLink = false,
   includeVolunteerRegistrationLink = false,
   includeTicketSetup = false,
+  checkSettings = false,
   uncached = false,
   publicSchedule = false,
   publicSponsors = false,
@@ -257,6 +258,8 @@ async function forCurrentDomain({
   includeVolunteerRegistrationLink?: boolean
   /** See {@link getConferenceForDomain}. Admin/server surfaces only. */
   includeTicketSetup?: boolean
+  /** See {@link getConferenceForDomain}. Admin/server surfaces only. */
+  checkSettings?: boolean
   /** Fetch directly from the origin API instead of the CDN. Admin surfaces only. */
   uncached?: boolean
   publicSchedule?: boolean
@@ -267,6 +270,7 @@ async function forCurrentDomain({
   domain: string
   error: Error | null
   status: ConferenceResolutionStatus
+  settingsUnavailable?: boolean
 }> {
   const domain = await requestDomain()
   try {
@@ -284,6 +288,7 @@ async function forCurrentDomain({
       includeSpeakerRegistrationLink,
       includeVolunteerRegistrationLink,
       includeTicketSetup,
+      checkSettings,
       uncached,
       publicSchedule,
       publicSponsors,
@@ -341,6 +346,7 @@ async function readConference(
     includeSpeakerRegistrationLink = false,
     includeVolunteerRegistrationLink = false,
     includeTicketSetup = false,
+    checkSettings = false,
     publicSchedule = false,
     publicSponsors = false,
     publicCfp = false,
@@ -414,6 +420,14 @@ async function readConference(
      * binding server-side asks for it and must not pass it to the client.
      */
     includeTicketSetup?: boolean
+    /**
+     * Also answer `settingsUnavailable`: true when D1 could not be read and
+     * Sanity's copy of the moved settings may be old (#1997). For readers that
+     * offer those settings for editing; ask for the fields as well, since only
+     * the reads made here are checked. Beside the conference, never on it, and
+     * left out unless asked for. Public pages must not ask.
+     */
+    checkSettings?: boolean
     /** Internal: only {@link getPublicSchedule} sets it. Ignored if uncached. */
     publicSchedule?: boolean
     /**
@@ -433,7 +447,9 @@ async function readConference(
   domain: string
   error: Error | null
   status: ConferenceResolutionStatus
+  settingsUnavailable?: boolean
 }> {
+  let settingsUnavailable = false
   let conference = {} as Conference
   let error = null
   // Pessimistic default: nothing has been read yet, so nothing is known. Every
@@ -511,7 +527,11 @@ async function readConference(
       })
       // The members-only read also carries the phase 2 settings (#2038);
       // whatever the caller did not opt into is stripped below.
+      let fellBack = false
       conference = await mergeConference(conference, {
+        onFallback: () => {
+          fellBack = true
+        },
         ticketSetup:
           includeTicketSetup ||
           includeSponsorRegistrationLink ||
@@ -519,6 +539,8 @@ async function readConference(
           includeVolunteerRegistrationLink,
       })
       status = 'resolved'
+      if (checkSettings && fellBack)
+        settingsUnavailable = await settingsFrozen(conference, host)
 
       if (publicCfp && !uncached && conference._id) {
         conference.topics = (
@@ -652,7 +674,13 @@ async function readConference(
     delete conference.volunteerSlackInviteUrl
   }
 
-  return { conference: normalizeConference(conference), domain, error, status }
+  return {
+    conference: normalizeConference(conference),
+    domain,
+    error,
+    status,
+    ...(checkSettings && { settingsUnavailable }),
+  }
 }
 
 /**
