@@ -521,7 +521,9 @@ describe('verification', () => {
     expect(result.plan?.snapshotsHeld).toEqual([
       {
         id: 'versions.rel.talk-1',
-        reason: expect.stringContaining('unschedule the release, re-run'),
+        reason: expect.stringContaining(
+          'unschedule the release, run the erasure, and only then schedule or archive',
+        ),
       },
     ])
     expect(result.verification).toMatchObject({

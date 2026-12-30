@@ -164,6 +164,10 @@ describe('planOrgErasure talk profile snapshots that stay', () => {
         { id: '', label: expect.stringMatching(/^1 on talks/) },
       ],
     })
+    for (const kind of ['heldSnapshots', 'heldFeedback'] as const)
+      expect(preview.groups.find((g) => g.kind === kind)?.note).toContain(
+        'keep an unscheduled release unscheduled until the erasure is done',
+      )
     expect(JSON.stringify(preview)).not.toContain('talk-elsewhere')
     expect(preview.groups.find((g) => g.kind === 'heldFeedback')).toMatchObject(
       {

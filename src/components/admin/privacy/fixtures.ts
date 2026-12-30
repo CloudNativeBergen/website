@@ -63,12 +63,12 @@ export const heldSnapshotPreview: OrgErasurePreview = {
       kind: 'heldSnapshots',
       title: 'Profile copies on talks that cannot be cleared now',
       action: 'keep',
-      note: 'A talk keeps a copy of the speaker’s profile from when it was submitted. These copies stay, and the verification will not say CLEAN. Do what each line says and run the preview again before you erase: afterwards only the platform operator can finish, with the CLI.',
+      note: 'A talk keeps a copy of the speaker’s profile from when it was submitted. These copies stay, and the verification will not say CLEAN. Do what each line says, keep an unscheduled release unscheduled until the erasure is done, and run the preview again before you erase: afterwards only the platform operator can finish, with the CLI.',
       items: [
         {
           id: 'versions.rAutumn.talk-1',
           label:
-            'Analytical engines: the copy waits in a release that is not active (Sanity locks it): unschedule the release, re-run, then schedule or archive it again. Do not archive it first: that only hides the copy, and unarchiving brings it back',
+            'Analytical engines: the copy waits in a release that is not active (Sanity locks it): unschedule the release, run the erasure, and only then schedule or archive it again. Do not archive it first: that only hides the copy, and unarchiving brings it back',
         },
       ],
     },

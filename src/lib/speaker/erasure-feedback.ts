@@ -81,7 +81,7 @@ export interface SpeakerFeedbackPlan {
 
 /** What to do about a copy in a release that is not `active`. */
 export const UNSCHEDULE_ADVICE =
-  'unschedule the release, re-run, then schedule or archive it again. Do not archive it first: that only hides the copy, and unarchiving brings it back'
+  'unschedule the release, run the erasure, and only then schedule or archive it again. Do not archive it first: that only hides the copy, and unarchiving brings it back'
 
 /** Each request of the gather ends after this long. */
 const REQUEST_TIMEOUT_MS = 10_000

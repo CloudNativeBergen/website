@@ -536,7 +536,7 @@ export async function planOrgErasure(
       kind,
       title,
       action: 'keep',
-      note: `${note} Do what each line says and run the preview again before you erase: afterwards only the platform operator can finish, with the CLI.`,
+      note: `${note} Do what each line says, keep an unscheduled release unscheduled until the erasure is done, and run the preview again before you erase: afterwards only the platform operator can finish, with the CLI.`,
       items: [
         ...items,
         ...(unnamed > 0

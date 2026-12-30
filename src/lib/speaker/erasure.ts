@@ -1567,7 +1567,7 @@ export interface ErasureVerification {
     /**
      * Such talks the erasure could not finish: a version locked in a release,
      * or releases that could not be listed (a release copy may then still
-     * hold the code unseen). Unschedule the release, re-run, then
+     * hold the code unseen). Unschedule the release, re-run the erasure, then
      * schedule or archive it again; or re-run once the releases list again.
      */
     feedbackHeld: number

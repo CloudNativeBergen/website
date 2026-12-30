@@ -272,7 +272,7 @@ describe('the preview of a copy in a scheduled release', () => {
           {
             id: 'versions.rel.talk-solo',
             label: expect.stringMatching(
-              /^A talk: .*unschedule the release, re-run.*Do not archive it first/,
+              /^A talk: .*unschedule the release, run the erasure, and only then schedule or archive.*Do not archive it first/,
             ),
           },
         ],
