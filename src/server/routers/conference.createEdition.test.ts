@@ -1,9 +1,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-vi.mock('@/lib/conference/konf-api', async (orig) => ({
-  ...(await orig<object>()),
-  rolloutFlags: (await import('../../../__tests__/helpers/rolloutFlags'))
-    .fakeRolloutFlags,
-}))
+/** The hosts the flags were asked for, in order. */
+const flagHosts = vi.hoisted(() => [] as (string | null)[])
+vi.mock('@/lib/conference/konf-api', async (orig) => {
+  const { fakeRolloutFlags } =
+    await import('../../../__tests__/helpers/rolloutFlags')
+  return {
+    ...(await orig<object>()),
+    rolloutFlags: (...args: Parameters<typeof fakeRolloutFlags>) => {
+      flagHosts.push(args[0])
+      return fakeRolloutFlags(...args)
+    },
+  }
+})
 import {
   flagTenants,
   unverifyTenants,
@@ -601,6 +609,7 @@ describe('createEdition — D1 merge of the source', () => {
                 id: SOURCE_ID,
                 ...(asked && { salesNotificationChannel: '#d1-sales' }),
               },
+              ...(asked && { rolloutFlags: { d1Write: false } }),
             },
           }),
         )
@@ -661,6 +670,14 @@ describe('createEdition — D1 merge of the source', () => {
       makeCaller({ isOrganizer: true }).createEdition(input()),
     ).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
     expect(createSpy).not.toHaveBeenCalled()
+  })
+
+  it('a source with only a wildcard domain: the flags are asked for the request host (#1997)', async () => {
+    sourceDoc = { ...SOURCE_DOC, domains: ['*.cnb.no'] }
+    flagHosts.length = 0
+    await makeCaller({ isOrganizer: true }).createEdition(input())
+    expect(flagHosts).toEqual(['cloudnativebergen.no'])
+    expect(createSpy).toHaveBeenCalled()
   })
 
   it('flags that cannot be read: refuses, writes nothing (#1997)', async () => {

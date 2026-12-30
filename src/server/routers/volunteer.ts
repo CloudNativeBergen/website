@@ -43,6 +43,7 @@ import type {
   VolunteerWithConference,
 } from '@/lib/volunteer/types'
 import { getConferenceForCurrentDomain } from '@/lib/conference/sanity'
+import { requestDomain } from '@/lib/conference/request-domain'
 import { sendVolunteerApprovalEmail } from '@/lib/email/volunteer'
 import {
   fetchRedeemedVolunteerEmails,
@@ -505,7 +506,10 @@ export const volunteerRouter = router({
           // applications carry contact details, so scope it like the mutations.
           await requireDocumentInCurrentConference(input.id, 'volunteer')
           const { volunteer, error, settingsUnavailable } =
-            await getVolunteerById(input.id, { checkSettings: true })
+            await getVolunteerById(input.id, {
+              checkSettings: true,
+              requestHost: await requestDomain(),
+            })
 
           if (error) {
             throw new TRPCError({

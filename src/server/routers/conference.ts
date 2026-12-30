@@ -123,6 +123,7 @@ import { postSlackMessage } from '@/lib/slack/client'
 import { resolveConferenceSlackToken } from '@/lib/slack/token'
 import { conferenceBaseUrl } from '@/lib/conference/baseUrl'
 import { mergeConference, settingsFrozen } from '@/lib/conference/merge'
+import { requestDomain } from '@/lib/conference/request-domain'
 import { osloTodayDateString } from '@/lib/time'
 import {
   redatePlanForConference,
@@ -561,6 +562,8 @@ export async function createEditionFromSource(
   receipt?: EditionReceipt,
   /** The host tenant-directory will route to it; checked when it is the only one. */
   expectedHost?: string,
+  /** The request's host, when the source was resolved from it. */
+  requestHost?: string,
 ): Promise<{
   conferenceId: string
   domains?: string[]
@@ -615,7 +618,7 @@ export async function createEditionFromSource(
       fellBack = true
     },
   })
-  if (fellBack && (await settingsFrozen(sanitySource))) {
+  if (fellBack && (await settingsFrozen(sanitySource, requestHost))) {
     throw new TRPCError({
       code: 'SERVICE_UNAVAILABLE',
       message:
@@ -1962,7 +1965,13 @@ export const conferenceRouter = router({
   createEdition: adminProcedure
     .input(CreateEditionSchema)
     .mutation(async ({ input }) =>
-      createEditionFromSource(await resolveConferenceId(), input),
+      createEditionFromSource(
+        await resolveConferenceId(),
+        input,
+        undefined,
+        undefined,
+        await requestDomain(),
+      ),
     ),
 
   // === Homepage composer preview (E3) ======================================

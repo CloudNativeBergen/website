@@ -133,11 +133,15 @@ export async function getVolunteersByConference(
  * One volunteer with the conference. With `checkSettings`, also whether the
  * conference's links may be old ones, so they must not be offered for editing
  * (#1997). It is beside the volunteer, never on it: the public confirm page
- * reads here too.
+ * reads here too. `requestHost` is for a conference with no usable domain of
+ * its own; pass it only when the volunteer belongs to the request's conference.
  */
 export async function getVolunteerById(
   id: string,
-  { checkSettings = false }: { checkSettings?: boolean } = {},
+  {
+    checkSettings = false,
+    requestHost,
+  }: { checkSettings?: boolean; requestHost?: string } = {},
 ): Promise<{
   volunteer: VolunteerWithConference | null
   error: Error | null
@@ -211,7 +215,10 @@ export async function getVolunteerById(
       ...(checkSettings && {
         settingsUnavailable:
           fellBack &&
-          (await settingsFrozen(volunteer.conference as ConferenceCandidate)),
+          (await settingsFrozen(
+            volunteer.conference as ConferenceCandidate,
+            requestHost,
+          )),
       }),
     }
   } catch (error) {

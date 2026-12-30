@@ -53,6 +53,7 @@ import {
   unverifyTenants,
 } from '../../../__tests__/helpers/rolloutFlags'
 import { getConferenceForCurrentDomain } from './sanity'
+import { fetchKonfApiPrivate } from './konf-api'
 import { settingsFrozen } from './merge'
 import { getVolunteerById } from '@/lib/volunteer/sanity'
 
@@ -71,6 +72,8 @@ let down = { main: false, membersOnly: false }
 /** D1's answer to the main read. */
 let main: Record<string, unknown>
 let lifecycle: string | null
+/** Whether the gateway accepts the site assertion; else it answers by Origin. */
+let accepted: boolean
 const gateway = vi.fn(async (_url: unknown, init: RequestInit) => {
   const membersOnly = String(init.body).includes('salesNotificationChannel')
   if (membersOnly ? down.membersOnly : down.main) throw new Error('D1 down')
@@ -80,9 +83,14 @@ const gateway = vi.fn(async (_url: unknown, init: RequestInit) => {
         conference: lifecycle
           ? null
           : membersOnly
-            ? { id: 'conf-1', salesNotificationChannel: '#new' }
+            ? {
+                id: 'conf-1',
+                salesNotificationChannel: accepted ? '#new' : null,
+              }
             : main,
-        conferenceLifecycle: lifecycle,
+        ...(membersOnly
+          ? { rolloutFlags: accepted ? { d1Write: true } : null }
+          : { conferenceLifecycle: lifecycle }),
       },
     }),
   )
@@ -95,6 +103,7 @@ beforeEach(() => {
   down = { main: false, membersOnly: false }
   main = { id: 'conf-1', contactEmail: 'new@example.com' }
   lifecycle = null
+  accepted = true
   flagTenants('apiRead', 'conf-1')
   flagTenants('d1Write', 'conf-1')
   vi.stubEnv('KONF_API_URL', 'https://api.example.com/graphql')
@@ -137,6 +146,20 @@ describe('a conference read with checkSettings', () => {
     expect(r.conference.contactEmail).toBe('new@example.com')
     expect(r.conference.salesNotificationChannel).toBe('#old')
     expect(r.settingsUnavailable).toBe(true)
+  })
+
+  it('the gateway ignores the site assertion: null members-only fields are no answer', async () => {
+    accepted = false
+    const r = await read()
+    expect(r.conference.contactEmail).toBe('new@example.com')
+    expect(r.conference.salesNotificationChannel).toBe('#old')
+    expect(r.settingsUnavailable).toBe(true)
+    // A `'use cache'` body that throws is not stored, so it has to throw.
+    await expect(
+      fetchKonfApiPrivate('2026.example.com', 'conf-1'),
+    ).rejects.toThrow('site assertion')
+    accepted = true
+    expect((await read()).settingsUnavailable).toBe(false)
   })
 
   it('D1 answers a cancelled edition with its lifecycle only', async () => {
@@ -235,6 +258,15 @@ describe('getVolunteerById', () => {
     flagTenants('d1Write', 'other')
     down = { main: true, membersOnly: true }
     expect((await ask()).settingsUnavailable).toBe(false)
+  })
+
+  it('checkSettings: a conference with no domain of its own asks about the request host', async () => {
+    h.doc = { ...SANITY, domains: ['*.example.com'] }
+    flagTenants('d1Write', 'other')
+    const ask = (requestHost?: string) =>
+      getVolunteerById('v', { checkSettings: true, requestHost })
+    expect((await ask('2026.example.com')).settingsUnavailable).toBe(false)
+    expect((await ask()).settingsUnavailable).toBe(true)
   })
 
   it('not in the answer the public confirm page gets', async () => {

@@ -1,3 +1,6 @@
+vi.mock('@/lib/conference/request-domain', () => ({
+  requestDomain: async () => 'localhost',
+}))
 vi.mock('@/lib/auth', () => ({
   getAuthSession: vi.fn().mockResolvedValue(null),
 }))

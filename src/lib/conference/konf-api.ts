@@ -61,6 +61,9 @@ type QueryData = ResultOf<typeof QUERY_DOC>
  * server lane (`site:server`, minted by the gateway for a verified site
  * assertion alone), so this read only ever runs server-side with the signed
  * assertion, as its own request and its own cache entry.
+ *
+ * `rolloutFlags` tells an accepted assertion from an ignored one: the gateway
+ * then answers by Origin, with null in every members-only field and no error.
  */
 const PRIVATE_QUERY = `{ conference {
   id checkinCustomerId ticketCapacity
@@ -70,7 +73,7 @@ const PRIVATE_QUERY = `{ conference {
   sponsorRegistrationLink speakerRegistrationLink salesNotificationChannel
   cfpNotificationChannel speakerSlackChannel speakerSlackInviteUrl
   volunteerSlackInviteUrl
-} }` as const
+} rolloutFlags { d1Write } }` as const
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- typing only
 const PRIVATE_DOC = graphql(PRIVATE_QUERY)
 export type PrivateConference = NonNullable<
@@ -456,6 +459,10 @@ export async function fetchKonfApiPrivate(
   if (json.errors?.length) throw new Error(JSON.stringify(json.errors))
   const c = json.data?.conference
   if (!c) throw new Error('conference is null')
+  // Never null for an accepted assertion that resolved a conference: the
+  // tenant's row carries the flags, and the columns are NOT NULL.
+  if (!json.data?.rolloutFlags)
+    throw new Error('the gateway did not accept the site assertion')
   if (c.id !== conferenceId) throw new Error(`conference id mismatch: ${c.id}`)
   return c
 }

@@ -131,7 +131,7 @@ vi.mock('@/lib/sanity/client', () => {
 let d1Extra: Record<string, unknown> = {}
 const gateway = vi.fn(async (_: unknown, init: RequestInit) => {
   const { query } = JSON.parse(String(init.body)) as { query: string }
-  if (query.includes('rolloutFlags'))
+  if (query.startsWith('{ rolloutFlags'))
     return new Response(
       JSON.stringify({ data: { rolloutFlags: { apiRead: true } } }),
     )
@@ -141,7 +141,14 @@ const gateway = vi.fn(async (_: unknown, init: RequestInit) => {
     ),
   )
   return new Response(
-    JSON.stringify({ data: { conference: { id: 'conf-1', ...asked } } }),
+    JSON.stringify({
+      data: {
+        conference: { id: 'conf-1', ...asked },
+        ...(query.includes('rolloutFlags') && {
+          rolloutFlags: { d1Write: true },
+        }),
+      },
+    }),
   )
 })
 
