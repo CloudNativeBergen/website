@@ -367,7 +367,7 @@ export async function findSpeakersByIdentityKeys(
   {
     _id: string
     providers?: string[] | null
-    knownEmails?: string[] | null
+    knownEmails?: (string | null)[] | null
     granted?: (string | null)[] | null
     mergedIds?: string[] | null
   }[]

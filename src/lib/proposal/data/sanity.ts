@@ -323,6 +323,8 @@ export async function getProposal({
         ${EXCLUDE_PRIVATE_SPEAKER_FIELDS},
         "socialTagOptOut": select(_id == $speakerId => socialTagOptOut, null),
         "socialTagOptOutAt": null,
+        // Bio: the caller's own, or for an organizer of the talk's org (admin pages).
+        "bio": select(_id == $speakerId || ^.conference->organization._ref in $orgIds => bio),
         "slug": slug.current,
         "image": ${SPEAKER_IMAGE_URL},
         ${isOrganizer && includeSubmittedTalks ? `${SUBMITTED_TALKS_PROJECTION},` : ''}
