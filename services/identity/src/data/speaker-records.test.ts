@@ -122,6 +122,16 @@ describe('migration 0014', () => {
     await expect(record(b.org, 'nobody', 'x')).rejects.toThrow(/FOREIGN KEY/)
   })
 
+  it('stores a record as not added unless told otherwise', async () => {
+    const { speaker } = await seed()
+    expect(
+      await all(
+        'SELECT added FROM speaker_record WHERE speaker_id = ?',
+        speaker,
+      ),
+    ).toEqual([{ added: 0 }])
+  })
+
   it('defaults both opt-outs to opted out', async () => {
     const { speaker } = await seed()
     expect(
@@ -199,6 +209,7 @@ describe('mapSpeaker', () => {
         links: '["https://kim.test"]',
         flags: '["local"]',
         basis,
+        added: 0,
       })),
     })
   })
@@ -294,6 +305,71 @@ describe('mapSpeaker', () => {
     const after = bases(speaker(), ['o1'])
     expect(before).toEqual([['o1', 'added']])
     expect(after).toEqual(before)
+  })
+
+  it.each([
+    ['talk', { talks: [talk('confirmed')] }],
+    ['organizer', { organizerOf: [{ conferenceId: 'c', orgId: 'o1' }] }],
+  ])(
+    'still lists an added person after their %s relationship ends',
+    (basis, over) => {
+      const during = mapSpeaker(placeholder(over)).records
+      expect(during).toMatchObject([{ org_id: 'o1', basis, added: 1 }])
+      const addedIn = during.filter((r) => r.added).map((r) => r.org_id)
+      expect(mapSpeaker(speaker(), addedIn).records).toMatchObject([
+        { org_id: 'o1', basis: 'added', added: 1 },
+      ])
+    },
+  )
+
+  it('refuses a document whose erasedAt was not read', () => {
+    expect(() => mapSpeaker(speaker({ erasedAt: undefined }))).toThrow(
+      'erasedAt is missing',
+    )
+  })
+
+  it.each(['', 'not a date', '1970-01-01T00:00:00Z'])(
+    'stores the erasure date "%s" as a truthy erasure',
+    (erasedAt) => {
+      expect(mapSpeaker(speaker({ erasedAt })).person.erased_at).toBe(1)
+    },
+  )
+
+  it.each(['', undefined, 7, { _ref: 'o1' }])('refuses the id %j', (value) => {
+    const id = value as string
+    const refused = [
+      speaker({ _id: id }),
+      placeholder({ organizations: [id] }),
+      speaker({ talks: [{ ...talk('confirmed'), _id: id }] }),
+      speaker({ organizerOf: [{ conferenceId: id, orgId: 'o1' }] }),
+    ]
+    for (const s of refused) expect(() => mapSpeaker(s)).toThrow('invalid id')
+  })
+
+  it('tolerates a null known address', () => {
+    const knownEmails = [null] as unknown as string[]
+    expect(bases(placeholder({ knownEmails }))).toEqual([['o1', 'added']])
+  })
+
+  it('ignores a draft talk in an unpublished conference', () => {
+    const draft = {
+      ...talk('draft'),
+      _id: 'drafts.t',
+      conferenceId: 'drafts.c',
+      orgId: 'drafts.o',
+    }
+    expect(bases(speaker({ talks: [draft, talk('confirmed')] }))).toEqual([
+      ['o1', 'talk'],
+    ])
+  })
+
+  it('keeps only strings in links and flags', () => {
+    const mixed = ['a', null, 1, {}] as unknown as string[]
+    expect(
+      mapSpeaker(
+        speaker({ links: mixed, flags: mixed, talks: [talk('confirmed')] }),
+      ).records,
+    ).toMatchObject([{ links: '["a"]', flags: '["a"]' }])
   })
 
   it('prefers talk, then organizer, then added', () => {
