@@ -3,11 +3,8 @@
 import { useEffect, useRef, useState } from 'react'
 import WorkshopCard from './WorkshopCard'
 import WorkshopAnnouncementsSection from './WorkshopAnnouncementsSection'
-import type {
-  ProposalWithWorkshopData,
-  ExperienceLevel,
-  OperatingSystem,
-} from '@/lib/workshop/types'
+import type { PublicWorkshop } from '@/lib/workshop/public'
+import type { ExperienceLevel, OperatingSystem } from '@/lib/workshop/types'
 import {
   checkWorkshopTimeConflict,
   getWorkshopIdFromSignup,
@@ -303,7 +300,7 @@ export default function WorkshopList({
     )
   }
 
-  const workshops = (workshopsData?.data || []) as ProposalWithWorkshopData[]
+  const workshops = workshopsData?.data || []
   const userSignups = signupsData?.data || []
 
   // THE ONE WINDOW RULE (#1345), the same one `workshop.signup` and the
@@ -334,7 +331,7 @@ export default function WorkshopList({
     (w) => w.available === 0 && !userWorkshopIds.includes(w._id),
   )
 
-  const checkTimeConflict = (workshop: ProposalWithWorkshopData) => {
+  const checkTimeConflict = (workshop: PublicWorkshop) => {
     return checkWorkshopTimeConflict(workshop, userWorkshops)
   }
 
