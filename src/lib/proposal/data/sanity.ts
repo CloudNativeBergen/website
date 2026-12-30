@@ -451,6 +451,7 @@ export async function getProposals({
         ? `,
     "signups": ${CONFIRMED_SIGNUPS_COUNT},
     "waitlistCount": ${WAITLIST_SIGNUPS_COUNT},
+    "capacity": coalesce(capacity, 30),
     "available": coalesce(capacity, 30) - ${CONFIRMED_SIGNUPS_COUNT}`
         : ''
     }${includeSchedule ? `,${SCHEDULE_INFO_PROJECTION}` : ''}

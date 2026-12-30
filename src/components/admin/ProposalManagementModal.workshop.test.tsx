@@ -4,8 +4,14 @@
  * A workshop saved from the admin modal must pass the server's schema with the
  * payload the modal and the shared details form actually build.
  */
-import { describe, expect, it, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  cleanup,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+} from '@testing-library/react'
 
 const createSpy = vi.fn()
 const updateSpy = vi.fn()
@@ -88,6 +94,7 @@ const workshop = {
   audiences: [Audience.developer],
   topics: [topic],
   outline: '',
+  prerequisites: 'A laptop with Docker',
   capacity: 25,
   speakers: [{ _id: 'spk-1', name: 'Speaker' }],
   coSpeakerInvitations: [],
@@ -98,6 +105,11 @@ const conference = {
   formats: [Format.workshop_120],
   topics: [topic],
 } as unknown as Conference
+
+beforeEach(() => {
+  cleanup()
+  updateSpy.mockClear()
+})
 
 describe('ProposalManagementModal and a workshop', () => {
   it('an edit sends a payload the server accepts, without a capacity', async () => {
@@ -119,4 +131,31 @@ describe('ProposalManagementModal and a workshop', () => {
     expect(data).not.toHaveProperty('capacity')
     expect(ProposalAdminUpdateSchema.safeParse(data).error).toBeUndefined()
   })
+  // Opened with the page and opened later: the form is seeded in two places.
+  it.each([true, false])(
+    'an edit shows and keeps the stored prerequisites (open at first: %s)',
+    async (openAtFirst) => {
+      const modal = (isOpen: boolean) => (
+        <ProposalManagementModal
+          isOpen={isOpen}
+          onClose={vi.fn()}
+          editingProposal={workshop}
+          conference={conference}
+        />
+      )
+      const { rerender } = render(modal(openAtFirst))
+      rerender(modal(true))
+
+      expect(
+        screen.getByRole<HTMLTextAreaElement>('textbox', {
+          name: /Prerequisites/,
+        }).value,
+      ).toBe('A laptop with Docker')
+      fireEvent.click(screen.getByRole('button', { name: /Update Proposal/ }))
+      await waitFor(() => expect(updateSpy).toHaveBeenCalled())
+      expect(updateSpy.mock.calls[0][0].data.prerequisites).toBe(
+        'A laptop with Docker',
+      )
+    },
+  )
 })
