@@ -14,11 +14,14 @@ const MIN_MS = 1e12
 export async function purgeAuditEvents(db: D1Database): Promise<void> {
   try {
     const cutoff = new Date(Date.now())
+    const month = cutoff.getUTCMonth()
     cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 2)
+    // 29 February rolls over to 1 March, a day too late: back to 28 February.
+    if (cutoff.getUTCMonth() !== month) cutoff.setUTCDate(0)
     // Text in `at` sorts after every number in SQLite, so it is kept too.
     const { meta } = await db
       .prepare(
-        'DELETE FROM audit_event WHERE id IN (SELECT id FROM audit_event WHERE at >= ?1 AND at < ?2 ORDER BY id LIMIT ?3)',
+        'DELETE FROM audit_event WHERE id IN (SELECT id FROM audit_event WHERE at >= ?1 AND at < ?2 ORDER BY at LIMIT ?3)',
       )
       .bind(MIN_MS, cutoff.getTime(), PURGE_BATCH)
       .run()

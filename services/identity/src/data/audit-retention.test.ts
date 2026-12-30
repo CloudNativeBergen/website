@@ -82,6 +82,14 @@ describe('audit log retention (#2330)', () => {
     expect(logs).toEqual([{ level: 'log', event: 'audit.purged', count: 1 }])
   })
 
+  it('deletes nothing early on 29 February', async () => {
+    vi.mocked(Date.now).mockReturnValue(Date.parse('2028-02-29T12:00:00Z'))
+    await add('28 February', Date.parse('2026-02-28T11:59:59Z'))
+    await add('1 March', Date.parse('2026-03-01T09:00:00Z'))
+    await hourlyRun()
+    expect(await left()).toEqual(['1 March'])
+  })
+
   it('keeps a row stamped by the column default, and logs nothing', async () => {
     vi.mocked(Date.now).mockRestore()
     await d1
@@ -102,18 +110,16 @@ describe('audit log retention (#2330)', () => {
   })
 
   it('deletes at most one batch a run, oldest first, and finishes on the next', async () => {
+    // Inserted newest first, so insertion order is not age order.
     await d1
       .prepare(
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
-        INSERT INTO audit_event (at, action, userId) SELECT ?2 + i, 'row-' || i, 'u' FROM n`,
+        INSERT INTO audit_event (at, action, userId) SELECT ?2 - i, 'row-' || i, 'u' FROM n`,
       )
-      .bind(PURGE_BATCH + 2, CUTOFF - 10 * PURGE_BATCH)
+      .bind(PURGE_BATCH + 2, CUTOFF)
       .run()
     await hourlyRun()
-    expect(await left()).toEqual([
-      `row-${PURGE_BATCH + 1}`,
-      `row-${PURGE_BATCH + 2}`,
-    ])
+    expect(await left()).toEqual(['row-1', 'row-2'])
     await hourlyRun()
     expect(await left()).toEqual([])
   })
