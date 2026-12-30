@@ -634,6 +634,11 @@ const OUTCOME_UNKNOWN =
 const SPEAKER_OUTCOME_UNKNOWN =
   'OUTCOME UNKNOWN. The erasure was sent but not confirmed, so the profile may or may not be erased. The platform operator re-runs the CLI with this speaker id (runbook, step 5).'
 
+const LIST_NOT_REACHED =
+  'NOT UPDATED. The run stopped before the address was removed, so it may still be on it. Ask the platform operator to remove it.'
+
+const SPEAKER_LIST = 'Speaker mailing list'
+const SPONSOR_LIST = 'Sponsor mailing list'
 const SPONSORS = 'Sponsor contacts'
 const RECORDS = 'Invitations and workshop signups at this organization'
 const LOGIN = 'Workshop login'
@@ -656,6 +661,10 @@ function startRun(plan: OrgErasurePlan): Run {
   return {
     lines: new Map([
       ...plan.fullSpeakerIds.map((id) => [`Speaker ${id}`, NOT_REACHED]),
+      // The email no longer finds an erased profile, so a later run skips this.
+      ...(plan.fullSpeakerIds.length > 0
+        ? [[SPEAKER_LIST, LIST_NOT_REACHED]]
+        : []),
       [SPONSORS, NOT_REACHED],
       [RECORDS, NOT_REACHED],
       ...(plan.workosError || plan.deleteLogin ? [[LOGIN, NOT_REACHED]] : []),
@@ -802,11 +811,14 @@ async function runPlannedErasure(
     counts.outcomeUnknown = (counts.outcomeUnknown ?? 0) + 1
     lines.set(subject, status)
   }
-  const audienceFailed = (kind: string, failures: string[] | undefined) => {
-    if (!failures?.length) return
+  const audienceDone = (list: string, failures: string[] | undefined) => {
+    if (!failures?.length) {
+      if (lines.get(list) === LIST_NOT_REACHED) lines.delete(list)
+      return
+    }
     // The reasons are Resend's words; the helper has logged them.
     lines.set(
-      `${kind} mailing list`,
+      list,
       `NOT UPDATED. ${failures.length} removal(s) failed, so the address may still be on it. Ask the platform operator to remove it.`,
     )
     run.clean = false
@@ -831,7 +843,7 @@ async function runPlannedErasure(
     if (!result.verification?.clean) run.clean = false
     if (result.err) throw result.err
     // The speaker audience of this org's conferences on Resend. Best effort.
-    audienceFailed('Speaker', await removeFromSpeakerAudiences(email, orgId))
+    audienceDone(SPEAKER_LIST, await removeFromSpeakerAudiences(email, orgId))
   }
 
   // Whatever is still here after the speaker erasures: invitations to the
@@ -868,7 +880,7 @@ async function runPlannedErasure(
   run.wrote = true
   counts.sponsorRecords = sponsor.patches.length
   counts.agreements = sponsor.revocations.length
-  audienceFailed('Sponsor', sponsor.audienceFailures)
+  audienceDone(SPONSOR_LIST, sponsor.audienceFailures)
   if (sponsor.err) {
     lines.set(
       SPONSORS,

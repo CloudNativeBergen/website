@@ -489,6 +489,10 @@ describe('privacy router', () => {
 
     expect(result.clean).toBe(false)
     expect(result.verification[0]).toBe('Speaker sp-1: ERASED, NOT VERIFIED.')
+    // The removal was skipped, and a new preview cannot find the profile.
+    expect(result.verification[1]).toContain(
+      'Speaker mailing list: NOT UPDATED. The run stopped',
+    )
     expect(createMock).toHaveBeenCalledTimes(1)
     expect(createMock.mock.calls[0][0].status).toBe('residual')
     log.mockRestore()

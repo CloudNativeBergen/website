@@ -82,9 +82,11 @@ line:
   error. For a speaker, re-run the CLI with that speaker id (step 5). For any
   other line, run the preview again.
 - `NOT VERIFIED`: the check after the write did not run. Do the same.
-- A `mailing list` line: that many removals failed, so the address may still be on a
-  Resend audience. The `[speaker-erasure]` or `[contact-erasure]` log line names
-  them. Remove it there by hand.
+- A `mailing list` line: some removals failed, or the run stopped before them, so
+  the address may still be on a Resend audience. The CLI does not remove it. For
+  failed removals, the `[speaker-erasure]` or `[contact-erasure]` log line names
+  them. For a stopped run, check the speaker audience of each of the
+  organization's conferences. Remove the address there by hand.
 
 If the page says it got no answer from the server (for example after the
 300-second limit), it does not know what was written. Look for the

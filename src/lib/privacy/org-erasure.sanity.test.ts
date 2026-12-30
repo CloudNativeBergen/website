@@ -375,7 +375,19 @@ describe('a run that stops', () => {
 
     expect(result.clean).toBe(false)
     expect(speakerLine(result.verification)).toBe('Speaker ada: CLEAN')
+    expect(lineOf(result.verification, 'Speaker mailing list')).toContain(
+      'NOT UPDATED. The run stopped',
+    )
     expect(audit).toHaveBeenCalledTimes(1)
+  })
+
+  it('says nothing of the mailing list once the address is removed', async () => {
+    seed()
+
+    const result = await run()
+
+    expect(result.clean).toBe(true)
+    expect(result.verification.join()).not.toContain('mailing list')
   })
 
   it('on the invitations: a lost answer is unknown, a refusal is not erased', async () => {
