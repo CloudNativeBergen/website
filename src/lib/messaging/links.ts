@@ -29,6 +29,9 @@ export function withdrawnMessageId(proposalId: string): string {
   return `message.withdrawn.${proposalId}`
 }
 
+// groq-global-scoped: only editions of the item's own organization.
+const BY_ORGANIZER = `actor._ref in *[_type == "conference" && organization._ref == ^.conference->organization._ref].organizers[]._ref`
+
 /**
  * GROQ: an organizer's hub item from `konf-notifications` for a withdrawal whose
  * reason is in the talk's thread. They get no `message_received` item for that
@@ -38,9 +41,8 @@ export function withdrawnMessageId(proposalId: string): string {
  * Not when an organizer withdrew: the site writes that same status item, often
  * next to a `message_received` item, and the two would count twice.
  */
-// groq-global-scoped: probes one message id built from the item's own talk, and
-// the organizers of the item's own organization.
-export const WITHDRAWAL_ITEM = `notificationType == "proposal_status_changed" && defined(message) && link == "/admin/proposals/" + relatedProposal._ref && count(*[_type == "message" && _id == "message.withdrawn." + ^.relatedProposal._ref]) > 0 && !(actor._ref in *[_type == "conference" && organization._ref == ^.conference->organization._ref].organizers[]._ref)`
+// groq-global-scoped: probes one message id built from the item's own talk.
+export const WITHDRAWAL_ITEM = `notificationType == "proposal_status_changed" && defined(message) && link == "/admin/proposals/" + relatedProposal._ref && count(*[_type == "message" && _id == "message.withdrawn." + ^.relatedProposal._ref]) > 0 && !(${BY_ORGANIZER})`
 
 /** `addMessage` was given a fixed id, and that message was posted just before. */
 export class MessageExistsError extends Error {
