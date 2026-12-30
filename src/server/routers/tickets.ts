@@ -945,16 +945,14 @@ export const ticketsRouter = router({
           })
         }
 
-        // D1 first for a d1_write tenant (#2080); a failure there throws
-        // before Sanity is touched. Sanity is still written: it is the
-        // fallback when the D1 read fails.
-        await writeMovedToD1(conferenceId, updates)
+        // Both fields are moved (#1997): a d1_write tenant writes them to D1
+        // only, and a failure there throws. Everyone else writes Sanity.
+        const d1 = await writeMovedToD1(conferenceId, updates)
 
         try {
-          const result = await clientWrite
-            .patch(conferenceId)
-            .set(updates)
-            .commit()
+          const result = d1
+            ? null
+            : await clientWrite.patch(conferenceId).set(updates).commit()
 
           revalidateTag('admin:tickets', 'default')
           // `ticketCapacity`/`ticketTargets` live on the CONFERENCE document, which

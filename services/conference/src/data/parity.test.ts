@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   mapBackfill,
+  SETTINGS_PHASE2_COLUMNS,
   type Row,
   type SanityConference,
 } from '../../scripts/backfill'
@@ -116,7 +117,6 @@ describe('findDrift', () => {
             }),
           ],
           [lists],
-          PARITY_COLUMNS,
         ),
       ).toEqual([])
       expect(
@@ -151,17 +151,25 @@ describe('findDrift', () => {
         ),
       ).toEqual([{ conferenceId: 'c1', fields: ['ticket_type_roles'] }])
     })
-    it('sweeps the dual-written columns, not the reminder state', () => {
+    it('sweeps the dual-written columns, not the D1-only ones or the reminder state', () => {
       const swept = new Set<string>(PARITY_COLUMNS)
       for (const c of [
         'ticketing_provider',
         'checkin_event_id',
-        'ticket_capacity',
-        'ticket_target_curve',
+        'checkin_customer_id',
         'ticket_type_roles',
         'workshop_registration_start',
       ])
         expect(swept.has(c), c).toBe(true)
+      for (const c of [
+        ...SETTINGS_PHASE2_COLUMNS,
+        'ticket_capacity',
+        'ticket_targets_enabled',
+        'ticket_sales_start_date',
+        'ticket_target_curve',
+        'ticket_target_milestones',
+      ])
+        expect(swept.has(c), c).toBe(false)
       expect(
         findDrift(
           [row({ workshop_reminder_reserved_at: 'x' })],
@@ -225,7 +233,7 @@ describe('scheduled', () => {
     fetchMock.mockResolvedValue([doc])
     await scheduled(envWith([d1()]))
     expect(emit).not.toHaveBeenCalled()
-    await scheduled(envWith([d1({ contact_email: SECRET })]))
+    await scheduled(envWith([d1({ analytics_pirsch_code: SECRET })]))
     expect(emit.mock.calls).toEqual([
       [{ type: 'parity.drift', conferenceIds: ['c1'] }],
     ])
@@ -279,7 +287,13 @@ describe('scheduled', () => {
     fetchMock.mockResolvedValue([doc])
     await scheduled(
       envWith([
-        d1({ city: 'Oslo', title: 'Konf 2027', cfp_end_date: '2027-01-01' }),
+        d1({
+          city: 'Oslo',
+          title: 'Konf 2027',
+          cfp_end_date: '2027-01-01',
+          contact_email: 'new@x.test',
+          ticket_capacity: 900,
+        }),
       ]),
     )
     expect(summary()).toMatchObject({ status: 'in_sync', drifted: 0 })
@@ -290,7 +304,7 @@ describe('scheduled', () => {
     ['org_id', { org_id: 'o2' }],
     ['published', { published: 0 as const }],
     ['travel_support_budget', { travel_support_budget: 500 }],
-    ['volunteer_slack_invite_url', { volunteer_slack_invite_url: 'https://x' }],
+    ['checkin_customer_id', { checkin_customer_id: 9 }],
   ])('reports a dual-written column out of step: %s', async (col, over) => {
     fetchMock.mockResolvedValue([doc])
     await scheduled(envWith([d1(over)]))
@@ -313,11 +327,11 @@ describe('scheduled', () => {
 
   it('logs drift by column name, never by value', async () => {
     fetchMock.mockResolvedValue([{ ...doc, organizerAddress: SECRET }])
-    await scheduled(envWith([d1({ contact_email: SECRET })]))
+    await scheduled(envWith([d1({ analytics_pirsch_code: SECRET })]))
     expect(events()[0]).toEqual({
       event: 'conference.parity.drift',
       conferenceId: 'c1',
-      fields: ['organizer_address', 'contact_email'],
+      fields: ['organizer_address', 'analytics_pirsch_code'],
     })
     expect(summary()).toMatchObject({ status: 'drift', drifted: 1 })
     expect(logs.join()).not.toContain(SECRET)
@@ -335,9 +349,9 @@ describe('scheduled', () => {
     it('posts drift without values', async () => {
       post.mockResolvedValue(new Response('ok'))
       fetchMock.mockResolvedValue([doc])
-      await scheduled(envWith([d1({ contact_email: SECRET })], url))
+      await scheduled(envWith([d1({ analytics_pirsch_code: SECRET })], url))
       const text = JSON.parse(post.mock.calls[0][1].body).text
-      expect(text).toContain('c1: contact_email')
+      expect(text).toContain('c1: analytics_pirsch_code')
       expect(text).not.toContain(SECRET)
     })
 
@@ -359,7 +373,7 @@ describe('scheduled', () => {
       post.mockRejectedValue(new Error('down'))
       fetchMock.mockResolvedValue([doc])
       await expect(
-        scheduled(envWith([d1({ contact_email: 'x' })], url)),
+        scheduled(envWith([d1({ analytics_pirsch_code: 'x' })], url)),
       ).resolves.toBeUndefined()
       expect(summary()).toMatchObject({ status: 'drift' })
       expect(events().at(-1)).toMatchObject({

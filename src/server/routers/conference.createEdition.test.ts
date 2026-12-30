@@ -5,6 +5,11 @@ vi.mock('@/lib/conference/konf-api', async (orig) => ({
     .fakeRolloutFlags,
 }))
 import { flagTenants } from '../../../__tests__/helpers/rolloutFlags'
+// The members-only read signs its request; the signature is not under test.
+vi.mock('@/lib/konf-api/client', async (orig) => ({
+  ...(await orig<typeof import('@/lib/konf-api/client')>()),
+  konfApiHeaders: async (host: string) => ({ origin: `https://${host}` }),
+}))
 import type { Context } from '@/server/trpc'
 import { DEFAULT_CLONE_FLAGS } from '@/lib/conference/edition'
 
@@ -576,6 +581,32 @@ describe('createEdition — D1 merge of the source', () => {
     )
     await makeCaller({ isOrganizer: true }).createEdition(input())
     expect(created().city).toBe('Oslo')
+  })
+
+  // Members-only settings come from a second read, which needs the opt-in.
+  it('flagged: clones the D1 notification channel (#1997)', async () => {
+    vi.stubEnv('KONF_SITE_SIGNING_KEY', 'k')
+    flagTenants('apiRead', SOURCE_ID)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+        const asked = String(init.body).includes('salesNotificationChannel')
+        return new Response(
+          JSON.stringify({
+            data: {
+              conference: {
+                id: SOURCE_ID,
+                ...(asked && { salesNotificationChannel: '#d1-sales' }),
+              },
+            },
+          }),
+        )
+      }),
+    )
+    await makeCaller({ isOrganizer: true }).createEdition(
+      input({ clone: { ...DEFAULT_CLONE_FLAGS, emailsAndChannels: true } }),
+    )
+    expect(created().salesNotificationChannel).toBe('#d1-sales')
   })
 
   it('unflagged: Sanity city, gateway never called', async () => {

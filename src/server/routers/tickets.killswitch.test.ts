@@ -450,16 +450,22 @@ describe('updateSettings settings phase 3 (#2080)', () => {
     targetCurve: 'linear' as const,
     milestones: [],
   }
-  it('writes capacity and targets to D1 before Sanity', async () => {
-    const order: string[] = []
-    h.writeD1.mockImplementation(async () => (order.push('d1'), true))
-    h.commit.mockImplementation(async () => (order.push('sanity'), {}))
+  it('for a d1_write tenant, writes capacity and targets to D1 only (#1997)', async () => {
+    h.writeD1.mockResolvedValue(true)
     await tickets().admin.updateSettings({ ticketCapacity: 500, ticketTargets })
     expect(h.writeD1).toHaveBeenCalledWith(CONF, {
       ticketCapacity: 500,
       ticketTargets,
     })
-    expect(order).toEqual(['d1', 'sanity'])
+    expect(h.commit).not.toHaveBeenCalled()
+  })
+
+  it('for other tenants, writes both to Sanity', async () => {
+    h.writeD1.mockResolvedValue(false)
+    h.commit.mockResolvedValue({})
+    await tickets().admin.updateSettings({ ticketCapacity: 500, ticketTargets })
+    expect(h.set).toHaveBeenCalledWith({ ticketCapacity: 500, ticketTargets })
+    expect(h.commit).toHaveBeenCalledTimes(1)
   })
 
   it('never touches Sanity when the D1 write refuses', async () => {

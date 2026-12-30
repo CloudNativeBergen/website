@@ -386,9 +386,9 @@ async function applyConferencePatch(
   // through api.konf.app; Sanity copies are frozen and not updated. Non-moved fields
   // still go to Sanity as before. Tenants without d1_write write all fields to
   // Sanity unchanged. A failure writing D1 aborts before Sanity is touched.
-  // Settings phase 1 (#2019): the public fields are moved; the members-only
-  // ones still go to Sanity too (conference-write.ts). Prefixed (nested)
-  // fieldsets hold no moved fields.
+  // `isMovedConferenceField` says which fields are moved; the other D1 fields
+  // still go to Sanity too (conference-write.ts). Prefixed (nested) fieldsets
+  // hold no moved fields.
   const d1 =
     !pathPrefix &&
     (await writeMovedToD1(
@@ -597,9 +597,10 @@ export async function createEditionFromSource(
       message: 'Could not resolve the source conference',
     })
   }
-  // #1997: D1 owns the moved fields, so clone from the merged values;
-  // editorial fields stay Sanity's. Unflagged or failing: Sanity as-is.
-  const source = await mergeConference(sanitySource)
+  // #1997: D1 owns the moved fields, the members-only channels included, so
+  // clone from the merged values; editorial fields stay Sanity's. Unflagged or
+  // failing: Sanity as-is.
+  const source = await mergeConference(sanitySource, { ticketSetup: true })
 
   // GLOBAL domain uniqueness — the authority. `input.domains` is already
   // normalized/validated for shape by the schema. Uniqueness is judged by

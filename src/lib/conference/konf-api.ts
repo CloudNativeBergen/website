@@ -96,13 +96,17 @@ const PHASE3_CHECKS: Record<string, (v: unknown) => boolean> = {
 }
 
 // Settings phase 2 (#2038). The subgraph validates on write; these only keep
-// a malformed value from replacing Sanity's.
+// a malformed value from replacing Sanity's. They must accept all the subgraph
+// accepts (services/conference/src/subgraph.ts): Sanity's copy is frozen
+// (#1997), so a value refused here would show an old one.
 const isEmail = (v: unknown) =>
   typeof v === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)
-const isHttps = (v: unknown) =>
-  typeof v === 'string' && /^https:\/\/[^\s]+$/.test(v)
-const isUrl = (v: unknown) =>
-  typeof v === 'string' && /^https?:\/\/[^\s]+$/.test(v)
+const hasProtocol = (v: unknown, protocols: string[]) =>
+  typeof v === 'string' &&
+  URL.canParse(v) &&
+  protocols.includes(new URL(v).protocol)
+const isHttps = (v: unknown) => hasProtocol(v, ['https:'])
+const isUrl = (v: unknown) => hasProtocol(v, ['http:', 'https:'])
 const isChannel = (v: unknown) =>
   typeof v === 'string' && /^#?[A-Za-z0-9][A-Za-z0-9._-]*$/.test(v)
 /** Phase 2 public fields, in QUERY. */
@@ -477,7 +481,8 @@ export const TICKET_SETUP_FIELDS = [
  * ticketTargets and the reminder state; the binding and ticketTypeRoles stay
  * on Sanity (their writers serialise on Sanity's `_rev`). Each field is taken
  * only when D1 holds a valid value; null, a bad value or any failure keeps
- * Sanity's, which is still written for every one of them.
+ * Sanity's. For a d1_write tenant that copy is frozen for the phase 2 settings,
+ * ticketCapacity and ticketTargets (#1997), and still written for the rest.
  */
 export async function mergeTicketSetup<T extends { _id: string }>(
   host: string,

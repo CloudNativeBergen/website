@@ -1711,19 +1711,50 @@ describe('conference router — D1 write path (#1881)', () => {
     speakerSlackInviteUrl: 'https://join.slack.com/s',
     volunteerSlackInviteUrl: 'https://join.slack.com/v',
   }
-  it('for a d1_write tenant, writes settings phase 2 fields to D1 first, then Sanity (#2038)', async () => {
+  it('for a d1_write tenant, writes settings phase 2 fields to D1 only (#1997)', async () => {
     await makeCaller({ isOrganizer: true }).updateCommunication(COMMS)
     const [[, init]] = apiCalls()
     expect(JSON.parse(init.body).variables.input).toEqual(COMMS)
-    expect(lastSet).toEqual(COMMS)
-    const d1At =
-      fetchMock.mock.invocationCallOrder[
-        fetchMock.mock.calls.findIndex(([, i]) =>
-          String(i?.body).includes('updateConference'),
-        )
-      ]
-    expect(d1At).toBeLessThan(commitMock.mock.invocationCallOrder[0])
+    expect(commitMock).not.toHaveBeenCalled()
   })
+
+  // The read keeps Sanity's value when D1 holds null, so a clear must reach
+  // Sanity or the frozen copy comes back.
+  it('for a d1_write tenant, clearing a phase 2 field also unsets it in Sanity (#1997)', async () => {
+    await makeCaller({ isOrganizer: true }).updateCommunication({
+      ...COMMS,
+      salesNotificationChannel: null,
+    })
+    const [[, init]] = apiCalls()
+    expect(JSON.parse(init.body).variables.input).toEqual({
+      ...COMMS,
+      salesNotificationChannel: null,
+    })
+    expect(lastSet ?? {}).toEqual({})
+    expect(lastUnset).toEqual(['salesNotificationChannel'])
+    expect(commitMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('warns when a clear reached D1 but not Sanity (#1997)', async () => {
+    commitMock.mockRejectedValueOnce(new Error('sanity down'))
+    await expect(
+      makeCaller({ isOrganizer: true }).updateCommunication({
+        ...COMMS,
+        salesNotificationChannel: null,
+      }),
+    ).resolves.toMatchObject({ success: true, warning: expect.any(String) })
+  })
+
+  it.each(['the flag off', 'KONF_API_DISABLED=1'])(
+    'with %s, writes phase 2 fields to Sanity only (#1997)',
+    async (off) => {
+      if (off === 'the flag off') d1Write = false
+      else vi.stubEnv('KONF_API_DISABLED', '1')
+      await makeCaller({ isOrganizer: true }).updateCommunication(COMMS)
+      expect(apiCalls()).toHaveLength(0)
+      expect(lastSet).toEqual(COMMS)
+    },
+  )
 
   it('for a d1_write tenant, a failed D1 write of phase 2 fields leaves Sanity untouched (#2038)', async () => {
     const base = fetchMock.getMockImplementation()!

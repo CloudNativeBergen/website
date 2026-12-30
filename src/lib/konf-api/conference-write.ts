@@ -83,8 +83,8 @@ const SETTINGS_PRIVATE = new Set([
 ])
 
 /**
- * Settings phase 2 (#2038): in `ConferencePatch`, not yet read from D1, so a
- * d1_write tenant writes them to D1 AND Sanity until the read flip.
+ * Settings phase 2 (#2038): every reader goes through the merge, so a d1_write
+ * tenant writes them to D1 only (#1997).
  */
 const SETTINGS_PHASE2 = new Set([
   'sponsorRegistrationLink',
@@ -101,10 +101,18 @@ const SETTINGS_PHASE2 = new Set([
 ])
 
 /**
- * Settings phase 3 (#2080), ticket setup: written to D1 AND Sanity. Some are
- * read from D1 now (konf-api.ts), but Sanity stays the fallback when that read
- * fails, so its copy must not go stale until the D1 read is proven in
- * production. `ticketTargets` is flattened in movedConferencePatch. The
+ * Settings phase 3 (#2080), sales targets: read through the merge, so a
+ * d1_write tenant writes them to D1 only (#1997). `ticketTargets` is flattened
+ * in movedConferencePatch.
+ */
+const SETTINGS_PHASE3_MOVED = new Set(['ticketCapacity', 'ticketTargets'])
+
+/**
+ * Settings phase 3 (#2080), the rest of the ticket setup: written to D1 AND
+ * Sanity. The binding, ticketTypeRoles, the free tickets and the workshop
+ * fields are read from Sanity. ticketingProvider and checkinCustomerId are
+ * read from D1 on the site, but the publish check in services/conference
+ * (go-live.ts) and the maintenance scripts read their Sanity copy. The
  * reminder state is not here: only the reminder writes it (D1 lock for a
  * d1_write tenant).
  */
@@ -114,7 +122,6 @@ const SETTINGS_PHASE3 = new Set([
   'checkinEventId',
   'titoAccountSlug',
   'titoEventSlug',
-  'ticketCapacity',
   'ticketTypeRoles',
   'publicFreeTicketIds',
   'workshopRegistrationSponsorStart',
@@ -131,7 +138,13 @@ const SETTINGS_PHASE3 = new Set([
 export function isMovedConferenceField(key: string): boolean {
   // lifecycleStatus is NOT moved: D1 stores only the derived `published`
   // boolean, so cancelled vs archived lives in Sanity alone.
-  return MOVED.has(key) || SETTINGS.has(key) || key === 'theme'
+  return (
+    MOVED.has(key) ||
+    SETTINGS.has(key) ||
+    SETTINGS_PHASE2.has(key) ||
+    SETTINGS_PHASE3_MOVED.has(key) ||
+    key === 'theme'
+  )
 }
 
 /**
@@ -202,6 +215,7 @@ export function movedConferencePatch(
       SETTINGS.has(k) ||
       SETTINGS_PRIVATE.has(k) ||
       SETTINGS_PHASE2.has(k) ||
+      SETTINGS_PHASE3_MOVED.has(k) ||
       SETTINGS_PHASE3.has(k)
     ) {
       out[k] = v

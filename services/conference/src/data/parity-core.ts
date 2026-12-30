@@ -2,7 +2,6 @@
 // (parity.ts) and the operator CLI (scripts/parity-d1.ts). No Worker types.
 import {
   mapBackfill,
-  SETTINGS_PHASE2_COLUMNS,
   SETTINGS_PHASE3_COLUMNS,
   SETTINGS_PROJECTION,
   type Row,
@@ -11,7 +10,7 @@ import {
 
 /**
  * The columns still in an open dual-write window: the site writes them to D1
- * and to Sanity (`SETTINGS_PRIVATE` and `SETTINGS_PHASE2` in
+ * and to Sanity (`SETTINGS_PRIVATE` and `SETTINGS_PHASE3` in
  * src/lib/konf-api/conference-write.ts, `published` from lifecycleStatus).
  * Moved fields are D1-only with frozen Sanity copies (#2013), so comparing
  * them would report every legitimate edit as drift. The sweep compares only
@@ -25,11 +24,13 @@ export const PARITY_COLUMNS = [
   'organizer_address',
   'organizer_org_number',
   'analytics_pirsch_code',
-  ...SETTINGS_PHASE2_COLUMNS,
   // Phase 3 (#2080) minus the reminder state, which only the reminder writes,
   // to Sanity, until its own D1 write lands with the read flip; the CLI
-  // (scripts/parity-d1.ts) still compares it.
-  ...SETTINGS_PHASE3_COLUMNS.filter((c) => !c.startsWith('workshop_reminder_')),
+  // (scripts/parity-d1.ts) still compares it. Capacity and sales targets are
+  // D1-only (#1997).
+  ...SETTINGS_PHASE3_COLUMNS.filter(
+    (c) => !/^(workshop_reminder_|ticket_(capacity|sales_|target))/.test(c),
+  ),
 ] as const satisfies readonly (keyof Row)[]
 
 // groq-global: a platform-wide sweep reads every published conference.

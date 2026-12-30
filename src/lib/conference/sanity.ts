@@ -814,12 +814,11 @@ export async function getConferencesForWeeklyUpdate(): Promise<Conference[]> {
     .toISOString()
     .slice(0, 10)
 
-  // NOTE: an empty string passes defined() in GROQ — require a non-empty
-  // channel so a blanked-out field doesn't qualify a conference for a post
-  // that postSlackMessage would no-op anyway.
+  // The channel is not filtered here: D1 owns it (#1997), so a channel set
+  // after the Sanity copy froze is only visible after the merge below.
   // groq-global: cron sweep over every tenant's active conferences; each
   // weekly update posts to its own conference's channel.
-  const query = `*[_type == "conference" && defined(endDate) && endDate >= $cutoff && defined(salesNotificationChannel) && salesNotificationChannel != ""] | order(startDate asc)[0...${MAX_WEEKLY_UPDATE_CONFERENCES}]{
+  const query = `*[_type == "conference" && defined(endDate) && endDate >= $cutoff] | order(startDate asc)[0...${MAX_WEEKLY_UPDATE_CONFERENCES}]{
     ...,
     teams[]{
       _key,
@@ -837,12 +836,18 @@ export async function getConferencesForWeeklyUpdate(): Promise<Conference[]> {
     { cache: 'no-store' },
   )
 
-  // A cron: its status summary reads capacity and targets (#2080).
+  // A cron: it posts to the channel, and its status summary reads capacity and
+  // targets (#2080).
   const merged = await mergeConferences(conferences ?? [], {
     ticketSetup: true,
   })
 
-  const active = merged.filter((conference) => !isConferenceOver(conference))
+  const active = merged.filter(
+    (conference) =>
+      !isConferenceOver(conference) &&
+      // A blank channel has nowhere to post.
+      conference.salesNotificationChannel?.trim(),
+  )
   const states = await Promise.all(active.map(readDraftState))
   return active.filter((conference, i) => {
     const label = `${conference.title} (${conference._id})`
@@ -997,9 +1002,13 @@ export async function getConferenceByCheckinEventId(eventId: number): Promise<{
 
     const { doc, error } = singleCheckinClaimant(conferences ?? [], eventId)
     if (!doc) return { conference: null, error }
-    // The vendor from D1 when flagged (#2080); the binding and roles stay on
-    // Sanity, which their writers serialise on. Server-side only.
-    return { conference: await mergeConference(doc), error }
+    // The vendor and the settings D1 owns from D1 when flagged (#2080, #1997);
+    // the binding and roles stay on Sanity, which their writers serialise on.
+    // Server-side only.
+    return {
+      conference: await mergeConference(doc, { ticketSetup: true }),
+      error,
+    }
   } catch (err) {
     return {
       conference: null,

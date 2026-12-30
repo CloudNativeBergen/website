@@ -325,7 +325,10 @@ describe('every ticket-setup reader sees each field from its intended source', (
     const { tenant } = await getConferenceTenantByCheckinEventId(4242)
     expect(tenant?.ticketingProvider).toBe('tito')
     const { conference } = await getConferenceByCheckinEventId(4242)
-    // Server-side: the vendor from D1, the roles and binding from Sanity.
+    // Server-side: the vendor, capacity and targets from D1, the roles and
+    // binding from Sanity.
+    expect(conference?.ticketCapacity).toBe(500)
+    expect(conference?.ticketTargets).toEqual(EXPECTED.ticketTargets)
     expect(conference?.ticketingProvider).toBe('tito')
     expect(conference?.ticketTypeRoles).toEqual(SANITY.ticketTypeRoles)
   })
