@@ -19,6 +19,7 @@ vi.mock('@/lib/email/audience', () => ({
   ListTruncatedError: class extends Error {},
 }))
 
+import { ListTruncatedError as AbstractListTruncatedError } from '@/lib/email/audience'
 import type { ProposalStatusChangeEvent } from '@/lib/events/types'
 import { Action, Status } from '@/lib/proposal/types'
 import type { Speaker } from '@/lib/speaker/types'
@@ -28,6 +29,9 @@ import {
   withoutOtherConfirmedTalk,
 } from './audienceUpdate'
 
+// The mock above, which takes a message.
+const ListTruncatedError =
+  AbstractListTruncatedError as unknown as ErrorConstructor
 const conference = { _id: 'conf-1', title: 'Conf' }
 const ada = { _id: 'sp-ada', name: 'Ada', email: 'ada@example.com' }
 const bo = { _id: 'sp-bo', name: 'Bo', email: 'bo@example.com' }
@@ -36,6 +40,7 @@ const run = async (
   action: Action,
   previousStatus: Status,
   newStatus: Status,
+  speakers: object[] = [ada, bo],
 ) => {
   const done = handleAudienceUpdate({
     eventType: 'proposal.status.changed',
@@ -44,7 +49,7 @@ const run = async (
     newStatus,
     action,
     conference,
-    speakers: [ada, bo],
+    speakers,
   } as unknown as ProposalStatusChangeEvent)
   await vi.runAllTimersAsync()
   await done
@@ -55,10 +60,12 @@ const removed = () => h.remove.mock.calls.map(([, , email]) => email)
 describe('handleAudienceUpdate', () => {
   let errorLog: ReturnType<typeof vi.spyOn>
   let infoLog: ReturnType<typeof vi.spyOn>
+  let warnLog: ReturnType<typeof vi.spyOn>
   beforeEach(() => {
     vi.resetAllMocks()
     vi.useFakeTimers()
     infoLog = vi.spyOn(console, 'log').mockImplementation(() => {})
+    warnLog = vi.spyOn(console, 'warn').mockImplementation(() => {})
     errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
     h.fetch.mockResolvedValue([])
     h.getAudience.mockResolvedValue({ audienceId: 'aud-1', client: {} })
@@ -221,6 +228,29 @@ describe('handleAudienceUpdate', () => {
     expect(text).toContain('422')
     expect(text).toContain(bo._id)
     expect(text).not.toMatch(/localhost|example|Ada|Bo\b/)
+  })
+
+  it.each([
+    ['done', { success: true }],
+    ['rate limited', { success: false, error: new Error('Too many requests') }],
+    ['refused', { success: false, error: new ListTruncatedError('Ada') }],
+  ])('names nobody when a change is %s', async (_, result) => {
+    h.add.mockResolvedValue(result)
+    h.remove.mockResolvedValue(result)
+    await withdraw()
+    await run(Action.confirm, Status.accepted, Status.confirmed)
+    const calls = [infoLog, warnLog, errorLog].flatMap((log) => log.mock.calls)
+    const text = inspect(calls, { depth: 9 })
+    expect(text.split(ada._id)).toHaveLength(3)
+    expect(text).not.toMatch(/Ada|Bo\b|example/)
+  })
+
+  it('names nobody when a speaker has no address', async () => {
+    await run(Action.withdraw, Status.confirmed, Status.withdrawn, [
+      { ...ada, email: '' },
+    ])
+    expect(inspect(infoLog.mock.calls)).toContain(ada._id)
+    expect(inspect(infoLog.mock.calls)).not.toContain('Ada')
   })
 
   it('logs an unavailable audience without the provider message', async () => {

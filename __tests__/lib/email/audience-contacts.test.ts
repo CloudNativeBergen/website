@@ -849,14 +849,17 @@ describe('no address reaches the log', () => {
     expectLogged({ audienceId: 'aud-1', status: 422, code: 'validation_error' })
   })
 
-  it('when an audience cannot be listed or created', async () => {
-    account.audiencesList.mockResolvedValueOnce({
-      data: null,
-      error: refusal,
-    } as never)
+  it.each(['list', 'create'] as const)(
+    'when the call to %s an audience fails',
+    async (call) => {
+      vi.spyOn(account.client.audiences, call).mockResolvedValueOnce({
+        data: null,
+        error: refusal,
+      } as never)
 
-    await syncAudienceWithContacts(conference, 'speakers', [])
+      await syncAudienceWithContacts(conference, 'speakers', [])
 
-    expectLogged({ status: 422, code: 'validation_error' })
-  })
+      expectLogged({ status: 422, code: 'validation_error' })
+    },
+  )
 })
