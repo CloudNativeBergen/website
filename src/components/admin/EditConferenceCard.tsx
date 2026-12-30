@@ -1049,11 +1049,6 @@ export function EditConferenceCard({
         // the form keeps the new values and Save sends them again. Reopened, it
         // could show the old ones, and an unchanged save writes those to D1.
         setSubmitError(data.warning)
-        showNotification({
-          type: 'warning',
-          title: 'Only partly saved',
-          message: data.warning,
-        })
       } else {
         void utils.invalidate()
         router.refresh()
