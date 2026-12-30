@@ -533,3 +533,20 @@ export const TicketingFieldsetReadOnly: Story = {
     ).toBeDisabled()
   },
 }
+
+/** An organizer whose change was partly saved can save the old value back. */
+export const TicketingFieldsetReadOnlyPartlySaved: Story = {
+  args: TicketingFieldsetReadOnly.args,
+  parameters: TicketingFieldsetPartlySaved.parameters,
+  play: async () => {
+    const customer = await screen.findByLabelText(/Checkin Customer ID/)
+    const before = (customer as HTMLInputElement).value
+    await userEvent.clear(customer)
+    await userEvent.type(customer, '999')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await screen.findByRole('alert')
+    await userEvent.clear(customer)
+    await userEvent.type(customer, before)
+    await expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+  },
+}

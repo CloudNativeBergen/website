@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   PencilSquareIcon,
@@ -1042,6 +1042,12 @@ export function EditConferenceCard({
     }
   }
 
+  // The fields a partial save changed: D1 has them, Sanity and the page do not.
+  // Null until a save answers with a warning.
+  const [partlySaved, setPartlySaved] = useState<string[] | null>(null)
+  // Taken at Save: the inputs can still be edited while the answer is pending.
+  const sentChanges = useRef<string[]>([])
+
   const mutation = proc.useMutation({
     onSuccess: (data) => {
       if (data?.warning) {
@@ -1049,6 +1055,9 @@ export function EditConferenceCard({
         // the form keeps the new values and Save sends them again. Reopened, it
         // could show the old ones, and an unchanged save writes those to D1.
         setSubmitError(data.warning)
+        setPartlySaved((before) => [...(before ?? []), ...sentChanges.current])
+        // Closed while saving: nothing else will refresh the page.
+        if (!isOpen) router.refresh()
       } else {
         void utils.invalidate()
         router.refresh()
@@ -1087,6 +1096,7 @@ export function EditConferenceCard({
     setErrors({})
     setSubmitError(null)
     setConfirmInput('')
+    setPartlySaved(null)
   }
 
   const openModal = () => {
@@ -1095,6 +1105,10 @@ export function EditConferenceCard({
   }
 
   const closeModal = () => {
+    if (partlySaved) {
+      void utils.invalidate()
+      router.refresh()
+    }
     setIsOpen(false)
     resetForm()
   }
@@ -1205,7 +1219,16 @@ export function EditConferenceCard({
     const errs = validate()
     setErrors(errs)
     if (Object.keys(errs).length > 0) return
-    mutation.mutate({ ...buildPayload(), ...(!isDirty && { resave: true }) })
+    // After a partial save an ordinary save finishes it, also when the old
+    // values are typed back. `resave` would copy the event IDs alone.
+    const again =
+      def.resavable && partlySaved
+        ? { partlySaved }
+        : !isDirty && { resave: true }
+    sentChanges.current = fields
+      .map((f) => f.name)
+      .filter((name) => values[name] !== baseline[name])
+    mutation.mutate({ ...buildPayload(), ...again })
   }
 
   return (
@@ -1303,7 +1326,11 @@ export function EditConferenceCard({
               size="md"
               disabled={
                 mutation.isPending ||
-                (!isDirty && !(def.resavable && !readOnlyFields?.length)) ||
+                (!isDirty &&
+                  !(
+                    def.resavable &&
+                    (partlySaved || !readOnlyFields?.length)
+                  )) ||
                 !confirmSatisfied ||
                 liveTakenDomains.length > 0
               }

@@ -33,17 +33,23 @@ const probeState = vi.hoisted(() => ({ taken: [] as string[] }))
 const answer = vi.hoisted(() => ({
   data: null as { warning?: string } | null,
   refresh: vi.fn(),
+  // Answers the last save late.
+  later: null as ((data: unknown) => void) | null,
 }))
 
 vi.mock('@/lib/trpc/client', () => {
   const make = (mutate: (input: unknown) => void) => ({
-    useMutation: (opts: { onSuccess: (data: unknown) => void }) => ({
-      mutate: (input: unknown) => {
-        mutate(input)
-        if (answer.data) opts.onSuccess(answer.data)
-      },
-      isPending: false,
-    }),
+    useMutation: (opts: { onSuccess: (data: unknown) => void }) => {
+      // As React Query does: a late answer gets the latest render's callback.
+      answer.later = opts.onSuccess
+      return {
+        mutate: (input: unknown) => {
+          mutate(input)
+          if (answer.data) opts.onSuccess(answer.data)
+        },
+        isPending: false,
+      }
+    },
   })
   return {
     api: {
@@ -253,6 +259,94 @@ describe('EditConferenceCard', () => {
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: 'Save' })).toBeNull(),
     )
+  })
+
+  describe('after a partly saved ticketing change', () => {
+    const open = (readOnlyFields?: string[]) =>
+      renderCard({
+        fieldset: 'ticketingIds',
+        initialValues: { checkinCustomerId: 6, checkinEventId: 77 },
+        defaultOpen: true,
+        readOnlyFields,
+      })
+    const type = (label: RegExp, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    const click = (name: string) =>
+      fireEvent.click(screen.getByRole('button', { name }))
+    const sent = () => mutateMocks.updateTicketingIds.mock.lastCall![0]
+    beforeEach(() => {
+      answer.data = { warning: 'Only partly saved: save again.' }
+    })
+
+    // `resave` copies the event IDs alone, so D1 would keep the new customer.
+    it('sends a typed-back value as an ordinary save', () => {
+      open()
+      type(/Checkin Customer ID/, '5')
+      click('Save')
+      type(/Checkin Customer ID/, '6')
+      click('Save')
+      expect(sent()).toMatchObject({ checkinCustomerId: 6 })
+      expect(sent()).not.toHaveProperty('resave')
+    })
+
+    it('names what was changed, through a second partial save', () => {
+      open()
+      type(/Checkin Event ID/, '88')
+      click('Save')
+      type(/Checkin Event ID/, '77')
+      click('Save')
+      click('Save')
+      expect(sent()).toMatchObject({ partlySaved: ['checkinEventId'] })
+    })
+
+    it('names what was sent, not what was typed while saving', () => {
+      answer.data = null
+      open()
+      type(/Checkin Event ID/, '88')
+      click('Save')
+      type(/Checkin Event ID/, '77')
+      act(() => answer.later!({ warning: 'Only partly saved: save again.' }))
+      click('Save')
+      expect(sent()).toMatchObject({ partlySaved: ['checkinEventId'] })
+    })
+
+    it('lets an organizer save the old value back', () => {
+      open(['checkinEventId'])
+      type(/Checkin Customer ID/, '5')
+      click('Save')
+      type(/Checkin Customer ID/, '6')
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+    })
+
+    it('refreshes the page on Cancel, and forgets it on reopening', () => {
+      open()
+      type(/Checkin Customer ID/, '5')
+      click('Save')
+      click('Cancel')
+      expect(answer.refresh).toHaveBeenCalledTimes(1)
+
+      click('Edit External Integrations')
+      click('Save')
+      expect(sent()).toMatchObject({ resave: true })
+      expect(sent()).not.toHaveProperty('partlySaved')
+    })
+
+    it('does not refresh on Cancel when nothing was partly saved', () => {
+      open()
+      click('Cancel')
+      expect(answer.refresh).not.toHaveBeenCalled()
+    })
+
+    it('refreshes the page when the form was closed during the save', () => {
+      answer.data = null
+      open()
+      type(/Checkin Customer ID/, '5')
+      click('Save')
+      click('Cancel')
+      expect(answer.refresh).not.toHaveBeenCalled()
+      act(() => answer.later!({ warning: 'Only partly saved: save again.' }))
+      expect(answer.refresh).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('wires the dirty-close guard: editing then closing prompts a discard confirm', () => {

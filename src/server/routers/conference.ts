@@ -917,7 +917,7 @@ export const conferenceRouter = router({
   updateTicketingIds: adminProcedure
     .use(requireFeatureNotDenied('ticketing'))
     .input(UpdateTicketingIdsSchema)
-    .mutation(async ({ input: { resave, ...input }, ctx }) => {
+    .mutation(async ({ input: { resave, partlySaved, ...input }, ctx }) => {
       const conferenceId = await resolveConferenceId()
       const current = await clientReadUncached.fetch<{
         ticketingProvider?: 'checkin' | 'tito' | null
@@ -1013,11 +1013,15 @@ export const conferenceRouter = router({
       }
       // An ordinary save re-sends the binding: keep the unchanged keys out of
       // the D1 write, so it never counts as a rebind there (#2080), nor
-      // replaces a newer D1 value nobody meant to touch.
+      // replaces a newer D1 value nobody meant to touch. Except a key this
+      // form partly saved: D1 has its new value, so an undo must reach D1.
       const unchanged = (
         ['checkinEventId', 'titoAccountSlug', 'titoEventSlug'] as const
       ).filter(
-        (k) => k in input && (effective[k] || null) === (current?.[k] || null),
+        (k) =>
+          k in input &&
+          (effective[k] || null) === (current?.[k] || null) &&
+          !(operator && partlySaved?.includes(k)),
       )
       return applyConferencePatch(conferenceId, input, { d1Omit: unchanged })
     }),

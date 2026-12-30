@@ -286,6 +286,8 @@ export const UpdateTicketingIdsSchema = z
     // The form was saved unchanged. Only the form knows: it can show D1's
     // provider and customer id next to Sanity's event.
     resave: z.literal(true).optional(),
+    // The fields an earlier save from this form changed in D1 only.
+    partlySaved: z.array(z.string()).optional(),
   })
   .superRefine((value, ctx) => {
     // A Tito binding is both-or-neither: the resolver requires account AND event
