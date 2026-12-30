@@ -221,9 +221,11 @@ export function fakeAccount() {
         async ({
           audienceId,
           email,
+          unsubscribed = false,
         }: {
           audienceId: string
           email: string
+          unsubscribed?: boolean
         }) => {
           const contacts = contactsByAudience.get(audienceId) ?? []
           if (contacts.some((contact) => contact.email === email)) {
@@ -231,7 +233,11 @@ export function fakeAccount() {
             // deliberately treats as success.
             return { data: null, error: { message: 'Contact already exists' } }
           }
-          const contact = { id: `${audienceId}-c${++contactN}`, email }
+          const contact = {
+            id: `${audienceId}-c${++contactN}`,
+            email,
+            unsubscribed,
+          }
           contacts.push(contact)
           contactsByAudience.set(audienceId, contacts)
           return { data: { object: 'contact', id: contact.id }, error: null }

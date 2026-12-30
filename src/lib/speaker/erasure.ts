@@ -1399,6 +1399,11 @@ export interface EraseSpeakerOptions {
    * {@link FEEDBACK_SETTLE_MS}; injected in tests.
    */
   waitForInFlightSubmits?: (ms: number) => Promise<void>
+  /**
+   * Called right before the transaction is sent, the last moment the addresses
+   * in the plan can be read again. A throw stops the erasure.
+   */
+  beforeCommit?: (plan: ErasurePlan) => void
 }
 
 /**
@@ -1805,6 +1810,7 @@ export async function eraseSpeakerInPlace(
     revalidate,
     acceptSharedHandles = false,
     waitForInFlightSubmits = (ms: number) => sleep(ms),
+    beforeCommit,
   } = opts
   const empty: EraseSpeakerResult = {
     plan: null,
@@ -1919,6 +1925,7 @@ export async function eraseSpeakerInPlace(
       // A run that only RETRIES a recorded file (#1162) has no document to
       // write, and an empty transaction is not sent.
       if (tx.serialize().length > 0) {
+        beforeCommit?.(plan)
         transaction = 'sent'
         await tx.commit()
         transaction = 'committed'

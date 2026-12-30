@@ -275,9 +275,9 @@ profile is the likeliest case), the whole transaction fails with a 409 and
 nothing lands. Re-run it: the operation is idempotent, so re-running is always
 safe.
 
-After the commit the tool prints the person's addresses and removes them from the
-speaker audiences on Resend, for every organization's conferences, opt-outs
-included. If the run stops before it is done, remove the printed addresses by
+Right before the commit the tool prints the person's addresses. Keep them until
+the run is done. After the commit it removes them from the speaker audiences on
+Resend, for every organization's conferences, opt-outs included. If the run stops before it is done, remove the printed addresses by
 hand. If it prints `NOT REMOVED from these speaker audiences`, remove the listed addresses
 there by hand. The tool exits 1, and a re-run cannot do it: the erased profile no
 longer has the addresses. After `OUTCOME UNKNOWN` it does not touch the

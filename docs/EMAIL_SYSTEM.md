@@ -210,6 +210,22 @@ await syncConferenceAudience(conference, eligibleSpeakers)
   reads the contact again first and stops if they have unsubscribed or if the
   read fails. Adding or syncing an address that is already there never changes
   its status
+- An opt-out follows a speaker to a new address. When an address is added that is
+  not in the audience yet, and that audience has an unsubscribed contact at
+  another address on the speaker's profile, the new address is added as
+  unsubscribed. The addresses that count are the display address and the
+  sign-in addresses (`knownEmails`), also when another speaker profile has the
+  same address. An address an organizer linked from a ticket does not count.
+  Somebody who subscribes again at the new address stays subscribed for as long
+  as that contact is in the audience
+  - Resend keeps the unsubscribed status for the whole account. A carried opt-out
+    therefore also applies to other conferences on that Resend account, just as
+    an unsubscribe click does today
+  - If the list or the profile cannot be read, the speaker is not added. The
+    failure is logged, the rest of the sync goes on, and the sync reports an
+    error, which stops the broadcast
+  - An old display address that was never used to sign in is not kept on the
+    profile, so an opt-out there cannot be followed
 - Rate-limited operations for large audiences
 - Duplicate handling and cleanup
 
