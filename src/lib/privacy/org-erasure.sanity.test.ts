@@ -44,9 +44,16 @@ vi.mock('@/lib/sanity/client', async () => {
     },
   }
 })
+const workos = vi.hoisted(() => ({
+  users: [] as { id: string }[],
+  deleteUser: vi.fn<(id: string) => Promise<void>>(async () => {}),
+}))
 vi.mock('@/lib/workshop/central-sign-in/workos', () => ({
   workshopWorkOS: () => ({
-    userManagement: { listUsers: async () => ({ data: [] }) },
+    userManagement: {
+      listUsers: async () => ({ data: workos.users }),
+      deleteUser: workos.deleteUser,
+    },
   }),
 }))
 vi.mock('@/lib/sponsor-crm/contact-erasure', () => ({
@@ -63,7 +70,16 @@ vi.mock('./erasure-log', () => ({ writePrivacyErasureLog: vi.fn() }))
 // Exclusive by the published documents: the probe after it is under test.
 vi.mock('@/server/tenancy', () => ({ requireSpeakerInCurrentOrg: vi.fn() }))
 
-import { planOrgErasure, runOrgErasure } from './org-erasure'
+import { TRPCError } from '@trpc/server'
+import { removeFromSpeakerAudiences } from '@/lib/speaker/audience-erasure'
+import { eraseSponsorContactSendRecords } from '@/lib/sponsor-crm/contact-erasure'
+import { requireSpeakerInCurrentOrg } from '@/server/tenancy'
+import { writePrivacyErasureLog } from './erasure-log'
+import {
+  OrgErasureConflictError,
+  planOrgErasure,
+  runOrgErasure,
+} from './org-erasure'
 
 const store = () => h.store!
 const EMAIL = 'ada@example.com'
@@ -103,7 +119,49 @@ const seed = (...docs: Doc[]) =>
 const speakerLine = (lines: string[]) =>
   lines.find((line) => line.startsWith('Speaker ada:'))
 
+const lineOf = (lines: string[], subject: string) =>
+  lines.find((line) => line.startsWith(`${subject}:`))
+const invitation = (id: string, conference = 'conf-a'): Doc => ({
+  _id: id,
+  _type: 'coSpeakerInvitation',
+  invitedEmail: EMAIL,
+  conference: ref(conference),
+})
+/** A second profile of the same person, erased after `ada`. */
+const ada2: Doc = {
+  _id: 'ada2',
+  _type: 'speaker',
+  _rev: 'rev-ada2',
+  name: 'Ada Two',
+  email: EMAIL,
+  organizations: [ref('org-a')],
+}
+const http = (statusCode: number, message = 'boom') =>
+  Object.assign(new Error(message), { statusCode })
+const run = () => runOrgErasure(EMAIL, 'org-a', 'organizer:o')
+const audit = vi.mocked(writePrivacyErasureLog)
+const sponsorMock = vi.mocked(eraseSponsorContactSendRecords)
+type SponsorResult = Awaited<ReturnType<typeof eraseSponsorContactSendRecords>>
+/** The sponsor step of the run itself, not of the plan. */
+const sponsorRun = (result: Partial<SponsorResult>) =>
+  sponsorMock.mockImplementation(async ({ dryRun }) => {
+    const none = { patches: [], revocations: [], residual: 0 }
+    return { ...none, ...(dryRun ? {} : result) } as unknown as SponsorResult
+  })
+const logged = () =>
+  JSON.stringify([
+    ...vi.mocked(console.error).mock.calls,
+    ...vi.mocked(console.warn).mock.calls,
+  ])
+
 beforeEach(() => {
+  audit.mockClear()
+  workos.users = []
+  workos.deleteUser.mockReset()
+  sponsorRun({})
+  vi.mocked(removeFromSpeakerAudiences).mockResolvedValue([])
+  vi.mocked(requireSpeakerInCurrentOrg).mockReset()
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'info').mockImplementation(() => {})
 })
@@ -215,5 +273,312 @@ describe('the verification line', () => {
     expect(line).toContain('ERASED, NOT VERIFIED')
     expect(line).not.toContain('CLEAN')
     expect(line).not.toContain('not found')
+  })
+})
+
+describe('a run that stops', () => {
+  it('before any write: throws, audited once as failed', async () => {
+    seed()
+    store().failWrites(http(400))
+
+    await expect(run()).rejects.toThrow('boom')
+
+    expect(store().doc('ada')?.name).toBe('Ada')
+    expect(audit.mock.calls).toEqual([['org-a', 'organizer:o', 'failed', {}]])
+  })
+
+  it('on a conflict before any write: asks for a new preview', async () => {
+    seed()
+    store().failWrites(http(409))
+
+    await expect(run()).rejects.toBeInstanceOf(OrgErasureConflictError)
+    expect(audit.mock.calls.map((c) => c[2])).toEqual(['failed'])
+  })
+
+  it('after the first speaker: names the erased one and the one not erased', async () => {
+    seed(ada2)
+    store().afterNextCommit(() => store().failWrites(http(409)))
+
+    const result = await run()
+
+    expect(store().doc('ada')?.name).toBe('Deleted speaker')
+    expect(store().doc('ada2')?.name).toBe('Ada Two')
+    expect(result.clean).toBe(false)
+    expect(result.verification).toEqual([
+      'Speaker ada: CLEAN',
+      'Speaker ada2: NOT ERASED. This step failed. Run the preview again.',
+      'Sponsor contacts: NOT ERASED. The run stopped before this step. Run the preview again.',
+      'Invitations and workshop signups at this organization: NOT ERASED. The run stopped before this step. Run the preview again.',
+    ])
+    expect(audit.mock.calls).toEqual([
+      [
+        'org-a',
+        'organizer:o',
+        'residual',
+        expect.objectContaining({ speakers: 1 }),
+      ],
+    ])
+    expect(audit.mock.calls[0][3]).not.toHaveProperty('outcomeUnknown')
+  })
+
+  it('and is run again: finishes the profile that was left', async () => {
+    seed(ada2, invitation('inv-1'))
+    store().afterNextCommit(() => store().failWrites(http(503)))
+    expect((await run()).clean).toBe(false)
+
+    // The store cannot unset a write failure, so carry its documents over.
+    store().reset(store().all() as Doc[])
+    const second = await run()
+
+    expect(second.clean).toBe(true)
+    expect(second.counts.speakers).toBe(1)
+    expect(lineOf(second.verification, 'Speaker ada2')).toContain('CLEAN')
+    expect(store().doc('ada2')?.name).toBe('Deleted speaker')
+    expect(store().doc('inv-1')).toBeUndefined()
+  })
+
+  it('on a commit whose answer is lost: says the outcome is unknown', async () => {
+    seed()
+    store().afterNextCommit(() => {
+      throw new Error('socket hang up')
+    })
+
+    const result = await run()
+
+    // It did land, and only the store knows.
+    expect(store().doc('ada')?.name).toBe('Deleted speaker')
+    expect(result.clean).toBe(false)
+    expect(speakerLine(result.verification)).toContain('OUTCOME UNKNOWN')
+    expect(result.counts).toMatchObject({ speakers: 0, outcomeUnknown: 1 })
+    expect(audit.mock.calls.map((c) => c[2])).toEqual(['residual'])
+  })
+
+  it('after the commit, inside the erasure: says erased, not verified', async () => {
+    seed()
+    store().afterNextCommit(() => store().failReadsThat(() => true))
+
+    const result = await run()
+
+    expect(store().doc('ada')?.name).toBe('Deleted speaker')
+    expect(result.clean).toBe(false)
+    expect(result.counts).toMatchObject({ speakers: 1 })
+    expect(result.counts).not.toHaveProperty('outcomeUnknown')
+    expect(speakerLine(result.verification)).toContain('ERASED, NOT VERIFIED')
+    expect(audit.mock.calls.map((c) => c[2])).toEqual(['residual'])
+  })
+
+  it('on a mailing list that throws: keeps the speaker line', async () => {
+    seed()
+    vi.mocked(removeFromSpeakerAudiences).mockRejectedValue(new Error('late'))
+
+    const result = await run()
+
+    expect(result.clean).toBe(false)
+    expect(speakerLine(result.verification)).toBe('Speaker ada: CLEAN')
+    expect(audit).toHaveBeenCalledTimes(1)
+  })
+
+  it('on the invitations: a lost answer is unknown, a refusal is not erased', async () => {
+    const subject = 'Invitations and workshop signups at this organization'
+    // Matched by address only, so the speaker erasure is not involved.
+    const only = () => {
+      seed(invitation('inv-1'))
+      store().remove('ada')
+    }
+    only()
+    store().afterNextCommit(() => {
+      throw http(504)
+    })
+    const lost = await run()
+    expect(lineOf(lost.verification, subject)).toContain('OUTCOME UNKNOWN')
+    expect(lost.clean).toBe(false)
+
+    only()
+    store().failWrites(http(403))
+    await expect(run()).rejects.toThrow('boom')
+    expect(audit.mock.calls.map((c) => c[2])).toEqual(['residual', 'failed'])
+  })
+
+  it('on the sponsor contacts: keeps what the step says it wrote', async () => {
+    seed()
+    const patch = { id: 'act-1' } as SponsorResult['patches'][number]
+    for (const [step, line, records] of [
+      [{ err: http(400) }, 'NOT ERASED. This step failed', 0],
+      [{ err: http(504), outcomeUnknown: true }, 'OUTCOME UNKNOWN', 0],
+      [
+        { err: http(400), committed: true, patches: [patch], residual: null },
+        'ERASED, NOT VERIFIED',
+        1,
+      ],
+    ] as const) {
+      seed()
+      sponsorRun(step as Partial<SponsorResult>)
+      const result = await run()
+      expect(result.clean).toBe(false)
+      expect(speakerLine(result.verification)).toBe('Speaker ada: CLEAN')
+      expect(lineOf(result.verification, 'Sponsor contacts')).toContain(line)
+      expect(result.counts.sponsorRecords).toBe(records)
+    }
+  })
+
+  it('on the workshop login: a lost answer is unknown', async () => {
+    seed()
+    workos.users = [{ id: 'user_1' }]
+    workos.deleteUser.mockRejectedValue(new Error('socket hang up'))
+
+    const result = await run()
+
+    expect(result.clean).toBe(false)
+    expect(lineOf(result.verification, 'Workshop login')).toContain(
+      'OUTCOME UNKNOWN',
+    )
+  })
+
+  it('on the last count: says the records were not verified', async () => {
+    seed(invitation('inv-1'))
+    let lists = 0
+    store().failReadsThat(
+      // The plan's, the one before the delete, and the one that verifies.
+      ({ query }) => query.includes('"signups"') && ++lists === 3,
+    )
+
+    const result = await run()
+
+    expect(lists).toBe(3)
+    expect(result.clean).toBe(false)
+    expect(speakerLine(result.verification)).toBe('Speaker ada: CLEAN')
+    expect(
+      lineOf(
+        result.verification,
+        'Invitations and workshop signups at this organization',
+      ),
+    ).toContain('NOT VERIFIED')
+  })
+
+  it('is not clean when a mailing list still holds the address', async () => {
+    seed()
+    vi.mocked(removeFromSpeakerAudiences).mockResolvedValue([
+      'conf-a: resend says ada@example.com',
+    ])
+    sponsorRun({ audienceFailures: ['conf-a: down'] })
+
+    const result = await run()
+
+    expect(result.clean).toBe(false)
+    for (const kind of ['Speaker', 'Sponsor']) {
+      expect(lineOf(result.verification, `${kind} mailing list`)).toContain(
+        'NOT UPDATED. 1 removal(s) failed',
+      )
+    }
+    expect(JSON.stringify(result)).not.toContain('resend says')
+  })
+})
+
+describe("another organization's ids", () => {
+  it('stay out of a refusal, and reach the log', async () => {
+    seed({
+      _id: 'conf-foreign',
+      _type: 'conference',
+      organization: ref('org-b'),
+      organizers: [ref('ada')],
+    })
+
+    const { preview } = await planOrgErasure(EMAIL, 'org-a')
+
+    expect(preview.refusals).toEqual([
+      expect.stringContaining(
+        'Speaker ada: the erasure is blocked for 1 reason(s) that can concern records outside this organization.',
+      ),
+    ])
+    expect(JSON.stringify(preview)).not.toContain('conf-foreign')
+    expect(logged()).toContain('conf-foreign')
+  })
+
+  it('stay out of a failed read, whose address is masked in the log', async () => {
+    seed()
+    store().beforeEachRead(({ query }) => {
+      if (query.includes('_id == $speakerId')) {
+        throw new Error(`talk-elsewhere ?$email=${encodeURIComponent(EMAIL)}`)
+      }
+    })
+
+    const { preview } = await planOrgErasure(EMAIL, 'org-a')
+
+    expect(preview.refusals).toEqual([
+      'Speaker ada: the records could not be read, so nothing is planned. Run the preview again.',
+    ])
+    expect(JSON.stringify(preview)).not.toContain('talk-elsewhere')
+    const own = vi
+      .mocked(console.error)
+      .mock.calls.filter(([what]) => String(what).startsWith('[privacy-'))
+    expect(JSON.stringify(own)).toContain('talk-elsewhere ?$email=<address>')
+  })
+
+  it('stay out of the ownership answer, whose own refusals still show', async () => {
+    seed()
+    vi.mocked(requireSpeakerInCurrentOrg).mockRejectedValue(
+      new Error('talk-elsewhere timed out'),
+    )
+    const failed = await planOrgErasure(EMAIL, 'org-a')
+    expect(failed.fullSpeakerIds).toEqual([])
+    expect(JSON.stringify(failed.preview)).not.toContain('talk-elsewhere')
+    expect(logged()).toContain('talk-elsewhere')
+
+    vi.mocked(requireSpeakerInCurrentOrg).mockRejectedValue(
+      new TRPCError({ code: 'BAD_REQUEST', message: 'Shared speaker.' }),
+    )
+    const shared = await planOrgErasure(EMAIL, 'org-a')
+    expect(shared.preview.groups[0].items[0].label).toContain('Shared speaker.')
+  })
+
+  it('stay out of a failed sponsor read, whose own refusals still show', async () => {
+    seed()
+    const step = (result: object) =>
+      sponsorMock.mockResolvedValue({
+        patches: [],
+        revocations: [],
+        refusals: [],
+        ...result,
+      } as unknown as SponsorResult)
+    step({ err: new Error('activity-elsewhere timed out') })
+    const failed = await planOrgErasure(EMAIL, 'org-a')
+    expect(failed.preview.refusals).toEqual([
+      'Sponsor contacts: the records could not be read. Run the preview again.',
+    ])
+    expect(logged()).toContain('activity-elsewhere')
+
+    step({ err: new Error('Refused: own'), refusals: ['own record'] })
+    const refused = await planOrgErasure(EMAIL, 'org-a')
+    expect(refused.preview.refusals).toEqual(['Sponsor contacts: own record'])
+  })
+
+  it('are not listed for a document whose owner is not proven', async () => {
+    // A sign-in token has no owner; the invitation is this organization's.
+    seed(invitation('inv-1'), {
+      _id: 'token-1',
+      _type: 'emailSignInToken',
+      identifier: EMAIL,
+    })
+
+    const { preview } = await planOrgErasure(EMAIL, 'org-a')
+    const items = preview.groups.flatMap((g) => g.items)
+
+    expect(items.map((i) => i.id)).toContain('inv-1')
+    expect(items.map((i) => i.id)).not.toContain('token-1')
+    expect(items.some((i) => i.id === '')).toBe(true)
+  })
+
+  it('are counted in the verification and named in the log, drafts and versions too', async () => {
+    seed(
+      talk('talk-elsewhere', 'conf-b', { speakerSnapshot: snapshot() }),
+      talk('drafts.talk-elsewhere', 'conf-b', { speakerSnapshot: snapshot() }),
+    )
+
+    const result = await run()
+
+    const line = speakerLine(result.verification)
+    expect(line).toContain('2 document(s) are not named here')
+    expect(JSON.stringify(result)).not.toContain('talk-elsewhere')
+    expect(logged()).toContain('"drafts.talk-elsewhere"')
   })
 })

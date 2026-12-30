@@ -108,6 +108,7 @@ import {
   deleteImageAssetIfOrphaned,
   type OrphanedAssetDeletion,
 } from '@/lib/sanity/orphaned-asset'
+import { commitWasRejected } from '@/lib/sanity/status'
 import { normalizeEmail } from './email'
 import {
   fetchSpeakerAssetInputs,
@@ -1424,7 +1425,10 @@ export interface EraseSpeakerResult {
    * for the DSR record. Their variants still carry the handle.
    */
   acceptedSharedHandles: ErasurePlan['sharedByLinkOnly']
+  /** With `committed`, the erasure was written and a later step failed. */
   err: Error | null
+  /** With `err`: the transaction was sent, and nobody knows if it landed. */
+  outcomeUnknown?: boolean
 }
 
 /** What happened to one talk's fold after the erasure transaction. */
@@ -1789,6 +1793,7 @@ export async function eraseSpeakerInPlace(
     acceptedSharedHandles: [],
     err: null,
   }
+  let transaction: 'none' | 'sent' | 'committed' = 'none'
 
   try {
     const inputs = await fetchErasureInputs(speakerId, new Date().toISOString())
@@ -1886,7 +1891,11 @@ export async function eraseSpeakerInPlace(
 
       // A run that only RETRIES a recorded file (#1162) has no document to
       // write, and an empty transaction is not sent.
-      if (tx.serialize().length > 0) await tx.commit()
+      if (tx.serialize().length > 0) {
+        transaction = 'sent'
+        await tx.commit()
+        transaction = 'committed'
+      }
     }
 
     // --- phase 3: the files -------------------------------------------------
@@ -2043,7 +2052,12 @@ export async function eraseSpeakerInPlace(
     if (!(error instanceof ErasureValidationError)) {
       console.error('Error erasing speaker:', error)
     }
-    return { ...empty, err: error as Error }
+    return {
+      ...empty,
+      committed: transaction === 'committed',
+      outcomeUnknown: transaction === 'sent' && !commitWasRejected(error),
+      err: error as Error,
+    }
   }
 }
 

@@ -26,8 +26,13 @@
  *
  * The plan is ALWAYS computed here, server-side, from the email alone: the
  * erase step re-runs it and never takes a plan from the client.
+ *
+ * WHAT THE PAGE MAY SHOW: document ids of this organization only. An id not
+ * proven to be its own, and every error text from Sanity, D1, WorkOS or
+ * Resend, goes to the server log (`logDetail`) and the page gets fixed words.
  */
 
+import { TRPCError } from '@trpc/server'
 import { getPublishedId } from '@sanity/client/csm'
 import {
   mergeConferences,
@@ -35,6 +40,7 @@ import {
 } from '@/lib/conference/merge'
 import { groq } from 'next-sanity'
 import { clientReadUncached, clientWrite } from '@/lib/sanity/client'
+import { commitWasRejected, sanityStatus } from '@/lib/sanity/status'
 import { versionsClient } from '@/lib/feedback/sanity'
 import { normalizeEmail } from '@/lib/speaker/email'
 import {
@@ -95,6 +101,8 @@ interface SpeakerCandidate {
   /** The plan the CLI would run; `null` when the speaker is kept. */
   plan: ErasurePlan | null
   keepReason: string | null
+  /** The plan's documents proven to be this organization's. */
+  ownIds: ReadonlySet<string>
 }
 
 interface OrgErasurePlan {
@@ -122,23 +130,52 @@ async function findSpeakers({ email, orgId }: Scope) {
   )
 }
 
-/** Why a full erasure would reach outside this org, or null when it would not. */
-async function sharedReason(
+/**
+ * For the operator: what the page is not told. The address is masked, since a
+ * failed request can quote its own URL.
+ */
+export function logDetail(
+  what: string,
+  email: string,
+  error: unknown,
+  context: Record<string, unknown> = {},
+) {
+  let detail = error instanceof Error ? error.message : String(error)
+  const address = normalizeEmail(email)
+  for (const form of [address, encodeURIComponent(address)]) {
+    detail = detail.replaceAll(form, '<address>')
+  }
+  console.error(`[privacy-erasure] ${what}`, { ...context, detail })
+}
+
+/**
+ * Why a full erasure would reach outside this org (`reason`, null when it
+ * would not), and which of the plan's documents are proven to be this org's.
+ */
+async function ownership(
   speakerId: string,
   plan: ErasurePlan,
-  orgId: string,
-): Promise<string | null> {
+  { email, orgId }: Scope,
+): Promise<{ reason: string | null; ownIds: Set<string> }> {
+  const ownIds = new Set<string>()
   try {
     await requireSpeakerInCurrentOrg(speakerId, { requireExclusive: true })
   } catch (error) {
-    return error instanceof Error ? error.message : String(error)
+    // The guard's own refusals are fixed texts; anything else is a failed read.
+    if (error instanceof TRPCError) return { reason: error.message, ownIds }
+    logDetail('ownership check failed', email, error, { orgId, speakerId })
+    return {
+      reason:
+        'Could not verify that this speaker belongs only to this organization. Try again.',
+      ownIds,
+    }
   }
   const ids = [
     ...new Set(
       [...plan.documentPatches, ...plan.documentDeletes].map((d) => d.id),
     ),
   ]
-  if (ids.length === 0) return null
+  if (ids.length === 0) return { reason: null, ownIds }
   // The plan may hold Content Release copies (`versions.**`), which the default
   // clients' API version does not return.
   const owners =
@@ -168,9 +205,19 @@ async function sharedReason(
         (!o.owner && !o.members?.length && o._id.startsWith('versions.')) ||
         (o.members ?? []).some((m) => m && m !== orgId),
     ).length
-  return foreign > 0
-    ? 'Erasing this speaker would change documents this organization does not own.'
-    : null
+  for (const o of owners) {
+    const holders = o.owner ? [o.owner] : (o.members ?? [])
+    if (holders.length > 0 && holders.every((id) => id === orgId)) {
+      ownIds.add(o._id)
+    }
+  }
+  return {
+    reason:
+      foreign > 0
+        ? 'Erasing this speaker would change documents this organization does not own.'
+        : null,
+    ownIds,
+  }
 }
 
 async function workosUserIds(email: string): Promise<string[]> {
@@ -286,15 +333,33 @@ export async function planOrgErasure(
       actor: 'privacy-page-preview',
       dryRun: true,
     })
-    if (dry.err || !dry.plan) {
+    // A reason can name any organization's document (a post, a slug's holder,
+    // a merge trail), so the page gets the count and the log gets the reasons.
+    const refuse = (reasons: string[]) => {
+      logDetail('refused', email, reasons.join('; '), {
+        orgId,
+        speakerId: s._id,
+      })
       refusals.push(
-        `Speaker ${s._id}: ${dry.err?.message ?? 'could not plan the erasure'}`,
+        `Speaker ${s._id}: the erasure is blocked for ${reasons.length} reason(s) that can concern records outside this organization. Send this line to the platform operator, who sees each reason with \`pnpm erase-speaker ${s._id}\`.`,
       )
+    }
+    if (dry.err || !dry.plan) {
+      if (dry.plan?.refusals.length) refuse(dry.plan.refusals)
+      else {
+        logDetail('planning failed', email, dry.err, {
+          orgId,
+          speakerId: s._id,
+        })
+        refusals.push(
+          `Speaker ${s._id}: the records could not be read, so nothing is planned. Run the preview again.`,
+        )
+      }
       continue
     }
-    const shared = await sharedReason(s._id, dry.plan, orgId)
+    const { reason: shared, ownIds } = await ownership(s._id, dry.plan, scope)
     if (!shared) {
-      for (const r of dry.plan.refusals) refusals.push(`Speaker ${s._id}: ${r}`)
+      if (dry.plan.refusals.length > 0) refuse(dry.plan.refusals)
       if (dry.plan.sharedByLinkOnly.length > 0) {
         refusals.push(
           `Speaker ${s._id}: a social handle of theirs is also listed by another speaker. The platform operator must decide this with the CLI (--accept-shared-handles).`,
@@ -306,6 +371,7 @@ export async function planOrgErasure(
       name: s.name ?? s._id,
       plan: shared ? null : dry.plan,
       keepReason: shared,
+      ownIds,
     })
   }
 
@@ -335,7 +401,15 @@ export async function planOrgErasure(
     dryRun: true,
     organizationId: orgId,
   })
-  if (sponsor.err) refusals.push(`Sponsor contacts: ${sponsor.err.message}`)
+  if (sponsor.err) {
+    logDetail('sponsor contacts not planned', email, sponsor.err, { orgId })
+    // Its refusals name this organization's records only; an error may not.
+    refusals.push(
+      sponsor.refusals?.length
+        ? `Sponsor contacts: ${sponsor.refusals.join('; ')}`
+        : 'Sponsor contacts: the records could not be read. Run the preview again.',
+    )
+  }
 
   const full = speakers.filter((s) => s.plan)
   const kept = speakers.filter((s) => !s.plan)
@@ -364,7 +438,10 @@ export async function planOrgErasure(
       const kind = KIND_OF_TYPE[op.type] ?? 'other'
       byKind.set(kind, [
         ...(byKind.get(kind) ?? []),
-        { id: op.id, label: `${op.type}: ${op.reason}` },
+        {
+          id: s.ownIds.has(op.id) ? op.id : '',
+          label: `${op.type}: ${op.reason}`,
+        },
       ])
     }
   }
@@ -531,25 +608,118 @@ export interface OrgErasureResult {
   counts: Record<string, number>
 }
 
-/** Thrown when a write lost a revision race: preview again and retry. */
+/**
+ * Thrown when a write lost a revision race and NOTHING was written before it:
+ * preview again and retry.
+ */
 export class OrgErasureConflictError extends Error {}
 
-function isConflict(error: Error): boolean {
-  const status = (error as { statusCode?: number }).statusCode
-  return status === 409 || /revision/i.test(error.message)
+/** Thrown when the plan refuses. Its message is safe for the page. */
+export class OrgErasureRefusedError extends Error {}
+
+function isConflict(error: unknown): boolean {
+  return (
+    sanityStatus(error) === 409 ||
+    (error instanceof Error && /revision/i.test(error.message))
+  )
 }
 
-function verificationLine(id: string, v: ErasureVerification | null): string {
-  if (!v) return `Speaker ${id}: ${ERASED_NOT_VERIFIED}`
-  // Counted, not named: one can be another organization's talk, which the
-  // preview does not name either. The operator gets the ids from the CLI.
-  const residual = { ...v.residual, talkSnapshotIds: undefined }
-  return `Speaker ${id}: ${v.clean ? 'CLEAN' : `RESIDUAL DATA FOUND ${JSON.stringify(residual)}`}`
+const NOT_REACHED =
+  'NOT ERASED. The run stopped before this step. Run the preview again.'
+const NOT_ERASED = 'NOT ERASED. This step failed. Run the preview again.'
+const notVerified = (erased: number) =>
+  `${erased > 0 ? 'ERASED, ' : ''}NOT VERIFIED. The run stopped before the check, so data may be left. Run the preview again.`
+const OUTCOME_UNKNOWN =
+  'OUTCOME UNKNOWN. This step failed part-way, so the data may or may not be erased. Run the preview again.'
+const SPEAKER_OUTCOME_UNKNOWN =
+  'OUTCOME UNKNOWN. The erasure was sent but not confirmed, so the profile may or may not be erased. The platform operator re-runs the CLI with this speaker id (runbook, step 5).'
+
+const SPONSORS = 'Sponsor contacts'
+const RECORDS = 'Invitations and workshop signups at this organization'
+const LOGIN = 'Workshop login'
+
+/**
+ * A run in progress. Every subject starts as not reached and its line is
+ * replaced as the run learns more, so a run that stops anywhere still says
+ * what it did and never leaves a subject out.
+ */
+interface Run {
+  /** Subject → what is known of it, in the order the page shows. */
+  lines: Map<string, string>
+  counts: Record<string, number>
+  clean: boolean
+  /** Something was written, or may have been: never report plain "failed". */
+  wrote: boolean
+}
+
+function startRun(plan: OrgErasurePlan): Run {
+  return {
+    lines: new Map([
+      ...plan.fullSpeakerIds.map((id) => [`Speaker ${id}`, NOT_REACHED]),
+      [SPONSORS, NOT_REACHED],
+      [RECORDS, NOT_REACHED],
+      ...(plan.workosError || plan.deleteLogin ? [[LOGIN, NOT_REACHED]] : []),
+    ] as [string, string][]),
+    counts: {
+      speakers: 0,
+      invitations: 0,
+      signups: 0,
+      sponsorRecords: 0,
+      logins: 0,
+      agreements: 0,
+    },
+    clean: true,
+    wrote: false,
+  }
+}
+
+function speakerStatus(
+  speakerId: string,
+  orgId: string,
+  v: ErasureVerification | null,
+): string {
+  if (!v) return ERASED_NOT_VERIFIED
+  if (v.clean) return 'CLEAN'
+  // Every list is counted, not named, unless it is known to hold no ids: an id
+  // can be another organization's talk, post or speaker. After the erasure the
+  // CLI cannot find a post by the name any more, so the operator gets these ids
+  // from the log. A handle is personal data and stays out of it.
+  const shown: Record<string, unknown> = {}
+  const withheld: Record<string, unknown[]> = {}
+  for (const [field, value] of Object.entries(v.residual)) {
+    if (!Array.isArray(value) || field === 'speakerFields') {
+      shown[field] = value
+      continue
+    }
+    shown[field] = value.length
+    withheld[field] = value.flatMap((entry) =>
+      typeof entry === 'string'
+        ? [entry]
+        : [...entry.variantIds, ...entry.listedBy],
+    )
+  }
+  const unnamed = new Set(Object.values(withheld).flat()).size
+  if (unnamed > 0) {
+    console.warn('[privacy-erasure] residual documents', {
+      orgId,
+      speakerId,
+      ...withheld,
+    })
+  }
+  return (
+    `RESIDUAL DATA FOUND ${JSON.stringify(shown)}` +
+    (unnamed > 0
+      ? `. ${unnamed} document(s) are not named here, because they can be outside this organization. The platform operator finds their ids in the server log.`
+      : '')
+  )
 }
 
 /**
  * Run the erasure. Re-plans first: what runs is what the server finds now,
  * never what a client was shown.
+ *
+ * Throws only when nothing was written. Once something was, or may have been,
+ * a failure stops the run and returns NOT CLEAN with every line so far.
  */
 export async function runOrgErasure(
   rawEmail: string,
@@ -558,7 +728,7 @@ export async function runOrgErasure(
   revalidate?: EraseSpeakerOptions['revalidate'],
 ): Promise<OrgErasureResult> {
   const plan = await planOrgErasure(rawEmail, orgId)
-  const { refusals } = plan.preview
+  const { refusals, email } = plan.preview
   const planned = {
     speakers: plan.fullSpeakerIds.length,
     groups: Object.fromEntries(
@@ -569,69 +739,99 @@ export async function runOrgErasure(
   if (refusals.length > 0) {
     // Counts only: the refusal texts name subject ids, so they stay out.
     await writePrivacyErasureLog(orgId, actor, 'refused', planned.groups)
-    throw new Error(`Refused: ${refusals.join('; ')}`)
+    throw new OrgErasureRefusedError(`Refused: ${refusals.join('; ')}`)
   }
 
   // Before the first write, so a run killed half-way still left a trace.
   console.info('[privacy-erasure] started', { actor, orgId, ...planned })
+  const run = startRun(plan)
   try {
-    const result = await runPlannedErasure(plan, orgId, actor, revalidate)
-    await writePrivacyErasureLog(
-      orgId,
-      actor,
-      result.clean ? 'clean' : 'residual',
-      result.counts,
-    )
-    return result
+    await runPlannedErasure(run, plan, orgId, actor, revalidate)
   } catch (error) {
-    console.error('[privacy-erasure] failed', {
+    logDetail(run.wrote ? 'stopped after a write' : 'failed', email, error, {
       actor,
       orgId,
-      error: error instanceof Error ? error.name : 'unknown',
+      ...run.counts,
     })
-    await writePrivacyErasureLog(orgId, actor, 'failed', {})
-    throw error
+    if (!run.wrote) {
+      await writePrivacyErasureLog(orgId, actor, 'failed', {})
+      throw isConflict(error) ? new OrgErasureConflictError() : error
+    }
+    run.clean = false
+  }
+  const { clean, counts } = run
+  // Ids and counts only, like the speaker-erasure audit line: no address.
+  console.info('[privacy-erasure] finished', {
+    actor,
+    orgId,
+    clean,
+    ...counts,
+  })
+  await writePrivacyErasureLog(
+    orgId,
+    actor,
+    clean ? 'clean' : 'residual',
+    counts,
+  )
+  return {
+    clean,
+    verification: [...run.lines].map(([what, status]) => `${what}: ${status}`),
+    counts,
   }
 }
 
 async function runPlannedErasure(
+  run: Run,
   plan: OrgErasurePlan,
   orgId: string,
   actor: string,
   revalidate?: EraseSpeakerOptions['revalidate'],
-): Promise<OrgErasureResult> {
+): Promise<void> {
   const { email } = plan.preview
-  const verification: string[] = []
-  let clean = true
-  const counts: Record<string, number> = {
-    speakers: 0,
-    invitations: 0,
-    signups: 0,
-    sponsorRecords: 0,
-    logins: 0,
-    agreements: 0,
+  const { lines, counts } = run
+  const residual = (subject: string, left: number | null) => {
+    lines.set(
+      subject,
+      left === 0 ? 'CLEAN' : `RESIDUAL DATA FOUND (${left ?? 'unknown'})`,
+    )
+    if (left !== 0) run.clean = false
+  }
+  /** A step whose write may have landed before it failed. */
+  const unknown = (subject: string, status = OUTCOME_UNKNOWN) => {
+    run.wrote = true
+    counts.outcomeUnknown = (counts.outcomeUnknown ?? 0) + 1
+    lines.set(subject, status)
+  }
+  const audienceFailed = (kind: string, failures: string[] | undefined) => {
+    if (!failures?.length) return
+    // The reasons are Resend's words; the helper has logged them.
+    lines.set(
+      `${kind} mailing list`,
+      `NOT UPDATED. ${failures.length} removal(s) failed, so the address may still be on it. Ask the platform operator to remove it.`,
+    )
+    run.clean = false
   }
 
   for (const speakerId of plan.fullSpeakerIds) {
+    const subject = `Speaker ${speakerId}`
     const result = await eraseSpeakerInPlace({
       speakerId,
       actor,
       dryRun: false,
       revalidate,
     })
-    if (result.err) {
-      if (isConflict(result.err)) {
-        throw new OrgErasureConflictError(result.err.message)
-      }
+    if (result.err && !result.committed) {
+      if (result.outcomeUnknown) unknown(subject, SPEAKER_OUTCOME_UNKNOWN)
+      else lines.set(subject, NOT_ERASED)
       throw result.err
     }
+    run.wrote = true
     counts.speakers++
+    lines.set(subject, speakerStatus(speakerId, orgId, result.verification))
+    if (!result.verification?.clean) run.clean = false
+    if (result.err) throw result.err
     // The speaker audience of this org's conferences on Resend. Best effort.
-    for (const failure of await removeFromSpeakerAudiences(email, orgId)) {
-      verification.push(`Speaker audience NOT updated: ${failure}`)
-    }
-    verification.push(verificationLine(speakerId, result.verification))
-    if (!result.verification?.clean) clean = false
+    audienceFailed('Speaker', await removeFromSpeakerAudiences(email, orgId))
   }
 
   // Whatever is still here after the speaker erasures: invitations to the
@@ -644,31 +844,39 @@ async function runPlannedErasure(
     try {
       await tx.commit()
     } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error))
-      if (isConflict(err)) throw new OrgErasureConflictError(err.message)
-      throw err
+      if (commitWasRejected(error)) lines.set(RECORDS, NOT_ERASED)
+      else unknown(RECORDS)
+      throw error
     }
+    run.wrote = true
     counts.invitations = records.invitations.length
     counts.signups = records.signups.length
   }
+  lines.set(RECORDS, notVerified(deletes.length))
 
   const sponsor = await eraseSponsorContactSendRecords({
     emails: [email],
     actor,
     organizationId: orgId,
   })
-  if (sponsor.err) {
-    if (isConflict(sponsor.err)) {
-      throw new OrgErasureConflictError(sponsor.err.message)
-    }
+  if (sponsor.err && !sponsor.committed) {
+    if (sponsor.outcomeUnknown) unknown(SPONSORS)
+    else lines.set(SPONSORS, NOT_ERASED)
     throw sponsor.err
   }
+  // Also with nothing to redact: the address has left the mailing lists.
+  run.wrote = true
   counts.sponsorRecords = sponsor.patches.length
   counts.agreements = sponsor.revocations.length
-  verification.push(
-    `Sponsor contacts: ${sponsor.residual === 0 ? 'CLEAN' : `RESIDUAL DATA FOUND (${sponsor.residual ?? 'unknown'})`}`,
-  )
-  if (sponsor.residual !== 0) clean = false
+  audienceFailed('Sponsor', sponsor.audienceFailures)
+  if (sponsor.err) {
+    lines.set(
+      SPONSORS,
+      notVerified(sponsor.patches.length + sponsor.revocations.length),
+    )
+    throw sponsor.err
+  }
+  residual(SPONSORS, sponsor.residual)
 
   // Count again right before the delete: a signup made at another
   // organization since the plan keeps the login.
@@ -676,7 +884,7 @@ async function runPlannedErasure(
     plan.deleteLogin &&
     (await foreignSignupCount({ email, orgId }, plan.workosIds)) === 0
   if (plan.deleteLogin && !deleteLogin) {
-    verification.push('Workshop login: kept (now in use at another conference)')
+    lines.set(LOGIN, 'kept (now in use at another conference)')
   }
   if (deleteLogin) {
     for (const id of plan.workosIds) {
@@ -684,38 +892,25 @@ async function runPlannedErasure(
         await workshopWorkOS().userManagement.deleteUser(id)
       } catch (error) {
         // Already gone is what we wanted.
-        if ((error as { status?: number }).status !== 404) throw error
+        const statusCode = (error as { status?: number }).status
+        if (statusCode !== 404) {
+          if (counts.logins === 0 && commitWasRejected({ statusCode })) {
+            lines.set(LOGIN, NOT_ERASED)
+          } else unknown(LOGIN)
+          throw error
+        }
       }
       counts.logins++
     }
+    lines.set(LOGIN, notVerified(counts.logins))
   }
 
   const after = await orgRecords({ email, orgId }, plan.workosIds)
-  const left = after.invitations.length + after.signups.length
-  verification.push(
-    `Invitations and workshop signups at this organization: ${left === 0 ? 'CLEAN' : `RESIDUAL DATA FOUND (${left})`}`,
-  )
-  if (left > 0) clean = false
+  residual(RECORDS, after.invitations.length + after.signups.length)
   if (plan.workosError) {
-    verification.push(
-      'Workshop login: NOT CHECKED (WorkOS could not be reached)',
-    )
-    clean = false
+    lines.set(LOGIN, 'NOT CHECKED (WorkOS could not be reached)')
+    run.clean = false
   } else if (deleteLogin) {
-    const still = await workosUserIds(email)
-    verification.push(
-      `Workshop login: ${still.length === 0 ? 'CLEAN' : `RESIDUAL DATA FOUND (${still.length})`}`,
-    )
-    if (still.length > 0) clean = false
+    residual(LOGIN, (await workosUserIds(email)).length)
   }
-
-  // Ids and counts only, like the speaker-erasure audit line: no address.
-  console.info('[privacy-erasure] finished', {
-    actor,
-    orgId,
-    clean,
-    ...counts,
-  })
-
-  return { clean, verification, counts }
 }

@@ -5,7 +5,9 @@ import { getAuthSession } from '@/lib/auth'
 import { isOrganizerForOrg, resolveCurrentOrgId } from '@/lib/authz/organizer'
 import { normalizeEmail } from '@/lib/speaker/email'
 import {
+  logDetail,
   OrgErasureConflictError,
+  OrgErasureRefusedError,
   runOrgErasure,
 } from '@/lib/privacy/org-erasure'
 
@@ -62,8 +64,13 @@ export async function POST(request: Request) {
           'Something changed while erasing. Run the preview again and retry.',
       })
     }
+    if (error instanceof OrgErasureRefusedError) {
+      return json(400, { error: error.message })
+    }
+    // Any other text can name another organization's documents.
+    logDetail('erase request failed', email, error, { orgId })
     return json(400, {
-      error: error instanceof Error ? error.message : String(error),
+      error: 'The erasure failed before it wrote anything. Try again.',
     })
   }
 }

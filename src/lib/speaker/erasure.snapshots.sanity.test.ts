@@ -168,6 +168,23 @@ describe('erasing the talk profile snapshot', () => {
     expect(store().commits.length).toBe(commits)
   })
 
+  it('says committed when a step after the commit throws', async () => {
+    seed(talk('talk-1', [ADA], { feedbackCode: 'CODE01' }))
+
+    const result = await eraseSpeakerInPlace({
+      speakerId: ADA,
+      actor: 'op',
+      waitForInFlightSubmits: async () => {
+        throw new Error('late')
+      },
+    })
+
+    expect(store().doc(ADA)?.name).toBe('Deleted speaker')
+    expect(result.err?.message).toBe('late')
+    expect(result.committed).toBe(true)
+    expect(result.outcomeUnknown).toBe(false)
+  })
+
   it("leaves a co-speaker's snapshot untouched, and is clean with it there", async () => {
     seed(talk('talk-1', [BOB, ADA], { speakerSnapshot: snapshot(BOB) }))
 

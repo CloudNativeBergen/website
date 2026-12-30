@@ -171,7 +171,14 @@ async function main(): Promise<number> {
   if (result.plan) printPlan(result.plan)
 
   if (result.err) {
-    console.error(`\nFAILED: ${result.err.message}`)
+    const outcome = result.committed
+      ? 'ERASED, NOT VERIFIED. A later step failed'
+      : result.outcomeUnknown
+        ? 'OUTCOME UNKNOWN. The erasure was sent and may have been written'
+        : 'FAILED'
+    console.error(`\n${outcome}: ${result.err.message}`)
+    if (result.committed || result.outcomeUnknown)
+      console.error('Re-run with --commit (runbook, step 5).')
     return 1
   }
 

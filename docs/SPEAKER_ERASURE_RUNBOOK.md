@@ -72,6 +72,31 @@ exactly as below. Then:
    with the CLI and the speaker id in that line: the address is gone, so the page
    cannot find the person again.
 
+**A run that stops half-way.** Once anything was written, or may have been, a
+later failure ends the run as `NOT CLEAN`, never as failed. Every step keeps its
+line:
+
+- `NOT ERASED`: the step failed without writing, or was not reached. Run the
+  preview again and erase what is left.
+- `OUTCOME UNKNOWN`: the write was sent, but its answer was lost or was a server
+  error. For a speaker, re-run the CLI with that speaker id (step 5). For any
+  other line, run the preview again.
+- `NOT VERIFIED`: the check after the write did not run. Do the same.
+- A `mailing list` line: that many removals failed, so the address may still be on a
+  Resend audience. The `[speaker-erasure]` or `[contact-erasure]` log line names
+  them. Remove it there by hand.
+
+If the page says it got no answer from the server (for example after the
+300-second limit), it does not know what was written. Look for the
+`[privacy-erasure]` log lines, and re-run the CLI with the speaker id.
+
+**Ids the page does not show.** A document that is not proven to belong to this
+organization is counted, never named, and error texts are replaced by fixed
+ones. The `[privacy-erasure]` log lines hold the ids and the reasons: `refused`,
+`planning failed`, `residual documents`, `stopped after a write`. Collect the ids
+under `residual documents` from the log: after the erasure the CLI may no longer
+find a post by the person's name.
+
 **The organization boundary.** The page acts for one organization only:
 
 - The **speaker profile** is erased in full only when the speaker belongs to
@@ -106,15 +131,20 @@ of this organization's conferences. The erase runs at
 Session Feedback wait.
 
 **The page refuses**, and the operator uses the CLI, when the dry run has a
-refusal (for example the sole organizer of a conference), when a social handle
+refusal (for example the sole organizer of a conference; the page shows how many
+reasons there are, and the CLI dry run and the log show each one), when a social handle
 of the person is also listed by another speaker (`--accept-shared-handles`), or
 when more than five speaker profiles match the address.
 
 The audit record is a `privacyErasureLog` document: organizer id,
-organization id, time, counts and outcome (`clean`, `residual` or `failed`).
+organization id, time, counts and outcome:
+`clean`, `residual` (not clean, also for a run that stopped after a write),
+`failed` (nothing was written) or `refused`. A write whose outcome is unknown
+adds the count `outcomeUnknown`.
 It holds no address and no subject id, and the `cleanup-notifications` cron
 deletes it after three years. The `[privacy-erasure] started` and `finished` (or
-`failed`) log lines carry the same ids and counts. The `[speaker-erasure]` line is written
+`failed`) log lines carry the same ids and counts. A run the platform kills
+leaves only `started`, and no audit record. The `[speaker-erasure]` line is written
 for each speaker as with the CLI.
 
 ### The CLI (platform operator)
@@ -483,7 +513,8 @@ Cases nothing finds. Check the talks by hand when they apply:
   If a release that held one of the person's talks was archived earlier,
   unarchive it **before the first `--commit`** (an erasure from the admin page
   counts as one). If the person is already erased, unarchive it and re-run
-  `--commit`. Archive it again only once the run says `CLEAN`: archiving hides a
+  `--commit`. Archive it again only once the run says `CLEAN`, or once you have
+  checked every snapshot it still lists, as in step 3e: archiving hides a
   copy that was not cleared, and the next run would then say `CLEAN` too.
   If they also had merged duplicates, check the talks in that release by hand:
   `CLEAN` does not cover them, because the ids of the duplicates are gone and a
@@ -548,6 +579,9 @@ verification could not be read. Re-run step 2 with the same speaker id. That run
 no longer has the person's addresses, name or accounts, so its `CLEAN` has the
 same limit as a standalone `--verify`: check the email-keyed records and the post
 variants by hand, and write in the DSR record that you did.
+
+If the commit printed `OUTCOME UNKNOWN`, it was sent but not confirmed. Re-run
+step 2 with the same speaker id: if it had landed, the same limit applies.
 
 If it reports residual data, re-run step 2. A re-run finishes what a failed or
 raced run left, but not what is held: for a non-zero `talkSnapshots` or

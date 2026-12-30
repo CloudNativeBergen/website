@@ -48,9 +48,10 @@ export function ErasurePreview({
         {!result.clean && (
           <p className="text-sm text-red-700 dark:text-red-400">
             Something is left or could not be checked. If a speaker line above
-            says so, send that line to the platform operator, who finishes with
-            the CLI: the address is erased, so this page cannot find the speaker
-            again. For any other line, run the preview again.
+            says RESIDUAL DATA FOUND, NOT VERIFIED or OUTCOME UNKNOWN, send that
+            line to the platform operator, who finishes with the CLI: the
+            address may be erased, so this page may not find the speaker again.
+            For any other line, do what it says or run the preview again.
           </p>
         )}
       </section>
@@ -81,8 +82,8 @@ export function ErasurePreview({
             </p>
           )}
           <ul className="mt-2 space-y-1 text-sm">
-            {group.items.map((item) => (
-              <li key={item.id + item.label}>
+            {group.items.map((item, i) => (
+              <li key={i}>
                 {item.label}{' '}
                 <span className="font-mono text-xs text-gray-500">
                   {item.id}

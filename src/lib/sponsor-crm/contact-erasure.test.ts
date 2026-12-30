@@ -340,6 +340,65 @@ describe('a sponsor contact with no speaker document is erased from send records
     expect(result.err?.message).toBe('409 revision mismatch')
     expect(result.committed).toBe(false)
   })
+
+  it('says whether a failed commit may have landed', async () => {
+    const outcome = async (error: Error) => {
+      world = [record()]
+      commitMock.mockRejectedValue(error)
+      return (
+        await eraseSponsorContactSendRecords({
+          emails: ['kari@sponsor.no'],
+          actor: 'op',
+        })
+      ).outcomeUnknown
+    }
+    const http = (statusCode: number) =>
+      Object.assign(new Error('boom'), { statusCode })
+    expect(await outcome(http(409))).toBe(false)
+    expect(await outcome(http(408))).toBe(true)
+    expect(await outcome(http(503))).toBe(true)
+    expect(await outcome(new Error('socket hang up'))).toBe(true)
+  })
+
+  it('a throw between the commit and the check still says committed', async () => {
+    world = [record()]
+    commitMock.mockResolvedValue({})
+    audience.conferences = [{ _id: 'conf-a', title: 'A' }]
+    // The conference list, read after the commit, answers something unusable.
+    const reads = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((query: string, params) =>
+      query.startsWith('*[_type == "conference"')
+        ? Promise.resolve([null])
+        : reads(query, params),
+    )
+    const result = await eraseSponsorContactSendRecords({
+      emails: ['kari@sponsor.no'],
+      actor: 'op',
+    })
+    expect(result.err).not.toBeNull()
+    expect(result.committed).toBe(true)
+    expect(result.outcomeUnknown).toBe(false)
+    expect(result.patches).toHaveLength(1)
+  })
+
+  it('a failure once a revocation has started is an unknown outcome', async () => {
+    signers = [
+      {
+        _id: 'sfc-1',
+        _rev: 'r',
+        signerEmail: 'kari@sponsor.no',
+        signatureId: 'sig-1',
+        signatureStatus: 'pending',
+      },
+    ]
+    signing.cancel.mockRejectedValueOnce(new Error('provider timed out'))
+    const result = await eraseSponsorContactSendRecords({
+      emails: ['kari@sponsor.no'],
+      actor: 'op',
+    })
+    expect(result.committed).toBe(false)
+    expect(result.outcomeUnknown).toBe(true)
+  })
 })
 
 describe('the address leaves the sponsor audiences on Resend too (#1704)', () => {

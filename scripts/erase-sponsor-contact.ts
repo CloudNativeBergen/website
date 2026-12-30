@@ -61,7 +61,12 @@ async function main(): Promise<number> {
     for (const refusal of result.refusals) console.log(`  - ${refusal}`)
   }
   if (result.err) {
-    console.error(`\nFAILED: ${result.err.message}`)
+    const outcome = result.outcomeUnknown
+      ? 'OUTCOME UNKNOWN. Something was sent and may have been written; re-run'
+      : result.committed
+        ? 'ERASED, NOT VERIFIED'
+        : 'FAILED'
+    console.error(`\n${outcome}: ${result.err.message}`)
     return 1
   }
   if (!commit) {
