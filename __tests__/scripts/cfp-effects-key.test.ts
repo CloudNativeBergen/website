@@ -42,17 +42,23 @@ describe('scripts/cfp-effects-key.ts', () => {
     ).toBe('sp1')
   }, 40_000)
 
-  it('writes nothing to a terminal', async () => {
+  it('refuses a terminal before it writes anything', async () => {
     process.stdout.isTTY = true
     const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('exit')
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(process, 'exit').mockImplementation((code) => {
+      throw new Error(`exit ${code}`)
     })
-    await import(SCRIPT).catch(() => {})
-    const written = write.mock.calls.map((c) => String(c[0])).join('')
+    const end = await import(SCRIPT).then(
+      () => 'ran to the end',
+      (e: Error) => e.message,
+    )
+    // Counts, not contents: a failure must not print the key.
+    const writes = write.mock.calls.length
+    const lines = said.mock.calls.length
     vi.restoreAllMocks()
-    expect(written.includes('"d"')).toBe(false)
-    expect(process.stdout.isTTY).toBe(true)
+    expect(end).toBe('exit 1')
+    expect(lines).toBe(1)
+    expect(writes).toBe(0)
   })
 })
