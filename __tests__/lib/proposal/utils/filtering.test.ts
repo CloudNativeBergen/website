@@ -166,6 +166,19 @@ describe('filterProposals', () => {
     expect(result[0]._id).toBe('2')
   })
 
+  it.each([
+    [ReviewStatus.reviewed, ['yes']],
+    [ReviewStatus.unreviewed, ['no']],
+  ])('uses reviewedByMe for %s, with null as unknown', (reviewStatus, ids) => {
+    const rows = [
+      { ...mockProposal({ _id: 'yes' }), reviewedByMe: true },
+      { ...mockProposal({ _id: 'no' }), reviewedByMe: false },
+      { ...mockProposal({ _id: 'unknown' }), reviewedByMe: null },
+    ]
+    const result = filterProposals(rows, { reviewStatus }, 'u1')
+    expect(result.map((p) => p._id)).toEqual(ids)
+  })
+
   it('should hide multiple talks', () => {
     const speaker1: any = {
       _id: 's1',
