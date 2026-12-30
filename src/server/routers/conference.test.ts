@@ -117,7 +117,10 @@ vi.mock('@/lib/sanity/client', () => ({
 // entries it claims. Mocked at the module boundary so THESE tests stay about
 // the domain mutation itself; the sidecar's own behaviour is covered in
 // src/lib/domain-verification/*.test.ts.
-const syncDomainVerificationsMock = vi.fn(async () => {})
+const syncDomainVerificationsMock = vi.fn(async () => ({
+  active: [] as string[],
+  unchecked: false,
+}))
 /**
  * The PLATFORM-ZONE entitlement guard. Returns the claimed hostnames the
  * platform never allocated to this conference; `[]` — nothing withheld — is the
@@ -758,6 +761,30 @@ describe('conference router — domains (safeguarded)', () => {
       [CURRENT, 'old.example.no'],
     )
   })
+
+  it.each([
+    [
+      { active: ['old.example.no'], unchecked: false },
+      'Your list is saved, but these removed addresses may still be active: old.example.no. Save again in a few minutes to finish removing them.',
+    ],
+    [
+      { active: ['old.example.no'], unchecked: true },
+      'Your list is saved, but we could not check that these removed addresses are switched off: old.example.no. Save again in a few minutes. A platform address must be added back, saved and then removed again.',
+    ],
+    [
+      { active: [], unchecked: true },
+      'Your list is saved, but we could not check that earlier removed addresses are switched off. Save again in a few minutes.',
+    ],
+  ])(
+    'tells the organizer when a release is not done: %j',
+    async (left, message) => {
+      syncDomainVerificationsMock.mockResolvedValueOnce(left)
+      await expect(
+        makeCaller({ isOrganizer: true }).updateDomains({ domains: [CURRENT] }),
+      ).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE', message })
+      expect(lastSet).toEqual({ domains: [CURRENT] })
+    },
+  )
 
   it('rejects an empty list (BAD_REQUEST)', async () => {
     await expect(

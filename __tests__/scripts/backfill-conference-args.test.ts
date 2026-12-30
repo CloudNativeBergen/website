@@ -63,13 +63,19 @@ describe('requireReadToken', () => {
 })
 
 describe('column summary', () => {
-  const row = { conference_id: 'c', org_id: 'o', title: 't', city: 'x' }
+  const row = {
+    conference_id: 'c',
+    org_id: 'o',
+    published: 1,
+    title: 't',
+    city: 'x',
+  }
   it('lists the phase columns for --only', () => {
     expect(updateColumns(row as never, SETTINGS_PHASE2_COLUMNS)).toEqual([
       ...SETTINGS_PHASE2_COLUMNS,
     ])
   })
-  it('lists every column except the keys for --all-columns', () => {
+  it('lists every column except the keys and published for --all-columns', () => {
     expect(updateColumns(row as never)).toEqual(['title', 'city'])
   })
 })

@@ -19,7 +19,7 @@ import {
 } from './challenge'
 import { isPlatformZoneHost } from './platform'
 import { findOutboundOrigin } from '@/lib/conference/baseUrl'
-import { konfApiUrl } from '@/lib/konf-api/client'
+import { KonfApiError, konfApiUrl } from '@/lib/konf-api/client'
 import { GRANDFATHER_GRACE_DAYS } from './policy'
 import type {
   ClaimingConference,
@@ -117,6 +117,41 @@ export async function listDomainVerificationsForConference(
     { conferenceId },
   )
   return (rows ?? []).map(hydrate)
+}
+
+/**
+ * Who lists which host right now, for a release: this conference's stored list,
+ * what every other conference lists, and the lists of the same organization's
+ * other conferences. Read fresh, because a list can change, or a short address
+ * move to another edition, while a release runs. Only published documents claim
+ * a host. Throws when this conference is not among them: the answer is then
+ * incomplete, and cannot say what is unlisted.
+ */
+export async function readDomainLists(conferenceId: string): Promise<{
+  own: string[]
+  others: string[]
+  siblings: string[]
+}> {
+  const id = conferenceId.replace(/^drafts\./, '')
+  const all =
+    (await clientReadUncached.fetch<
+      { _id: string; org: string | null; domains: string[] }[] | null
+    >(
+      // groq-global: hostnames are a GLOBAL namespace; the lists only decide which of this conference's own hosts are released.
+      `*[_type == "conference" && defined(domains)]{_id, "org": organization._ref, domains}`,
+    )) ?? []
+  const own = all.find((c) => c._id === id)
+  if (!own) throw new Error(`no stored domain list for conference ${id}`)
+  const rest = all.filter(
+    (c) => c._id !== id && !/^(drafts|versions)\./.test(c._id),
+  )
+  return {
+    own: own.domains,
+    others: rest.flatMap((c) => c.domains),
+    siblings: rest
+      .filter((c) => own.org && c.org === own.org)
+      .flatMap((c) => c.domains),
+  }
 }
 
 /**
@@ -338,6 +373,31 @@ export async function revokeDomainVerification(
 }
 
 /**
+ * Record in Sanity that a conference released a platform host only D1 knows, so
+ * that a later save still finds it if the D1 write fails. The caller read the
+ * allocation from the conference's own D1 row: this grants nothing. A record that
+ * exists is left alone, whoever holds it, and `ensureDomainVerification` gives
+ * the host back when it is listed again or allocated to another conference.
+ */
+export async function notePlatformHostRelease(
+  hostname: string,
+  conferenceId: string,
+  token: string,
+): Promise<void> {
+  await clientWrite.createIfNotExists({
+    _type: 'domainVerification',
+    _id: domainVerificationId(hostname),
+    hostname,
+    conference: createReference(conferenceId),
+    token: token || generateVerificationToken(),
+    status: 'revoked',
+    method: 'platform-owned',
+    consecutiveFailures: 0,
+    consecutiveSoftFailures: 0,
+  })
+}
+
+/**
  * Persist one check's write-back. `null` in the patch means "clear the field",
  * so it becomes an `unset` rather than a stored null — otherwise a cleared
  * `firstFailureAt` would still parse as a date on the read side.
@@ -405,8 +465,8 @@ export async function getClaimingConference(
  * hub: it never throws, and a failure is only logged. Drift is caught by
  * `mise run domains:import -- production --verify`.
  *
- * The gateway names the org from the host, so the call goes out on one of the
- * conference's own hosts, the platform host first (D1 mints it verified).
+ * A release does not stop here: `syncDomainVerifications` checks afterwards that
+ * D1 has let go of the host, and tells its caller when it has not.
  */
 async function mirrorToD1(id: string): Promise<void> {
   try {
@@ -424,20 +484,45 @@ async function mirrorToD1(id: string): Promise<void> {
     const record = hydrate(rest)
     if (isWildcardEntry(record.hostname) || isDevOnlyHost(record.hostname))
       return
-    const platformHost = (domains ?? []).find(
-      (d) => !isWildcardEntry(d) && isPlatformZoneHost(normalizeDomain(d)),
+    await writeRecordToD1(
+      { ...record, conferenceId: raw.conferenceId },
+      domains,
     )
-    const origin = findOutboundOrigin({
-      domains: platformHost ? [platformHost] : domains,
-    })
-    if (!origin) throw new Error('the conference has no host to call from')
-    const { mirrorDomainVerificationViaApi } =
-      await import('@/lib/konf-api/conference-write')
-    await mirrorDomainVerificationViaApi(new URL(origin).host, {
-      ...record,
-      conferenceId: raw.conferenceId,
-    })
   } catch (error) {
     console.error(`[domain-verification] D1 mirror failed for ${id}:`, error)
   }
+}
+
+/**
+ * Write one record onto its D1 row. The gateway names the org from the host the
+ * call comes from, and refuses a host it does not route: one of a draft edition,
+ * or one the API holds as unverified. So `domains`, all hosts of the record's
+ * own org, are tried in turn, platform hosts first (D1 mints them verified). A
+ * host of another org is refused too. False when D1 left the row alone; throws
+ * when no host was accepted, and at once when the gateway did not answer.
+ */
+export async function writeRecordToD1(
+  record: DomainVerificationRecord & { conferenceId: string },
+  domains: readonly string[] | null | undefined,
+): Promise<boolean> {
+  const isPlatform = (d: string) => isPlatformZoneHost(normalizeDomain(d))
+  const all = domains ?? []
+  const hosts = new Set(
+    [...all.filter(isPlatform), ...all.filter((d) => !isPlatform(d))]
+      .map((d) => findOutboundOrigin({ domains: [d] }))
+      .filter((origin) => origin !== null)
+      .map((origin) => new URL(origin).host),
+  )
+  const { mirrorDomainVerificationViaApi } =
+    await import('@/lib/konf-api/conference-write')
+  let refusal: unknown = new Error('the conference has no host to call from')
+  for (const host of hosts) {
+    try {
+      return await mirrorDomainVerificationViaApi(host, record)
+    } catch (error) {
+      if (!(error instanceof KonfApiError)) throw error
+      refusal = error
+    }
+  }
+  throw refusal
 }

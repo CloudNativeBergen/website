@@ -218,6 +218,7 @@ export function mapBackfill(
       conference_id: c._id,
       org_id: c.orgId,
       // Cancelled and archived editions are not public; unlisted ones are.
+      // Sanity has no draft, so a draft maps to 1 too: `toSql` never writes it.
       published: ['cancelled', 'archived'].includes(c.lifecycleStatus ?? '')
         ? 0
         : 1,
@@ -359,21 +360,29 @@ export const SETTINGS_PHASE3_COLUMNS = [
   'workshop_reminder_reserved_at',
 ] as const satisfies readonly (keyof Row)[]
 
-/** The columns `toSql` puts in ON CONFLICT DO UPDATE SET for a row. */
+/**
+ * The columns `toSql` puts in ON CONFLICT DO UPDATE SET for a row. Never
+ * `published`: Sanity cannot tell a draft from a live edition (#2312).
+ */
 export function updateColumns(
   row: Row,
   only?: readonly (keyof Row)[],
 ): (keyof Row)[] {
   return (only ?? (Object.keys(row) as (keyof Row)[])).filter(
-    (c) => c !== 'conference_id' && c !== 'org_id',
+    (c) => c !== 'conference_id' && c !== 'org_id' && c !== 'published',
   )
 }
 
 /**
  * Idempotent upserts. A rerun never moves a row to another org. New rows are
  * inserted whole; with `only`, an existing row has ONLY those columns
- * updated. Without it every column is overwritten from Sanity, which reverts
- * D1-owned fields that d1_write tenants edited after the freeze (#2013).
+ * updated. Without it every column except `published` is overwritten from
+ * Sanity, which reverts D1-owned fields that d1_write tenants edited after the
+ * freeze (#2013).
+ *
+ * A new row is unpublished and an existing one keeps its `published`: whether
+ * an edition is a draft is the tenant directory's lifecycle, which this script
+ * does not read. `setConferenceLifecycle(status: live)` publishes the row.
  */
 export function toSql(
   rows: Row[],
@@ -385,7 +394,7 @@ export function toSql(
       const set = updateColumns(r, opts.only)
         .map((c) => `${c} = excluded.${c}`)
         .join(', ')
-      return `INSERT INTO conferences (${cols.join(', ')}) VALUES (${cols.map((c) => q(r[c])).join(', ')}) ON CONFLICT (conference_id) DO UPDATE SET ${set} WHERE conferences.org_id = excluded.org_id;`
+      return `INSERT INTO conferences (${cols.join(', ')}) VALUES (${cols.map((c) => (c === 'published' ? '0' : q(r[c]))).join(', ')}) ON CONFLICT (conference_id) DO UPDATE SET ${set} WHERE conferences.org_id = excluded.org_id;`
     })
     .join('\n')
     .concat('\n')

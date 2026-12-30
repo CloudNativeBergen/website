@@ -22,6 +22,11 @@ vi.mock('./sanity', () => ({
   // Every record, whoever holds it: the guard must not lean on the filter.
   listDomainVerificationsForConference: async () => [...records.values()],
   revokeDomainVerification,
+  readDomainLists: async () => ({
+    own: ['conf.example.org', 'second.example.org'],
+    others: [],
+    siblings: [],
+  }),
 }))
 vi.mock('@/lib/konf-api/client', () => ({
   konfApiUrl: () => 'https://api.test/graphql',
@@ -298,6 +303,9 @@ describe('findUnallocatedPlatformDomains on DOMAIN_VERIFICATION_SOURCE=d1', () =
 
 describe('syncDomainVerifications', () => {
   it('ensures every normalized claim and revokes only released hosts', async () => {
+    seed('conf.example.org', { method: 'dns-txt' })
+    seed('gone.example.org', { method: 'dns-txt' })
+    seed('theirs.example.org', { conferenceId: THEIRS })
     await syncDomainVerifications(
       OURS,
       [' Conf.Example.ORG ', 'conf.example.org', 'second.example.org'],
@@ -320,7 +328,7 @@ describe('syncDomainVerifications', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     await expect(
       syncDomainVerifications(OURS, ['conf.example.org']),
-    ).resolves.toBeUndefined()
+    ).resolves.toEqual({ active: [], unchecked: false })
     expect(ensureDomainVerification.mock.calls).toEqual([
       ['conf.example.org', OURS, { allocatePlatformHost: false }],
     ])
