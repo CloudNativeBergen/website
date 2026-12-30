@@ -26,6 +26,21 @@ export const Refused: Story = {
   },
 }
 
+/** Only a mailing list can hold the address, for example an old opt-out. */
+export const NothingFound: Story = {
+  args: {
+    preview: {
+      email: 'ada@example.com',
+      nothingFound: true,
+      refusals: [],
+      groups: [],
+      remains: [
+        'Data held by other organizations is neither shown nor touched here.',
+      ],
+    },
+  },
+}
+
 export const HeldSnapshot: Story = {
   args: { preview: heldSnapshotPreview },
 }

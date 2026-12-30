@@ -1023,29 +1023,46 @@ function logRemovalFailure(
  * therefore holds every contact id it is about to delete — does not page the
  * audience again per removal. Without this, clearing a 250-contact audience
  * costs 250 full pagings instead of one.
+ *
+ * With `keepUnsubscribed` the contact is read again right before the delete:
+ * someone can unsubscribe after the listing, and a contact that cannot be read
+ * is not deleted. Resend has no conditional delete, so the moment between the
+ * two calls stays open.
  */
 async function removeContactById(
   client: Resend,
   audienceId: string,
   contact: { id: string; email: string },
-): Promise<{ success: boolean; error?: Error }> {
+  options: { keepUnsubscribed?: boolean } = {},
+): Promise<RemovalResult> {
   try {
-    const removeResponse = await retryWithBackoff(
-      async () =>
-        await client.contacts.remove({
+    return await retryWithBackoff(async (): Promise<RemovalResult> => {
+      if (options.keepUnsubscribed) {
+        const { data, error } = await client.contacts.get({
           audienceId,
           id: contact.id,
-        }),
-    )
+        })
+        if (error || typeof data?.unsubscribed !== 'boolean') {
+          throw new Error(
+            `Failed to read contact before removal: ${error?.message ?? 'no subscription status'}`,
+            { cause: error },
+          )
+        }
+        if (data.unsubscribed) return { success: true, skipped: 'unsubscribed' }
+      }
 
-    if (removeResponse.error) {
-      throw new Error(
-        `Failed to remove contact: ${removeResponse.error.message}`,
-        { cause: removeResponse.error },
-      )
-    }
-
-    return { success: true }
+      const { error } = await client.contacts.remove({
+        audienceId,
+        id: contact.id,
+      })
+      // Thrown in here so a rate limit is retried, with a new read.
+      if (error) {
+        throw new Error(`Failed to remove contact: ${error.message}`, {
+          cause: error,
+        })
+      }
+      return { success: true }
+    })
   } catch (error) {
     logRemovalFailure(audienceId, error, contact.id)
     return { success: false, error: error as Error }
@@ -1107,7 +1124,7 @@ export async function removeContactFromAudience(
     return { success: false, error: error as Error }
   }
 
-  return removeContactById(client, audienceId, contact)
+  return removeContactById(client, audienceId, contact, options)
 }
 
 export async function addSpeakerToAudience(
@@ -1140,6 +1157,8 @@ export async function removeSpeakerFromAudience(
 
 export interface SyncAudienceOptions {
   /**
+   * Sponsors only: a speaker sync keeps every opt-out until erasure (#2374).
+   *
    * Normalized addresses whose UNSUBSCRIBED contact is kept even when it is
    * not in `contacts`. Removing an opt-out and re-adding it later
    * (`unsubscribed: false`) could resurrect it, so a narrowing sync keeps the
@@ -1228,13 +1247,13 @@ export async function syncAudienceWithContacts(
       (c) => !existingEmails.has(normalizeEmail(c.email)),
     )
     // See `keepUnsubscribedIn`: an opt-out left in place receives nothing.
+    const keepsOptOut = (email: string) =>
+      audienceType === 'speakers' ||
+      Boolean(options.keepUnsubscribedIn?.has(normalizeEmail(email)))
     const contactsToRemove = existingContacts.filter(
       (c) =>
         !currentContactEmails.has(normalizeEmail(c.email)) &&
-        !(
-          c.unsubscribed &&
-          options.keepUnsubscribedIn?.has(normalizeEmail(c.email))
-        ),
+        !(c.unsubscribed && keepsOptOut(c.email)),
     )
 
     let writes = 0
@@ -1267,13 +1286,15 @@ export async function syncAudienceWithContacts(
     let removedCount = 0
     for (const existingContact of contactsToRemove) {
       // By id, from the roster already paged above — see `removeContactById`.
-      const { success, error: removeError } = await removeContactById(
-        client,
-        audienceId,
-        existingContact,
-      )
+      const {
+        success,
+        skipped,
+        error: removeError,
+      } = await removeContactById(client, audienceId, existingContact, {
+        keepUnsubscribed: keepsOptOut(existingContact.email),
+      })
       if (success) {
-        removedCount++
+        if (!skipped) removedCount++
       } else {
         contactErrors.push(
           `remove ${existingContact.email}: ${removeError?.message || 'failed'}`,
@@ -1319,7 +1340,6 @@ export async function syncAudienceWithContacts(
 export async function syncConferenceAudience(
   conference: Conference,
   eligibleSpeakers: (Speaker & { proposals: ProposalExisting[] })[],
-  options: SyncAudienceOptions = {},
 ): Promise<{
   success: boolean
   audienceId: string
@@ -1338,7 +1358,6 @@ export async function syncConferenceAudience(
     conference,
     'speakers',
     contacts,
-    options,
   )
 
   return {

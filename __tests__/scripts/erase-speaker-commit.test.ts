@@ -36,12 +36,15 @@ const seen: Seen[] = []
 let speaker: Record<string, unknown> = {}
 /** Refuse the merge-trail read once the erasure has been written. */
 let failVerification = false
+/** The conferences whose speaker audiences the CLI empties. */
+let conferences: Record<string, unknown>[] = []
 /** Apply the erasure, but answer it with this status. */
 let commitStatus = 200
 
 function answer(query: string): unknown {
   if (query.includes('releases::all()')) return []
   if (query.includes('_id == $speakerId')) return speaker
+  if (query.startsWith('*[_type == "conference"]{')) return conferences
   // Nothing else references the speaker or the asset: counts are 0 (the
   // asset is orphaned), lists are empty.
   const q = query.trim()
@@ -145,6 +148,7 @@ beforeEach(() => {
   seen.length = 0
   failVerification = false
   commitStatus = 200
+  conferences = []
   speaker = {
     _id: SPEAKER,
     _type: 'speaker',
@@ -235,6 +239,21 @@ describe('erase-speaker --commit', () => {
     expect(result.code).toBe(1)
   }, 90_000)
 
+  // Every call to Resend fails here: the preload refuses it.
+  it('exits 1 and names the addresses when a speaker audience is not reached (#2374)', async () => {
+    conferences = [{ _id: 'conf-a', title: 'Alpha', domains: [] }]
+    speaker.knownEmails = ['ada@example.com', 'ada@old.example']
+
+    const result = await run()
+
+    expect(result.stdout).toContain('Verification: CLEAN')
+    expect(result.stdout).toContain(
+      'NOT REMOVED from these speaker audiences (remove ada@example.com, ada@old.example by hand',
+    )
+    expect(result.stdout).toContain('  - conf-a: ')
+    expect(result.code).toBe(1)
+  }, 90_000)
+
   it('exits 1 and says the outcome is unknown when the commit gets no clear answer', async () => {
     commitStatus = 502
 
@@ -242,6 +261,9 @@ describe('erase-speaker --commit', () => {
 
     expect(speaker.name).toBe('Deleted speaker')
     expect(result.stderr).toContain('OUTCOME UNKNOWN')
+    expect(result.stdout).toContain(
+      'Speaker audiences NOT updated. If the re-run says "already erased", remove ada@example.com',
+    )
     expect(result.stderr).not.toContain('FAILED')
     expect(result.code).toBe(1)
     // The commit is sent once: a retry could answer 409 for our own write.

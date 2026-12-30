@@ -29,7 +29,7 @@ export function ErasurePreview({
 }: ErasurePreviewProps) {
   const [confirm, setConfirm] = useState('')
   const matches = confirm.trim().toLowerCase() === preview.email
-  const blocked = preview.refusals.length > 0 || preview.nothingFound
+  const blocked = preview.refusals.length > 0
 
   // The result replaces the form that had the focus, so without this a screen
   // reader says nothing of how an irreversible erasure ended.
@@ -73,7 +73,9 @@ export function ErasurePreview({
     <div className="space-y-4">
       {preview.nothingFound && (
         <p className="text-sm">
-          Nothing for {preview.email} at this organization.
+          No records for {preview.email} at this organization. The address can
+          still be on a mailing list: erasing removes it from this
+          organization’s speaker and sponsor lists.
         </p>
       )}
 

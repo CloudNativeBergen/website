@@ -483,6 +483,11 @@ export interface ErasurePlan {
   targetName: string
   targetSlug: string
   targetEmail: string
+  /**
+   * The person's addresses, for the mailing lists at Resend. The transaction
+   * erases them, so an already erased speaker has none.
+   */
+  emails: string[]
   /** `.set()` on the speaker — only fields that still differ. */
   speakerSet: Record<string, unknown>
   /** `.setIfMissing()` on the speaker — `erasedAt` only. */
@@ -1028,6 +1033,7 @@ export function buildErasurePlan(inputs: ErasureInputs): ErasurePlan {
     targetName: ERASED_SPEAKER_NAME,
     targetSlug,
     targetEmail,
+    emails: emails.filter((email) => email !== targetEmail),
     speakerSet,
     speakerSetIfMissing,
     speakerUnset,
@@ -1812,10 +1818,12 @@ export async function eraseSpeakerInPlace(
     err: null,
   }
   let transaction: 'none' | 'sent' | 'committed' = 'none'
+  let planned: ErasurePlan | null = null
 
   try {
     const inputs = await fetchErasureInputs(speakerId, new Date().toISOString())
     const plan = buildErasurePlan(inputs)
+    planned = plan
 
     if (plan.refusals.length > 0) {
       return {
@@ -2081,6 +2089,8 @@ export async function eraseSpeakerInPlace(
     }
     return {
       ...empty,
+      // It holds the addresses, which a sent transaction may have erased.
+      plan: planned,
       committed: transaction === 'committed',
       outcomeUnknown: transaction === 'sent' && !commitWasRejected(error),
       err: error as Error,

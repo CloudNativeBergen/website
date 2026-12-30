@@ -169,7 +169,7 @@ beforeEach(() => {
   workos.listError = null
   workos.deleteUser.mockReset()
   sponsorRun({})
-  vi.mocked(removeFromSpeakerAudiences).mockResolvedValue([])
+  vi.mocked(removeFromSpeakerAudiences).mockReset().mockResolvedValue([])
   vi.mocked(requireSpeakerInCurrentOrg).mockReset()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -411,6 +411,51 @@ describe('a run that stops', () => {
 
     expect(result.clean).toBe(true)
     expect(result.verification.join()).not.toContain('mailing list')
+  })
+
+  it('removes every address of an erased speaker from the mailing list (#2374)', async () => {
+    seed()
+    store().put({
+      ...store().doc('ada')!,
+      knownEmails: [EMAIL, 'Ada@Old.example'],
+    })
+
+    await run()
+
+    expect(vi.mocked(removeFromSpeakerAudiences).mock.calls).toEqual([
+      [[EMAIL, 'ada@old.example'], 'org-a'],
+    ])
+  })
+
+  it('finds an address that only the mailing list still holds (#2374)', async () => {
+    seed()
+    store().remove('ada')
+
+    const result = await run()
+
+    expect(result.clean).toBe(true)
+    expect(vi.mocked(removeFromSpeakerAudiences).mock.calls).toEqual([
+      [[EMAIL], 'org-a'],
+    ])
+
+    vi.mocked(removeFromSpeakerAudiences).mockResolvedValue(['conf-a: down'])
+    const failed = await run()
+    expect(failed.clean).toBe(false)
+    expect(lineOf(failed.verification, 'Speaker mailing list')).toContain(
+      'NOT UPDATED. 1 removal(s) failed',
+    )
+  })
+
+  it('leaves the contact of a speaker who is kept, or the next sync would subscribe them (#2374)', async () => {
+    seed()
+    vi.mocked(requireSpeakerInCurrentOrg).mockRejectedValue(
+      new TRPCError({ code: 'FORBIDDEN', message: 'shared' }),
+    )
+
+    const result = await run()
+
+    expect(removeFromSpeakerAudiences).not.toHaveBeenCalled()
+    expect(result.verification.join()).not.toContain('Speaker mailing list')
   })
 
   it('on the invitations: a lost answer is unknown, a refusal is not erased', async () => {

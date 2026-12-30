@@ -22,6 +22,22 @@ describe('ErasurePreview confirm step', () => {
     expect(onErase).toHaveBeenCalledWith('Ada@Example.com')
   })
 
+  it('still offers the erase when nothing is found, since a mailing list can hold the address (#2374)', () => {
+    const onErase = vi.fn()
+    render(
+      <ErasurePreview
+        preview={{ ...sharedSpeakerPreview, groups: [], nothingFound: true }}
+        onErase={onErase}
+      />,
+    )
+    expect(screen.getByText(/can still be on a mailing list/)).toBeTruthy()
+    fireEvent.change(screen.getByLabelText(/to confirm/), {
+      target: { value: 'ada@example.com' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Erase' }))
+    expect(onErase).toHaveBeenCalledWith('ada@example.com')
+  })
+
   it('offers no erase when the plan is refused', () => {
     render(
       <ErasurePreview

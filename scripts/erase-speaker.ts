@@ -18,6 +18,7 @@
  * pretending to revalidate them; the runbook has the manual step.
  */
 
+import { removeFromSpeakerAudiences } from '@/lib/speaker/audience-erasure'
 import { acceptedSharedHandleLines } from '@/lib/speaker/erasure-mentions'
 import {
   ERASED_NOT_VERIFIED,
@@ -170,6 +171,24 @@ async function main(): Promise<number> {
 
   if (result.plan) printPlan(result.plan)
 
+  // Only this run has the addresses: the commit erased them, so a re-run does
+  // not. A failure is therefore printed for the operator to finish by hand.
+  const emails = result.plan?.emails ?? []
+  let audienceFailures: string[] = []
+  if (commit && result.committed) {
+    audienceFailures = await removeFromSpeakerAudiences(emails, null)
+    if (audienceFailures.length > 0) {
+      console.log(
+        `\nNOT REMOVED from these speaker audiences (remove ${emails.join(', ')} by hand, runbook, step 2):`,
+      )
+      for (const failure of audienceFailures) console.log(`  - ${failure}`)
+    }
+  } else if (result.outcomeUnknown) {
+    console.log(
+      `\nSpeaker audiences NOT updated. If the re-run says "already erased", remove ${emails.join(', ')} from them by hand (runbook, step 2).`,
+    )
+  }
+
   if (result.err) {
     const outcome = result.committed
       ? 'ERASED, NOT VERIFIED. A later step failed'
@@ -249,7 +268,7 @@ async function main(): Promise<number> {
   else
     console.log(`\nVerification: speaker ${speakerId}: ${ERASED_NOT_VERIFIED}`)
 
-  return result.verification?.clean ? 0 : 1
+  return result.verification?.clean && audienceFailures.length === 0 ? 0 : 1
 }
 
 main().then(

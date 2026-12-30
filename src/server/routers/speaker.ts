@@ -173,31 +173,9 @@ async function syncConfirmedSpeakerAudience(
     })
   }
 
-  // Every speaker who still exists for the conference, in any status: their
-  // opt-out stays in the audience so a later re-add cannot resurrect it (#1715).
-  const { speakers: existingSpeakers, err: existingErr } =
-    await getSpeakersUncached(
-      conferenceId,
-      Object.values(Status),
-      false,
-      conference.organization?._ref ?? null,
-    )
-  if (existingErr) {
-    throw new TRPCError({
-      code: 'INTERNAL_SERVER_ERROR',
-      message: 'Failed to fetch speakers',
-    })
-  }
-  const keepUnsubscribedIn = new Set(
-    existingSpeakers
-      .map((s) => s.email?.trim().toLowerCase())
-      .filter((email): email is string => Boolean(email)),
-  )
-
   const { audienceId, syncedCount, error } = await syncConferenceAudience(
     conference,
     eligibleSpeakers,
-    { keepUnsubscribedIn },
   )
 
   if (error) {
@@ -1062,10 +1040,10 @@ export const speakerRouter = router({
           { id: input.id },
         )
         await deleteSpeaker(input.id)
-        // Best effort, after the delete: the sync keeps opt-outs of existing
-        // speakers, so a deleted one is taken out here (#1715).
+        // Best effort, after the delete: the sync keeps every opt-out,
+        // so a deleted speaker is taken out here (#1715).
         if (email?.trim()) {
-          const failures = await removeFromSpeakerAudiences(email, orgId)
+          const failures = await removeFromSpeakerAudiences([email], orgId)
           if (failures.length > 0) {
             console.warn('[speaker.delete] audience removal incomplete:', {
               speakerId: input.id,

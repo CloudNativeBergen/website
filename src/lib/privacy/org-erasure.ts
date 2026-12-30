@@ -115,6 +115,8 @@ interface SpeakerCandidate {
 interface OrgErasurePlan {
   preview: OrgErasurePreview
   fullSpeakerIds: string[]
+  /** A speaker matched and is not erased here, so their contact stays too. */
+  speakerKept: boolean
   workosIds: string[]
   deleteLogin: boolean
   workosError: string | null
@@ -648,6 +650,7 @@ export async function planOrgErasure(
       nothingFound: groups.length === 0,
     },
     fullSpeakerIds: full.map((s) => s.id),
+    speakerKept: kept.length > 0,
     workosIds: allWorkosIds,
     deleteLogin,
     workosError,
@@ -724,8 +727,7 @@ function startRun(plan: OrgErasurePlan): Run {
   return {
     lines: new Map([
       ...plan.fullSpeakerIds.map((id) => [`Speaker ${id}`, NOT_REACHED]),
-      // The email no longer finds an erased profile, so a later run skips this.
-      ...(plan.fullSpeakerIds.length > 0
+      ...(plan.fullSpeakerIds.length > 0 || !plan.speakerKept
         ? [[SPEAKER_LIST, LIST_NOT_REACHED]]
         : []),
       [SPONSOR_LIST, LIST_NOT_REACHED],
@@ -950,7 +952,8 @@ async function runPlannedErasure(
     if (!result.verification?.clean) run.clean = false
     if (result.err) throw result.err
     // The speaker audience of this org's conferences on Resend. Best effort.
-    audienceDone(SPEAKER_LIST, await removeFromSpeakerAudiences(email, orgId))
+    const emails = [...new Set([email, ...(result.plan?.emails ?? [])])]
+    audienceDone(SPEAKER_LIST, await removeFromSpeakerAudiences(emails, orgId))
   }
 
   // Whatever is still here after the speaker erasures: invitations to the
@@ -988,6 +991,10 @@ async function runPlannedErasure(
   counts.sponsorRecords = sponsor.patches.length
   counts.agreements = sponsor.revocations.length
   audienceDone(SPONSOR_LIST, sponsor.audienceFailures)
+  // An unsubscribed contact outlives the profile, so nothing here points at it.
+  if (plan.fullSpeakerIds.length === 0 && !plan.speakerKept) {
+    audienceDone(SPEAKER_LIST, await removeFromSpeakerAudiences([email], orgId))
+  }
   if (sponsor.err) {
     lines.set(
       SPONSORS,

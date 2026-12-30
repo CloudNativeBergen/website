@@ -237,6 +237,22 @@ export function fakeAccount() {
           return { data: { object: 'contact', id: contact.id }, error: null }
         },
       ),
+      get: vi.fn(
+        async ({ audienceId, id }: { audienceId: string; id: string }) => {
+          const contact = contactsByAudience
+            .get(audienceId)
+            ?.find((c) => c.id === id)
+          return contact
+            ? {
+                data: {
+                  ...contact,
+                  unsubscribed: contact.unsubscribed ?? false,
+                },
+                error: null,
+              }
+            : { data: null, error: { message: 'Contact not found' } }
+        },
+      ),
       /**
        * Removal is BY ID, addressed by audience — `contacts.remove({
        * audienceId, id })` in the real client deletes
@@ -282,6 +298,7 @@ export function fakeAccount() {
     create,
     contactsList: client.contacts.list,
     contactsCreate: client.contacts.create,
+    contactsGet: client.contacts.get,
     contactsRemove: client.contacts.remove,
     audiencesList: client.audiences.list,
     /** Create `count` filler audiences, as other conferences on the account would. */
@@ -325,6 +342,13 @@ export function fakeAccount() {
     /** Who is actually in the audience right now. */
     contactsIn: (audienceId: string) =>
       (contactsByAudience.get(audienceId) ?? []).map((c) => c.email),
+    /** The person unsubscribes at Resend. */
+    unsubscribe: (audienceId: string, email: string) => {
+      const contact = contactsByAudience
+        .get(audienceId)
+        ?.find((c) => c.email === email)
+      if (contact) contact.unsubscribed = true
+    },
     /** The ids, in listing order — what a cursor has to be built from. */
     contactIdsIn: (audienceId: string) =>
       (contactsByAudience.get(audienceId) ?? []).map((c) => c.id),
