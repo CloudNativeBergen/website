@@ -926,12 +926,11 @@ export async function addContactToAudience(
   audienceId: string,
   contact: Contact,
   /**
-   * Leave out `unsubscribed: false`, so a create that lands on an existing
-   * opted-out contact cannot flip it back to subscribed. New contacts are
-   * subscribed by default either way. `optedOut` creates the contact as
-   * unsubscribed.
+   * The status to create the contact with. Leave it out for a speaker without an
+   * opt-out, never `false`: a create that lands on an existing opted-out contact
+   * could flip it back to subscribed. New contacts are subscribed by default.
    */
-  options: { preserveOptOut?: boolean; optedOut?: boolean } = {},
+  unsubscribed?: boolean,
 ): Promise<{ success: boolean; error?: Error }> {
   const trimmedEmail = contact.email?.trim()
   try {
@@ -949,11 +948,7 @@ export async function addContactToAudience(
           email: trimmedEmail,
           firstName: contact.firstName,
           lastName: contact.lastName,
-          ...(options.optedOut
-            ? { unsubscribed: true }
-            : options.preserveOptOut
-              ? {}
-              : { unsubscribed: false }),
+          ...(unsubscribed === undefined ? {} : { unsubscribed }),
         }),
     )
 
@@ -1202,10 +1197,12 @@ export async function addSpeakerToAudience(
     return { success: false, error: error as Error }
   }
   // Speakers never re-subscribe on re-add (#1715).
-  return addContactToAudience(client, audienceId, contact, {
-    preserveOptOut: true,
-    optedOut,
-  })
+  return addContactToAudience(
+    client,
+    audienceId,
+    contact,
+    optedOut || undefined,
+  )
 }
 
 export async function removeSpeakerFromAudience(
@@ -1346,14 +1343,15 @@ export async function syncAudienceWithContacts(
         ? carried.get(normalizeEmail(contact.email))
         : false
       if (optedOut === undefined) {
-        contactErrors.push(`add ${contact.email}: ${UNKNOWN_OPT_OUT}`)
+        // By id: the error text reaches the tRPC log.
+        contactErrors.push(`add ${contact.speakerId}: ${UNKNOWN_OPT_OUT}`)
         continue
       }
       const { success, error: addError } = await addContactToAudience(
         client,
         audienceId,
         contact,
-        { preserveOptOut: audienceType === 'speakers', optedOut },
+        audienceType === 'speakers' ? optedOut || undefined : false,
       )
       if (success) {
         addedCount++

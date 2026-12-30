@@ -24,10 +24,11 @@ function ownAddresses(speaker: SpeakerAddresses): string[] {
 }
 
 /**
- * For each speaker: is one of their stored addresses among `unsubscribed`? An
- * address that another profile also has does not count, since the opt-out may be
- * the other person's. A speaker that was not found is not in the map, which must
- * not be read as "no opt-out". Throws when the lookup fails.
+ * For each speaker: is one of their own addresses among `unsubscribed`? It counts
+ * also when another profile has the address: that is often an old duplicate of
+ * the same person, and nobody may be subscribed again by accident. A speaker
+ * that was not found is not in the map, which must not be read as "no opt-out".
+ * Throws when the lookup fails.
  */
 export async function findSpeakerOptOuts(
   speakerIds: string[],
@@ -39,36 +40,18 @@ export async function findSpeakerOptOuts(
   }
 
   const profiles = await clientReadUncached.fetch<SpeakerAddresses[]>(
-    // groq-global: a speaker is a cross-tenant identity, and whether two
-    // profiles share an address does not depend on the organization. Only
+    // groq-global: a speaker is a cross-tenant identity, read by exact id. Only
     // booleans leave this function.
-    `*[_type == "speaker" && !(_id in path("drafts.**")) && (_id in $speakerIds || lower(email) in $optedOut || count(knownEmails[lower(@) in $optedOut]) > 0)]{
+    `*[_type == "speaker" && _id in $speakerIds]{
       _id, email, knownEmails, "granted": ticketEmailGrants[].email
     }`,
-    { speakerIds, optedOut },
+    { speakerIds },
     { cache: 'no-store' },
   )
-
-  const holders = new Map<string, string[]>()
-  for (const profile of profiles) {
-    for (const email of ownAddresses(profile)) {
-      holders.set(email, [...(holders.get(email) ?? []), profile._id])
-    }
-  }
-
-  const wanted = new Set(speakerIds)
-  const result = new Map<string, boolean>()
-  for (const profile of profiles) {
-    if (!wanted.has(profile._id)) continue
-    const matches = ownAddresses(profile).filter((e) => optedOut.includes(e))
-    const own = matches.some((email) => holders.get(email)?.length === 1)
-    if (matches.length > 0 && !own) {
-      console.warn(
-        '[Audience] An opt-out was not carried over: another speaker profile has the same address',
-        { speakerId: profile._id },
-      )
-    }
-    result.set(profile._id, own)
-  }
-  return result
+  return new Map(
+    profiles.map((profile) => [
+      profile._id,
+      ownAddresses(profile).some((email) => optedOut.includes(email)),
+    ]),
+  )
 }

@@ -28,6 +28,7 @@ import type { Conference } from '@/lib/conference/types'
 import {
   addSpeakerToAudience,
   removeContactFromAudience,
+  syncAudienceWithContacts,
   syncConferenceAudience,
 } from '@/lib/email/audience'
 import { runGroq } from '../../helpers/sanityStore'
@@ -57,12 +58,10 @@ let account: FakeAccount
 let audienceId: string
 let profiles: Profile[]
 let errorLog: ReturnType<typeof vi.spyOn>
-let warnLog: ReturnType<typeof vi.spyOn>
 
 beforeEach(async () => {
   vi.clearAllMocks()
   errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
-  warnLog = vi.spyOn(console, 'warn').mockImplementation(() => {})
   account = fakeAccount()
   h.resolveEmailSender.mockResolvedValue({ client: account.client })
   h.fetch.mockImplementation((query, params) =>
@@ -138,38 +137,14 @@ describe.each([
     ['display address', { email: 'Ada@Old.test' }],
     ['sign-in address', { knownEmails: [OLD] }],
   ])(
-    'does not follow an address that is the %s of another profile',
+    'follows an address that is also the %s of a duplicate profile',
     async (_, other) => {
-      const both = [moved(), profile('sp-bo', 'bo@a.test', other)]
-      profiles = both
+      profiles = [moved(), profile('sp-old', 'ada@first.test', other)]
 
       await run()
-      expect((await statuses())[NEW]).toBe(false)
-      expect(warnLog).toHaveBeenCalledWith(expect.any(String), {
-        speakerId: 'sp-ada',
-      })
+      expect((await statuses())[NEW]).toBe(true)
     },
   )
-
-  it('follows an address that another profile only has as a grant', async () => {
-    profiles = [
-      moved(),
-      profile('sp-bo', 'bo@a.test', {
-        knownEmails: [OLD],
-        ticketEmailGrants: [{ email: OLD }],
-      }),
-    ]
-
-    await run()
-    expect((await statuses())[NEW]).toBe(true)
-  })
-
-  it('does not count the draft of the same profile as another person', async () => {
-    profiles = [moved(), { ...moved(), _id: 'drafts.sp-ada' }]
-
-    await run()
-    expect((await statuses())[NEW]).toBe(true)
-  })
 
   it('adds nobody when the lookup fails, and logs no address', async () => {
     h.fetch.mockRejectedValue(new Error(`Sanity is down for ${OLD}`))
@@ -221,7 +196,11 @@ describe('the sync', () => {
     account.fillWith(audienceId, [OLD, 'gone@a.test'], [OLD])
     profiles = [cy]
 
-    expect((await sync([moved(), cy])).success).toBe(false)
+    const { success, error } = await sync([moved(), cy])
+    expect(success).toBe(false)
+    // The tRPC route logs this text.
+    expect(error?.message).toContain('sp-ada')
+    expect(error?.message).not.toContain(NEW)
     expect(await statuses()).toEqual({ [OLD]: true, 'cy@a.test': false })
   })
 
@@ -238,6 +217,21 @@ describe('the sync', () => {
     expect(h.fetch).toHaveBeenCalledTimes(1)
     // The one of the sync and the one of `statuses`.
     expect(account.contactsList).toHaveBeenCalledTimes(2)
+  })
+
+  it('sends a status for a new sponsor, but not for a new speaker', async () => {
+    profiles = [cy]
+    await sync([cy])
+    expect(account.contactsCreate.mock.lastCall![0]).not.toHaveProperty(
+      'unsubscribed',
+    )
+    await syncAudienceWithContacts(conference, 'sponsors', [
+      { email: 'sponsor@a.test', firstName: 'A', lastName: 'B' },
+    ])
+    expect(account.contactsCreate.mock.lastCall![0]).toMatchObject({
+      email: 'sponsor@a.test',
+      unsubscribed: false,
+    })
   })
 
   it('needs no profiles when nobody has unsubscribed', async () => {
