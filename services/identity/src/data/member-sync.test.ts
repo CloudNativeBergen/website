@@ -443,6 +443,7 @@ describe('syncMembers drift mode (MEMBER_SOURCE_ORGS)', () => {
     expect(await checkSwitch(d1, 'org-b', ['sp-new'])).toEqual({
       ranAt: pre!.ran_at,
       acceptedMissing: ['sp-new'],
+      managerRoles: ['admin'],
     })
   })
 

@@ -1,4 +1,6 @@
 // job_status is outside the Drizzle mirror on purpose.
+import { can, principalOfRole } from '@runkonf/tenancy'
+
 export interface MemberSyncDrift {
   orgId: string
   counts: {
@@ -112,10 +114,11 @@ export const SWITCH_REFUSALS = {
   MEMBER_DRIFT:
     'The latest member sync reported drift for this organization that cannot be accepted',
   MISSING_ORGANIZERS_UNKNOWN:
-    'The latest member sync does not say which organizers are missing. Try again after the next hourly sync',
+    'The latest member sync does not say which organizers are missing. If the organization has already switched, no new switch is needed. If it has not, try again after the next hourly sync',
   MISSING_ORGANIZERS_NOT_ACCEPTED:
     'Organizers without a Konf membership are missing from the accepted list',
-  NO_MEMBERS: 'The organization has no members in identity',
+  NO_MEMBERS:
+    'The organization has no member in identity who can manage members',
 } as const
 export type SwitchRefusal = keyof typeof SWITCH_REFUSALS
 
@@ -125,25 +128,25 @@ export type SwitchRefusal = keyof typeof SWITCH_REFUSALS
  * member sync must be recent, not failed, have run after the org was created,
  * and report no access drift for it: nobody in identity missing from Sanity,
  * no role that fails org.manage_members, and nobody in Sanity missing from
- * identity except the speaker ids in `accepted` (#2309). ownersBelowTwo and
- * invitePending are not access drift and do not block. Anything that cannot be
- * read as "no drift" refuses.
+ * identity except the speaker ids in `accepted` (#2309). Someone in identity
+ * must be able to manage members; `managerRoles` is the role strings that do.
+ * ownersBelowTwo and invitePending are not access drift and do not block.
+ * Anything that cannot be read as "no drift" refuses.
  */
 export async function checkSwitch(
   db: D1Database,
   orgId: string,
   accepted: readonly string[] = [],
 ): Promise<
-  { refusal: SwitchRefusal } | { ranAt: number; acceptedMissing: string[] }
+  | { refusal: SwitchRefusal }
+  | { ranAt: number; acceptedMissing: string[]; managerRoles: string[] }
 > {
   if (accepted.length > MAX_ACCEPTED_MISSING)
     return { refusal: 'TOO_MANY_ACCEPTED' }
   const org = await db
-    .prepare(
-      'SELECT createdAt, EXISTS (SELECT 1 FROM member WHERE organizationId = o.id) AS hasMembers FROM organization o WHERE o.id = ?1',
-    )
+    .prepare('SELECT createdAt FROM organization WHERE id = ?1')
     .bind(orgId)
-    .first<{ createdAt: number; hasMembers: number }>()
+    .first<{ createdAt: number }>()
   if (!org) return { refusal: 'UNKNOWN_ORGANIZATION' }
   // Both rows come from one run: the main one for orgs already in drift mode
   // (MEMBER_SOURCE_ORGS), the preflight one for orgs still granting.
@@ -187,9 +190,17 @@ export async function checkSwitch(
   const acceptedMissing = [...missing].filter((id) => accepted.includes(id))
   if (acceptedMissing.length !== missing.size)
     return { refusal: 'MISSING_ORGANIZERS_NOT_ACCEPTED' }
-  // An empty org reports no drift, but nobody could administer it.
-  if (!org.hasMembers) return { refusal: 'NO_MEMBERS' }
-  return { ranAt: main!.ran_at, acceptedMissing }
+  // An empty org reports no drift, but nobody could administer it. A role may
+  // also have changed since the report.
+  const { results } = await db
+    .prepare('SELECT DISTINCT role FROM member WHERE organizationId = ?1')
+    .bind(orgId)
+    .all<{ role: string }>()
+  const managerRoles = results
+    .map((r) => r.role)
+    .filter((role) => can(principalOfRole(role), 'org.manage_members'))
+  if (!managerRoles.length) return { refusal: 'NO_MEMBERS' }
+  return { ranAt: main!.ran_at, acceptedMissing, managerRoles }
 }
 
 /** Switch on (after the gate) or off (rollback, always allowed). Audited. */
@@ -226,25 +237,34 @@ export async function setMemberSource(
   }
   const check = await checkSwitch(db, orgId, accepted)
   if ('refusal' in check) return check.refusal
-  const { ranAt, acceptedMissing } = check
+  const { ranAt, acceptedMissing, managerRoles } = check
   // In the write itself: both reports must still be from the run that was
   // checked. The hourly sync may have replaced one, and the new one may name
-  // someone nobody accepted.
-  const sameRun = `(SELECT COUNT(*) FROM job_status WHERE job IN ('identity.member_sync', '${PREFLIGHT_JOB}') AND ran_at = ?4) = 2`
+  // someone nobody accepted. And the org must still have a member who can manage
+  // members: matched on the role strings checkSwitch parsed, because SQL cannot
+  // parse a role list the way can() does.
+  const stillValid = `(SELECT COUNT(*) FROM job_status WHERE job IN ('identity.member_sync', '${PREFLIGHT_JOB}') AND ran_at = ?4) = 2
+    AND EXISTS (SELECT 1 FROM member WHERE organizationId = ?5 AND role IN (SELECT value FROM json_each(?6)))`
+  const roles = JSON.stringify(managerRoles)
   const [, audited] = await db.batch([
     db
       .prepare(
-        `INSERT INTO member_source (organizationId, switchedAt, switchedBy) SELECT ?1, ?2, ?3 WHERE ${sameRun} ON CONFLICT DO NOTHING`,
+        `INSERT INTO member_source (organizationId, switchedAt, switchedBy) SELECT ?1, ?2, ?3 WHERE ${stillValid} ON CONFLICT DO NOTHING`,
       )
-      .bind(orgId, Date.now(), actorId, ranAt),
+      .bind(orgId, Date.now(), actorId, ranAt, orgId, roles),
     db
-      .prepare(`${audit} WHERE ${sameRun}`)
+      .prepare(`${audit} WHERE ${stillValid}`)
       .bind(
         'member_source.identity',
         actorId,
         JSON.stringify({ actorId, orgId, acceptedMissing }),
         ranAt,
+        orgId,
+        roles,
       ),
   ])
-  return audited.meta.changes ? null : 'MEMBER_SYNC_CHANGED'
+  if (audited.meta.changes) return null
+  // Nothing was written. A new check says why, if the reason still stands.
+  const now = await checkSwitch(db, orgId, accepted)
+  return 'refusal' in now ? now.refusal : 'MEMBER_SYNC_CHANGED'
 }
