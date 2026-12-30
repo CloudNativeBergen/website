@@ -84,8 +84,9 @@ export const PROPOSAL = `*[_type == "talk" && _id == $proposalId && conference._
 // getOrganizerSpeakerIdsForOrg (src/lib/notification/sanity.ts).
 // groq-global-scoped: speaker ids from the org's own conferences' organizers.
 export const ORGANIZERS = `*[_type == "speaker" && _id in *[_type == "conference" && organization._ref == $orgId].organizers[]._ref][0...200]._id`
-// speakersWithoutOtherConfirmedTalk (src/server/routers/proposal.ts).
-export const OTHER_CONFIRMED = `*[_type == "talk" && conference._ref == $conferenceId && status == "confirmed" && _id != $proposalId].speakers[]._ref`
+// withoutOtherConfirmedTalk (src/lib/events/handlers/audienceUpdate.ts):
+// published talks only; a speaker matches by id or by address.
+export const OTHER_CONFIRMED = `*[_type == "talk" && conference._ref == $conferenceId && status == "confirmed" && _id != $proposalId && !(_id in path("drafts.**")) && !(_id in path("versions.**"))].speakers[]{ "id": _ref, "email": @->email }`
 
 type Override = { feature?: string; enabled?: boolean; expiresAt?: string }
 interface Proposal {
@@ -143,6 +144,8 @@ export function slackToken(
   return undefined
 }
 
+const emailKey = (email?: string | null) => email?.trim().toLowerCase()
+
 async function ticketsToCancel(
   deps: Deps,
   p: Proposal,
@@ -156,14 +159,19 @@ async function ticketsToCancel(
     email: s.email,
   })
   try {
-    const busy = new Set(
-      (await deps.read.fetch<string[] | null>(OTHER_CONFIRMED, {
-        conferenceId,
-        proposalId: p._id,
-      })) ?? [],
-    )
+    const busy =
+      (await deps.read.fetch<
+        ({ id?: string; email?: string | null } | null)[] | null
+      >(OTHER_CONFIRMED, { conferenceId, proposalId: p._id })) ?? []
+    const ids = new Set(busy.map((s) => s?.id))
+    const emails = new Set(busy.map((s) => emailKey(s?.email)))
     return {
-      speakers: all.filter((s) => !busy.has(s._id)).map(entry),
+      speakers: all
+        .filter((s) => {
+          const email = emailKey(s.email)
+          return !ids.has(s._id) && !(email && emails.has(email))
+        })
+        .map(entry),
       unfiltered: false,
     }
   } catch {
