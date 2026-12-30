@@ -246,14 +246,13 @@ export async function setMemberSource(
   const stillValid = `(SELECT COUNT(*) FROM job_status WHERE job IN ('identity.member_sync', '${PREFLIGHT_JOB}') AND ran_at = ?4) = 2
     AND EXISTS (SELECT 1 FROM member WHERE organizationId = ?5 AND role IN (SELECT value FROM json_each(?6)))`
   const roles = JSON.stringify(managerRoles)
-  const [, audited] = await db.batch([
+  // One batch, so one transaction. The audit goes first: it is written only when
+  // this call is the one that switches, so a repeated call adds no event.
+  const [, , valid] = await db.batch([
     db
       .prepare(
-        `INSERT INTO member_source (organizationId, switchedAt, switchedBy) SELECT ?1, ?2, ?3 WHERE ${stillValid} ON CONFLICT DO NOTHING`,
+        `${audit} WHERE ${stillValid} AND NOT EXISTS (SELECT 1 FROM member_source WHERE organizationId = ?5)`,
       )
-      .bind(orgId, Date.now(), actorId, ranAt, orgId, roles),
-    db
-      .prepare(`${audit} WHERE ${stillValid}`)
       .bind(
         'member_source.identity',
         actorId,
@@ -262,8 +261,17 @@ export async function setMemberSource(
         orgId,
         roles,
       ),
+    db
+      .prepare(
+        `INSERT INTO member_source (organizationId, switchedAt, switchedBy) SELECT ?1, ?2, ?3 WHERE ${stillValid} ON CONFLICT DO NOTHING`,
+      )
+      .bind(orgId, Date.now(), actorId, ranAt, orgId, roles),
+    // Switched now or already: either way the answer is yes while this holds.
+    db
+      .prepare(`SELECT 1 WHERE ${stillValid}`)
+      .bind(null, null, null, ranAt, orgId, roles),
   ])
-  if (audited.meta.changes) return null
+  if (valid.results.length) return null
   // Nothing was written. A new check says why, if the reason still stands.
   const now = await checkSwitch(db, orgId, accepted)
   return 'refusal' in now ? now.refusal : 'MEMBER_SYNC_CHANGED'
