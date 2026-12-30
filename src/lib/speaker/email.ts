@@ -107,6 +107,20 @@ export function maskAddresses(text: string): string {
   )
 }
 
+/**
+ * What a log line may say about a failed email provider call: its message can
+ * repeat the address or name it was sent.
+ */
+export function failureCode(error: unknown): {
+  status?: number
+  code?: string
+} {
+  const { statusCode, code, name } = ((error instanceof Error && error.cause) ||
+    error ||
+    {}) as { statusCode?: number | null; code?: string; name?: string }
+  return { status: statusCode ?? undefined, code: code ?? name }
+}
+
 /** An error for a log line, with its stack and without addresses. */
 export function maskedError(error: unknown): string {
   return maskAddresses(

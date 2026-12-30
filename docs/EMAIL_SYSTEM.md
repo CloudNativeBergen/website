@@ -199,8 +199,9 @@ await syncConferenceAudience(conference, eligibleSpeakers)
 
 - Automatic audience creation per conference
 - Speaker synchronization based on proposal status
-- When a talk stops being confirmed its speakers are removed, except those with
-  another confirmed talk at the conference. If that lookup fails nobody is
+- When a talk stops being confirmed or is deleted its speakers are removed, and
+  so is a speaker taken off a confirmed talk, except those with another
+  confirmed talk at the conference. If that lookup fails nobody is
   removed, and the sync before the next speaker broadcast corrects the list
 - Rate-limited operations for large audiences
 - Duplicate handling and cleanup

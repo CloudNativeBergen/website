@@ -48,7 +48,7 @@ describe('deleteProposal and Feedback Responses', () => {
 
     expect(await deleteProposal('talk-1')).toEqual({
       err: null,
-      conferenceId: 'conf-A',
+      deleted: expect.objectContaining({ conferenceId: 'conf-A' }),
     })
 
     expect(store().doc('talk-1')).toBeUndefined()

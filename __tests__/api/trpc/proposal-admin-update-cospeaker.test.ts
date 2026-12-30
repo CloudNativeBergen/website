@@ -57,6 +57,7 @@ vi.mock('@/lib/conference/sanity', () => ({
     domain: 'test.com',
     error: null,
   }),
+  getConferenceById: vi.fn().mockResolvedValue(null),
 }))
 
 const PRIMARY = 'speaker-primary'

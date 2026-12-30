@@ -262,9 +262,10 @@ the same (one read per cache refresh), and expiries take effect.
   **confirmed, published talks only**. It is read with `clientReadUncached`
   inside `'use cache: remote'` (plain `'use cache'` is per-instance memory) and
   tagged `feedbackCodeIndexTag(conferenceId)` (`src/lib/cache/tags.ts`), its
-  own tag so that rotation and status changes need not flush the whole site
-  (schedule edits refresh `conferenceTag` on their own path). _Refinement (#1472):_ a mint, bulk mint and fold ALSO expire
-  `conferenceTag`, for the programme link (§7.5). A flood of
+  own tag so that a rotation need not flush the whole site (schedule edits
+  refresh `conferenceTag` on their own path). _Refinement (#1472):_ a mint, bulk
+  mint and fold ALSO expire `conferenceTag`, for the programme link (§7.5), and
+  so does a status change, edit or delete of a confirmed talk. A flood of
   random codes costs no Sanity reads. The index is server-only and never passed
   to a Client Component.
 - The talk's title, speakers and slots for the page come from a second cached

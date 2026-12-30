@@ -65,6 +65,7 @@ vi.mock('@/lib/conference/sanity', () => ({
     domain: 'test.com',
     error: null,
   }),
+  getConferenceById: vi.fn().mockResolvedValue(null),
 }))
 
 const regularSpeaker = speakers.find((s) => !s.isOrganizer)!

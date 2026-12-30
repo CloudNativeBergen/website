@@ -33,6 +33,7 @@ vi.mock('@/lib/email/config', () => ({
   EMAIL_CONFIG: { RATE_LIMIT_DELAY: 0, MAX_RETRIES: 3 },
 }))
 
+import { inspect } from 'node:util'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { Conference } from '@/lib/conference/types'
 import type { Speaker } from '@/lib/speaker/types'
@@ -453,15 +454,11 @@ describe('a truncated contact list refuses to conclude (#895)', () => {
     const lines = errors.mock.calls.map(([first]) => String(first))
     expect(lines).toHaveLength(1)
     expect(lines[0]).toContain('REFUSED')
-    expect(lines[0]).toContain('<address>')
     expect(lines[0]).toContain('STILL SUBSCRIBED')
     errors.mockRestore()
   })
 
-  it('still marks where the contact was when an ordinary removal failure is logged', async () => {
-    // The other half of the Copilot note: a non-refusal failure used to log
-    // without the email field or the `[Audience]` prefix, which made it
-    // ambiguous. The address itself is masked.
+  it('logs an ordinary removal failure once, with the audience id', async () => {
     const audienceId = await liveAudience()
     account.fillWith(audienceId, emails(30))
     account.breakContactsList('Boom')
@@ -478,10 +475,7 @@ describe('a truncated contact list refuses to conclude (#895)', () => {
     )
     expect(removalLines).toHaveLength(1)
     expect(String(removalLines[0][0])).toContain('[Audience]')
-    expect(removalLines[0][1]).toMatchObject({
-      audienceId,
-      email: '<address>',
-    })
+    expect(removalLines[0][1]).toMatchObject({ audienceId })
     errors.mockRestore()
   })
 
@@ -746,8 +740,13 @@ describe('the speaker audience keeps its opt-outs (#1715)', () => {
 })
 
 describe('no address reaches the log', () => {
-  const who = 'ada@example.test'
-  const resendSays = `rejected ${who}`
+  // Not a form that a mask for ordinary addresses would catch.
+  const who = 'ada@localhost'
+  const refusal = {
+    message: `rejected Ada Lovelace <${who}>`,
+    name: 'validation_error',
+    statusCode: 422,
+  }
 
   let spies: ReturnType<typeof vi.spyOn>[]
   beforeEach(() => {
@@ -759,24 +758,30 @@ describe('no address reaches the log', () => {
     h.isRateLimitError.mockReturnValue(false)
     vi.restoreAllMocks()
   })
-  const logged = () => {
-    const text = JSON.stringify(spies.flatMap((spy) => spy.mock.calls))
-    expect(text).toContain('<address>')
-    return text
+  const expectLogged = (details: object) => {
+    const calls = spies.flatMap((spy) => spy.mock.calls)
+    expect(calls).toContainEqual([
+      expect.stringContaining('[Audience]'),
+      expect.objectContaining(details),
+    ])
+    // `inspect`, not JSON: an Error's message is not in its JSON.
+    const text = inspect(calls, { depth: 9 })
+    expect(text).not.toContain(who)
+    expect(text).not.toContain('Lovelace')
   }
 
   it('when Resend refuses an addition', async () => {
     account.contactsCreate.mockResolvedValueOnce({
       data: null,
-      error: { message: resendSays },
+      error: refusal,
     })
 
     await addSpeakerToAudience(account.client, await liveAudience(), {
       email: who,
-      name: 'Ada',
+      name: 'Ada Lovelace',
     } as Speaker)
 
-    expect(logged()).not.toContain(who)
+    expectLogged({ audienceId: 'aud-1', status: 422, code: 'validation_error' })
   })
 
   it('still returns the failure for a contact with no address', async () => {
@@ -791,14 +796,14 @@ describe('no address reaches the log', () => {
 
   it('when an addition is rate limited', async () => {
     h.isRateLimitError.mockReturnValue(true)
-    account.contactsCreate.mockRejectedValueOnce(new Error('429'))
+    account.contactsCreate.mockRejectedValueOnce(new Error(`429 for ${who}`))
 
     await addSpeakerToAudience(account.client, await liveAudience(), {
       email: who,
-      name: 'Ada',
+      name: 'Ada Lovelace',
     } as Speaker)
 
-    expect(logged()).not.toContain(who)
+    expectLogged({ audienceId: 'aud-1' })
   })
 
   it.each([false, true])(
@@ -809,12 +814,16 @@ describe('no address reaches the log', () => {
       h.isRateLimitError.mockReturnValue(limited)
       account.contactsRemove.mockResolvedValueOnce({
         data: null,
-        error: { message: resendSays },
+        error: refusal,
       })
 
       await removeContactFromAudience(account.client, audienceId, who)
 
-      expect(logged()).not.toContain(who)
+      expectLogged({
+        audienceId,
+        contactId: account.contactIdsIn(audienceId)[0],
+        ...(limited ? {} : { status: 422, code: 'validation_error' }),
+      })
     },
   )
 
@@ -825,18 +834,29 @@ describe('no address reaches the log', () => {
 
     await removeContactFromAudience(account.client, audienceId, who)
 
-    expect(logged()).not.toContain(who)
+    expectLogged({ audienceId, seen: 30 })
   })
 
   it('when a sync fails on one contact', async () => {
     account.fillWith(await liveAudience(), [who])
     account.contactsRemove.mockResolvedValueOnce({
       data: null,
-      error: { message: resendSays },
+      error: refusal,
     })
 
     await syncAudienceWithContacts(conference, 'speakers', [])
 
-    expect(logged()).not.toContain(who)
+    expectLogged({ audienceId: 'aud-1', status: 422, code: 'validation_error' })
+  })
+
+  it('when an audience cannot be listed or created', async () => {
+    account.audiencesList.mockResolvedValueOnce({
+      data: null,
+      error: refusal,
+    } as never)
+
+    await syncAudienceWithContacts(conference, 'speakers', [])
+
+    expectLogged({ status: 422, code: 'validation_error' })
   })
 })

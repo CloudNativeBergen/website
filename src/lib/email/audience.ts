@@ -9,7 +9,7 @@ import {
   isRateLimitError,
   EMAIL_CONFIG,
 } from './config'
-import { maskAddresses, maskedError } from '@/lib/speaker/email'
+import { failureCode } from '@/lib/speaker/email'
 
 /**
  * AUDIENCES ARE ACCOUNT-SCOPED, WHICH MAKES THEM DIFFERENT FROM A MESSAGE (#843).
@@ -593,13 +593,14 @@ async function pageToExhaustion<T extends { id: string }>(
 
     if (response.error) {
       console.error(`[Audience] Failed to list ${options.what}:`, {
-        error: response.error.message,
+        ...failureCode(response.error),
         ...options.logContext,
         page: pages,
         durationMs: listDuration,
       })
       throw new Error(
         `Failed to list ${options.what}: ${response.error.message}`,
+        { cause: response.error },
       )
     }
 
@@ -875,13 +876,14 @@ export async function getOrCreateConferenceAudienceByType(
 
     if (audienceResponse.error) {
       console.error('[Audience] Failed to create audience:', {
-        error: audienceResponse.error.message,
+        ...failureCode(audienceResponse.error),
         audienceName,
         audienceType,
         durationMs: createDuration,
       })
       throw new Error(
         `Failed to create audience: ${audienceResponse.error.message}`,
+        { cause: audienceResponse.error },
       )
     }
 
@@ -899,8 +901,7 @@ export async function getOrCreateConferenceAudienceByType(
       console.error(
         `[Audience] Failed to get or create conference ${audienceType} audience:`,
         {
-          error: error instanceof Error ? error.message : String(error),
-          stack: error instanceof Error ? error.stack : undefined,
+          ...failureCode(error),
           audienceName,
           audienceType,
         },
@@ -932,7 +933,6 @@ export async function addContactToAudience(
     if (!trimmedEmail) {
       console.warn('[Audience] Attempted to add contact without email:', {
         audienceId,
-        email: contact.email,
       })
       throw new Error('Contact email is required')
     }
@@ -955,18 +955,20 @@ export async function addContactToAudience(
         return { success: true }
       }
       console.error('[Audience] Failed to add contact:', {
-        error: maskAddresses(contactResponse.error.message),
-        email: maskAddresses(trimmedEmail),
+        ...failureCode(contactResponse.error),
         audienceId,
       })
-      throw new Error(`Failed to add contact: ${contactResponse.error.message}`)
+      throw new Error(
+        `Failed to add contact: ${contactResponse.error.message}`,
+        { cause: contactResponse.error },
+      )
     }
 
     return { success: true }
   } catch (error) {
     if (isRateLimitError(error)) {
       console.warn(
-        `[Audience] Contact ${maskAddresses(trimmedEmail || String(contact.email))} could not be added to audience due to persistent rate limiting`,
+        '[Audience] A contact could not be added to audience due to persistent rate limiting',
         {
           audienceId,
           organization: contact.organization,
@@ -974,8 +976,7 @@ export async function addContactToAudience(
       )
     } else {
       console.error('[Audience] Failed to add contact to audience:', {
-        error: maskedError(error),
-        email: maskAddresses(trimmedEmail || String(contact.email)),
+        ...failureCode(error),
         audienceId,
       })
     }
@@ -984,7 +985,8 @@ export async function addContactToAudience(
 }
 
 /**
- * ONE LINE PER FAILURE, AND EVERY LINE NAMES THE CONTACT.
+ * ONE LINE PER FAILURE, AND NO LINE NAMES THE PERSON: the contact id is in it
+ * when the contact was found, and callers log whom they were acting on by id.
  *
  * A refusal is thrown from the decision site, which has already logged it with
  * the listing detail — so logging again here would print every refusal twice, in
@@ -995,21 +997,21 @@ export async function addContactToAudience(
  */
 function logRemovalFailure(
   audienceId: string,
-  email: string,
   error: unknown,
+  contactId?: string,
 ): void {
   if (error instanceof ListTruncatedError) return
 
   if (isRateLimitError(error)) {
     console.warn(
-      `[Audience] Contact ${maskAddresses(email)} could not be removed from audience due to persistent rate limiting`,
-      { audienceId },
+      '[Audience] A contact could not be removed from audience due to persistent rate limiting',
+      { audienceId, contactId },
     )
   } else {
     console.error('[Audience] Failed to remove contact from audience:', {
       audienceId,
-      email: maskAddresses(email),
-      error: maskedError(error),
+      contactId,
+      ...failureCode(error),
     })
   }
 }
@@ -1039,12 +1041,13 @@ async function removeContactById(
     if (removeResponse.error) {
       throw new Error(
         `Failed to remove contact: ${removeResponse.error.message}`,
+        { cause: removeResponse.error },
       )
     }
 
     return { success: true }
   } catch (error) {
-    logRemovalFailure(audienceId, contact.email, error)
+    logRemovalFailure(audienceId, error, contact.id)
     return { success: false, error: error as Error }
   }
 }
@@ -1076,10 +1079,9 @@ export async function removeContactFromAudience(
         // consequence, not just the decision: "refused" alone leaves a reader
         // to work out that somebody is still on a list they asked to leave.
         console.error(
-          `[Audience] REFUSED: ${maskAddresses(email)} was NOT removed and is STILL SUBSCRIBED — Resend returned an incomplete contact list, so the removal could not be confirmed:`,
+          '[Audience] REFUSED: a contact was NOT removed and is STILL SUBSCRIBED — Resend returned an incomplete contact list, so the removal could not be confirmed:',
           {
             audienceId,
-            email: maskAddresses(email),
             stoppedBecause: listing.stoppedBecause,
             pages: listing.pages,
             seen: listing.items.length,
@@ -1090,7 +1092,7 @@ export async function removeContactFromAudience(
       return { success: true }
     }
   } catch (error) {
-    logRemovalFailure(audienceId, email, error)
+    logRemovalFailure(audienceId, error)
     return { success: false, error: error as Error }
   }
 
@@ -1161,7 +1163,7 @@ export async function syncAudienceWithContacts(
 
     if (audienceError || !audienceId) {
       console.error('[Audience] Failed to get/create audience:', {
-        error: audienceError?.message,
+        ...failureCode(audienceError),
         audienceType,
       })
       throw audienceError || new Error('Failed to get audience ID')
@@ -1283,8 +1285,7 @@ export async function syncAudienceWithContacts(
   } catch (error) {
     const totalDuration = Date.now() - syncStart
     console.error(`[Audience] Failed to sync ${audienceType} audience:`, {
-      // A failed reconcile names each contact in its message.
-      error: maskedError(error),
+      ...failureCode(error),
       conferenceName: conference.title,
       contactCount: contacts.length,
       durationMs: totalDuration,

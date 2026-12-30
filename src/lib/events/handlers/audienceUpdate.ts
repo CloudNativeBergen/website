@@ -10,6 +10,7 @@ import { PUBLISHED_ONLY } from '@/lib/feedback/sanity'
 import { Action, Status } from '@/lib/proposal/types'
 import { clientReadUncached } from '@/lib/sanity/client'
 import { scopedFetch } from '@/lib/sanity/scoped'
+import { failureCode } from '@/lib/speaker/email'
 import type { Speaker } from '@/lib/speaker/types'
 
 const isRateLimitError = (error: unknown): boolean => {
@@ -56,7 +57,6 @@ function logRefusal(
     stoppedBecause: error.stoppedBecause,
     pages: error.pages,
     seen: error.seen,
-    message: error.message,
   })
   return true
 }
@@ -67,13 +67,15 @@ const emailKey = (email?: string | null) => email?.trim().toLowerCase()
  * The speakers without ANOTHER confirmed, published talk at the conference.
  * `talkId` is left out of the lookup, so it does not matter whether its own
  * change is visible yet. A speaker matches by id or by address: the audience
- * holds addresses, and two profiles can share one. Throws when the lookup
- * fails, which must never read as "no other talk".
+ * holds addresses, and two profiles can share one. `remaining` are the speakers
+ * still on this talk, who count the same way. Throws when the lookup fails,
+ * which must never read as "no other talk".
  */
-async function withoutOtherConfirmedTalk(
+export async function withoutOtherConfirmedTalk(
   conferenceId: string,
   speakers: Speaker[],
   talkId: string,
+  remaining: Speaker[] = [],
 ): Promise<Speaker[]> {
   const talks = await scopedFetch<
     { speakers: { id?: string; email?: string | null }[] | null }[]
@@ -86,12 +88,16 @@ async function withoutOtherConfirmedTalk(
     { talkId },
     { cache: 'no-store' },
   )
-  const staying = talks.flatMap((talk) => talk.speakers ?? [])
+  const staying = [
+    ...talks.flatMap((talk) => talk.speakers ?? []),
+    ...remaining.map((s) => ({ id: s._id, email: s.email })),
+  ]
   const ids = new Set(staying.map((s) => s.id))
   const emails = new Set(staying.map((s) => emailKey(s.email)))
-  return speakers.filter(
-    (s) => !ids.has(s._id) && !(s.email && emails.has(emailKey(s.email))),
-  )
+  return speakers.filter((s) => {
+    const email = emailKey(s.email)
+    return !ids.has(s._id) && !(email && emails.has(email))
+  })
 }
 
 /**
@@ -104,10 +110,16 @@ export async function removeSpeakersFromAudience(
   conference: Conference,
   speakers: Speaker[],
   talkId: string,
+  remaining: Speaker[] = [],
 ): Promise<void> {
   let leaving: Speaker[]
   try {
-    leaving = await withoutOtherConfirmedTalk(conference._id, speakers, talkId)
+    leaving = await withoutOtherConfirmedTalk(
+      conference._id,
+      speakers,
+      talkId,
+      remaining,
+    )
   } catch (error) {
     console.error(
       '[Audience] No speaker was removed: could not look up their other confirmed talks',
@@ -188,7 +200,10 @@ async function changeAudience(
       if (isRateLimitError(audienceError)) {
         console.warn('Audience update skipped due to persistent rate limiting')
       } else {
-        console.error('Failed to get conference audience:', audienceError)
+        console.error('Failed to get conference audience:', {
+          conferenceId: conference._id,
+          ...failureCode(audienceError),
+        })
       }
     }
     return
@@ -203,23 +218,23 @@ async function changeAudience(
 
     try {
       if (!speaker.email) {
-        console.log(`Skipping speaker ${speaker.name} - no email`)
+        console.log(`Skipping speaker ${speaker._id} - no email`)
         continue
       }
 
       if (action === 'add') {
         const result = await addSpeakerToAudience(client, audienceId, speaker)
         if (result.success) {
-          console.log(`Added speaker ${speaker.name} to audience`)
+          console.log(`Added speaker ${speaker._id} to audience`)
         } else {
           if (isRateLimitError(result.error)) {
             console.warn(
-              `Speaker ${speaker.name} addition skipped due to rate limiting`,
+              `Speaker ${speaker._id} addition skipped due to rate limiting`,
             )
           } else {
             console.error(
-              `Failed to add speaker ${speaker.name}:`,
-              result.error,
+              `Failed to add speaker ${speaker._id}:`,
+              failureCode(result.error),
             )
           }
         }
@@ -230,34 +245,33 @@ async function changeAudience(
           speaker.email,
         )
         if (result.success) {
-          console.log(`Removed speaker ${speaker.name} from audience`)
+          console.log(`Removed speaker ${speaker._id} from audience`)
         } else if (
           !logRefusal(
-            `speaker ${speaker.name} is STILL SUBSCRIBED — Resend returned an incomplete contact list, so the removal was refused rather than reported as done`,
+            `speaker ${speaker._id} is STILL SUBSCRIBED — Resend returned an incomplete contact list, so the removal was refused rather than reported as done`,
             result.error,
             {
               conferenceId: conference._id,
               audienceId,
-              speaker: speaker.name,
             },
           )
         ) {
           if (isRateLimitError(result.error)) {
             console.warn(
-              `Speaker ${speaker.name} removal skipped due to rate limiting`,
+              `Speaker ${speaker._id} removal skipped due to rate limiting`,
             )
           } else {
             console.error(
-              `Failed to remove speaker ${speaker.name}:`,
-              result.error,
+              `Failed to remove speaker ${speaker._id}:`,
+              failureCode(result.error),
             )
           }
         }
       }
     } catch (error) {
       console.error(
-        `Failed to update audience for speaker ${speaker.name}:`,
-        error,
+        `Failed to update audience for speaker ${speaker._id}:`,
+        failureCode(error),
       )
     }
 

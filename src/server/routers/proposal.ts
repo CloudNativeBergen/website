@@ -2,7 +2,10 @@ import { mintLateSubmissionToken } from '@/lib/proposal/late-submission-token'
 import { revalidateTag } from 'next/cache'
 import { notifySpeakerRemoved } from '@/lib/slack/notify'
 import { conferenceTag } from '@/lib/cache/tags'
-import { expireFeedbackCodeIndex } from '@/lib/feedback/server'
+import {
+  expireFeedbackCodeIndex,
+  expireProgrammeFeedbackLinks,
+} from '@/lib/feedback/cache'
 import { z } from 'zod'
 import { TRPCError } from '@trpc/server'
 import { v4 as uuidv4 } from 'uuid'
@@ -53,6 +56,7 @@ import {
   updateProposal,
   deleteProposal,
   ProposalDeletionBlockedError,
+  type DeletedTalk,
 } from '@/lib/proposal/server'
 import { Attachment } from '@/lib/attachment/types'
 import {
@@ -115,7 +119,11 @@ import { normalizeEmail, canonicalEmail } from '@/lib/speaker/email'
 import { eventBus } from '@/lib/events/bus'
 import { runAfterResponse } from '@/server/runAfterResponse'
 import { notifyNewProposal } from '@/lib/slack/notify'
-import { handleAudienceUpdate } from '@/lib/events/handlers/audienceUpdate'
+import {
+  handleAudienceUpdate,
+  removeSpeakersFromAudience,
+  withoutOtherConfirmedTalk,
+} from '@/lib/events/handlers/audienceUpdate'
 import { ProposalStatusChangeEvent } from '@/lib/events/types'
 import {
   updateProposalStatus,
@@ -174,26 +182,81 @@ async function speakersWithoutOtherConfirmedTalk(
   speakers: Speaker[],
   proposalId: string,
   conferenceId: string | undefined,
+  remaining: Speaker[] = [],
 ): Promise<NonNullable<TicketCancellation>> {
   const toEntry = (s: Speaker) => ({ name: s.name, email: s.email })
   const all = (speakers ?? []).filter((s) => s?._id)
   const unfiltered = { speakers: all.map(toEntry), unfiltered: true }
   if (!conferenceId) return unfiltered
-  const { proposals, proposalsError } = await getProposals({
-    conferenceId,
-    statuses: [Status.confirmed],
-    returnAll: true,
-  })
-  if (proposalsError) return unfiltered
-  const busy = new Set(
-    proposals
-      .filter((p) => p._id !== proposalId)
-      .flatMap((p) => extractSpeakerIds(p.speakers)),
-  )
-  return {
-    speakers: all.filter((s) => !busy.has(s._id)).map(toEntry),
-    unfiltered: false,
+  try {
+    const leaving = await withoutOtherConfirmedTalk(
+      conferenceId,
+      all,
+      proposalId,
+      remaining,
+    )
+    return { speakers: leaving.map(toEntry), unfiltered: false }
+  } catch (error) {
+    console.error('Failed to look up other confirmed talks:', {
+      proposalId,
+      error,
+    })
+    return unfiltered
   }
+}
+
+/**
+ * After speakers left a confirmed talk outside a status change: take them out
+ * of the email audience of the TALK's conference, by the same rule as a
+ * withdrawal. The change is committed, so a failure is logged, never thrown.
+ */
+function removeFromAudienceAfterResponse(
+  talkId: string,
+  talk: { status: Status; conferenceId?: string | null },
+  removed: Speaker[],
+  remaining: Speaker[] = [],
+) {
+  const { status, conferenceId } = talk
+  if (status !== Status.confirmed || !conferenceId || !removed.length) return
+  runAfterResponse(async () => {
+    try {
+      const own = await getConferenceById(conferenceId)
+      if (!own) {
+        console.warn(
+          'The email audience was not updated: the conference could not be loaded',
+          { conferenceId, talkId },
+        )
+        return
+      }
+      await removeSpeakersFromAudience(
+        own.conference,
+        removed,
+        talkId,
+        remaining,
+      )
+    } catch (error) {
+      console.error('Failed to update the email audience:', {
+        conferenceId,
+        talkId,
+        error,
+      })
+    }
+  })
+}
+
+/** After a committed delete: the public pages and the email audience. */
+function afterTalkDeleted(talkId: string, deleted?: DeletedTalk | null) {
+  if (!deleted?.conferenceId) return
+  // A deleted talk's Feedback Code stops resolving at once, whatever its
+  // status was (speaker feedback spec §5.1).
+  expireFeedbackCodeIndex(deleted.conferenceId)
+  if (deleted.status !== Status.confirmed) return
+  expireProgrammeFeedbackLinks(deleted.conferenceId)
+  removeFromAudienceAfterResponse(
+    talkId,
+    deleted,
+    (deleted.speakers ?? []).filter((s) => s !== null),
+  )
 }
 
 /**
@@ -456,7 +519,7 @@ async function createProposalWithNewPrimarySpeaker({
   return proposalDocument
 }
 
-/** Name and email of speakers who were just on an org-proved talk. */
+/** Name and email of speakers on, or just taken off, an org-proved talk. */
 async function speakerContacts(
   ids: string[],
 ): Promise<{ _id: string; name?: string; email?: string }[]> {
@@ -902,12 +965,9 @@ function expirePublicTalkReads(
   wasConfirmed = false,
 ) {
   if (!wasConfirmed && talk.status !== Status.confirmed) return
-  const conference = talk.conference as
-    { _ref?: string; _id?: string } | undefined
-  const conferenceId = conference?._ref ?? conference?._id
+  const conferenceId = proposalConferenceId(talk.conference)
   if (!conferenceId) return
-  // At once: see expireProgrammeFeedbackLinks for why `/program` needs it.
-  revalidateTag(conferenceTag(conferenceId), { expire: 0 })
+  expireProgrammeFeedbackLinks(conferenceId)
   expireFeedbackCodeIndex(conferenceId)
 }
 
@@ -1538,6 +1598,7 @@ export const proposalRouter = router({
           )
         }
         await transaction.commit()
+        expirePublicTalkReads(proposal)
 
         // SNAPSHOT SYNC (G2a), mirroring invitation acceptance: keep the
         // proposal thread's participants[] in step with the new co-speaker.
@@ -1669,20 +1730,23 @@ export const proposalRouter = router({
           proposal._rev,
         )
         expirePublicTalkReads(proposal)
+        const talkConferenceId = proposalConferenceId(proposal.conference)
+        const speakers = ((proposal.speakers ?? []) as Speaker[]).filter(
+          (s) => s?._id,
+        )
+        const removed = speakers.find((s) => s._id === input.speakerId)
+        removeFromAudienceAfterResponse(
+          input.proposalId,
+          { status: proposal.status, conferenceId: talkConferenceId },
+          removed ? [removed] : [],
+          speakers.filter((s) => s._id !== input.speakerId),
+        )
 
         // Only for a talk of the host conference: the notice carries its
         // branding, and the owner arm admits a talk of another tenant.
         const { conference, domain } = await getConferenceForCurrentDomain({
           includeTicketSetup: true,
         })
-        const talkConference = proposal.conference
-        const talkConferenceId =
-          talkConference && '_ref' in talkConference
-            ? talkConference._ref
-            : talkConference?._id
-        const removed = ((proposal.speakers ?? []) as Speaker[]).find(
-          (s) => s?._id === input.speakerId,
-        )
         if (conference && removed && talkConferenceId === conference._id) {
           await notifyRemovedSpeakers({
             removed: [removed],
@@ -1874,8 +1938,7 @@ export const proposalRouter = router({
 
         // Handle deletion separately
         if (status === Status.deleted) {
-          const { err: deleteError, conferenceId: deletedFrom } =
-            await deleteProposal(id)
+          const { err: deleteError, deleted } = await deleteProposal(id)
           if (deleteError) {
             if (deleteError instanceof ProposalDeletionBlockedError) {
               throw new TRPCError({
@@ -1889,9 +1952,7 @@ export const proposalRouter = router({
               cause: deleteError,
             })
           }
-          // A deleted talk's Feedback Code stops resolving at once (speaker
-          // feedback spec §5.1).
-          if (deletedFrom) expireFeedbackCodeIndex(deletedFrom)
+          afterTalkDeleted(id, deleted)
           return { proposalStatus: Status.deleted }
         }
 
@@ -2322,6 +2383,12 @@ export const proposalRouter = router({
         // Never-fail from here: the removal is committed.
         const isSelf = speakerId === ctx.speaker._id
         const remaining = speakers.filter((s) => s._id !== speakerId)
+        removeFromAudienceAfterResponse(
+          proposalId,
+          { status: proposal.status, conferenceId: talkConferenceId },
+          [removed],
+          remaining,
+        )
         const removedName = removed.name || 'A speaker'
         const ticketCancellation =
           revokeTicket && !isSelf && proposal.status === Status.confirmed
@@ -2329,6 +2396,7 @@ export const proposalRouter = router({
                 [removed],
                 proposalId,
                 talkConferenceId,
+                remaining,
               )
             : undefined
 
@@ -2607,6 +2675,21 @@ export const proposalRouter = router({
               (id) => !speakers.includes(id),
             )
             if (removedSpeakerIds.length > 0) {
+              const talkConferenceId = proposalConferenceId(proposal.conference)
+              // One read for both groups, so a failed one removes nobody.
+              const contacts = (await speakerContacts([
+                ...removedSpeakerIds,
+                ...speakers,
+              ])) as Speaker[]
+              const removed = contacts.filter((s) =>
+                removedSpeakerIds.includes(s._id),
+              )
+              removeFromAudienceAfterResponse(
+                input.id,
+                { status: proposal.status, conferenceId: talkConferenceId },
+                removed,
+                contacts.filter((s) => speakers.includes(s._id)),
+              )
               await reconcileRemovedCoSpeakers({
                 proposalId: input.id,
                 removedSpeakerIds,
@@ -2615,14 +2698,9 @@ export const proposalRouter = router({
                 await getConferenceForCurrentDomain({
                   includeTicketSetup: true,
                 })
-              const talkConference = proposal.conference
-              const talkConferenceId =
-                talkConference && '_ref' in talkConference
-                  ? talkConference._ref
-                  : talkConference?._id
               if (conference && talkConferenceId === conference._id) {
                 await notifyRemovedSpeakers({
-                  removed: await speakerContacts(removedSpeakerIds),
+                  removed,
                   proposalTitle: proposal.title ?? 'Proposal',
                   conference,
                   domain,
@@ -2658,9 +2736,7 @@ export const proposalRouter = router({
       try {
         // OWNERSHIP (#730): unguarded, this deleted any proposal in the dataset.
         await requireDocumentInCurrentOrg(input.id, 'talk')
-        const { err, conferenceId: deletedFrom } = await deleteProposal(
-          input.id,
-        )
+        const { err, deleted } = await deleteProposal(input.id)
 
         if (err) {
           if (err instanceof ProposalDeletionBlockedError) {
@@ -2676,7 +2752,7 @@ export const proposalRouter = router({
           })
         }
 
-        if (deletedFrom) expireFeedbackCodeIndex(deletedFrom)
+        afterTalkDeleted(input.id, deleted)
         return { success: true }
       } catch (error) {
         if (error instanceof TRPCError) throw error
