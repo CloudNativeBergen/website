@@ -95,9 +95,8 @@ const gateway = async (
   if (query.includes('siteDomainRecords')) {
     if (readFails()) return new Response('{}', { status: 503 })
     return answer({
-      siteDomainRecords: [...rows.values()]
-        .filter((r) => !variables.c || r.conferenceId === variables.c)
-        .filter((r) => !variables.h || r.hostname === variables.h),
+      // Every row, whoever holds it: no guard may lean on the filter.
+      siteDomainRecords: [...rows.values()],
     })
   }
   const i = variables.i
@@ -218,6 +217,12 @@ describe('removing a host', () => {
     expect(calls).toEqual([])
   })
 
+  it("is not held back by this conference's own draft document", async () => {
+    lists.set(`drafts.${OURS}`, [MAIN, HOST])
+    expect(await save([MAIN], [MAIN, HOST])).toEqual(DONE)
+    expect(status(HOST)).toBe('revoked')
+  })
+
   it('does not count a row that moved between the read and the write', async () => {
     writeFails.mockImplementation(() => {
       row(HOST, { conferenceId: THEIRS })
@@ -314,10 +319,18 @@ describe('removing a host', () => {
     expect(status(HOST)).toBe('verified')
   })
 
+  it("never restores another conference's host", async () => {
+    row(HOST, { conferenceId: THEIRS, status: 'revoked' })
+    await save([MAIN, HOST], [MAIN])
+    expect(status(HOST)).toBe('revoked')
+    expect(calls).toEqual([])
+  })
+
   it('restores no custom domain: it has to prove itself again', async () => {
     row('conf.example.org', { method: 'dns-txt', status: 'revoked' })
+    doc('conf.example.org', { method: 'dns-txt', status: 'pending' })
     await save([MAIN, HOST, 'conf.example.org'], [MAIN, HOST])
-    expect(status('conf.example.org')).not.toBe('verified')
+    expect(status('conf.example.org')).toBe('revoked')
   })
 
   it('releases nothing unless the caller passes the previous list', async () => {
@@ -333,5 +346,11 @@ describe('removing a host', () => {
     expect(await save([MAIN], [MAIN, HOST])).toEqual(DONE)
     expect(docs.get(`domainVerification.${HOST}`)?.status).toBe('revoked')
     expect(readFails).not.toHaveBeenCalled()
+
+    doc(HOST)
+    calls.length = 0
+    patchFails.mockReturnValue(true)
+    expect(await save([MAIN], [MAIN, HOST])).toMatchObject({ active: [HOST] })
+    expect(calls).toEqual([])
   })
 })
