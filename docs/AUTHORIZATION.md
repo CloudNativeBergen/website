@@ -140,7 +140,7 @@ rest (a reviewer until the review deadline).
   batch; other services emit on the existing event bus and identity records it. Add an
   indexed `subject_user_id` column so "everything done to or by this person" is one query.
 - **Erasure.** Deleting an identity user cascades their `conference_role` rows and profile
-  (#2097 cascades). Audit rows keep the opaque user id (§9 decision 8). cfp `talk.speakers`
+  (#2097 cascades). `speaker_person` rows (#2022) stay and only lose `user_id`. Audit rows keep the opaque user id (§9 decision 8). cfp `talk.speakers`
   user ids: the talk is org-owned (#2022 layer 3), so erasure replaces the user id with a
   tombstone id and clears the profile snapshot; published program entries drop name and
   photo unless the speaker consented to archival (§9 decision 8).

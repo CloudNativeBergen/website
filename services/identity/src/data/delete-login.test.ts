@@ -99,6 +99,11 @@ async function login({
     `sp-${id}`,
     `Name ${id}`,
   )
+  await run(
+    'INSERT INTO speaker_person (speaker_id, user_id, read_at) VALUES (?1, ?2, 1)',
+    `speaker-${id}`,
+    id,
+  )
   return { id, email: address }
 }
 async function org(...members: [string, string][]) {
@@ -336,6 +341,7 @@ describe('deleteLogin', () => {
     'member.userId',
     'push_subscription.user_id',
     'session.userId',
+    'speaker_person.user_id',
     'speaker_profile.user_id',
   ]
 
@@ -368,15 +374,15 @@ describe('deleteLogin', () => {
             )[0].c,
         ),
       )
-    expect(await count(target.id)).toEqual([1, 2, 1, 1, 1, 1])
+    expect(await count(target.id)).toEqual([1, 2, 1, 1, 1, 1, 1])
     expect(
       await members().deleteLogin(platform(op.id), target.id, target.email),
     ).toBe(target.id)
-    expect(await count(target.id)).toEqual([0, 0, 0, 0, 0, 0])
+    expect(await count(target.id)).toEqual([0, 0, 0, 0, 0, 0, 0])
     expect(await all('SELECT 1 FROM user WHERE id = ?', target.id)).toEqual([])
     // Nobody else's rows went with it.
-    expect(await count(other.id)).toEqual([1, 0, 1, 1, 1, 1])
-    expect(await count(op.id)).toEqual([1, 1, 0, 1, 1, 1])
+    expect(await count(other.id)).toEqual([1, 0, 1, 1, 1, 1, 1])
+    expect(await count(op.id)).toEqual([1, 1, 0, 1, 1, 1, 1])
   })
 
   it('writes one audit row with ids only', async () => {
