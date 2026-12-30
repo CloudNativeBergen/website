@@ -367,7 +367,8 @@ dates only: formats, required fields, terms and the limit of three active propos
 still apply. It names one conference, an expiry and optionally one email address, which
 must be the speaker's own or a verified address of the login. `submitMyProposalDraft`
 and `createMyProposalDraft` name a refusal a client can act on in `extensions.reason`
-(`INPUT_REASONS` in `api/src/gateway.ts`).
+(`INPUT_REASONS` in `api/src/gateway.ts`). `submitProposal` names only
+`FORMATS_NOT_ANNOUNCED`.
 
 Domains (`domain.manage`, #2207): the tenant-directory `domains` query and the
 `claimDomain`, `recheckDomain` and `removeDomain` mutations, on the tenant lane for the
@@ -703,7 +704,8 @@ before that: the sync would stop granting while the site still reads Sanity.
    }
    ```
 
-   Audited as `member_source.identity`. Then invite the accepted people in
+   Audited as `member_source.identity`. A repeated call on a switched organization
+   is not audited, and its `acceptedMissing` is not recorded. Then invite the accepted people in
    Kontroll.
 
 6. Check: an organizer's `/admin` still works; Kontroll shows the same members.

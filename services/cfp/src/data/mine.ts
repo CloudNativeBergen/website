@@ -168,7 +168,7 @@ export interface ProposalFields {
 const UTM_TAGS = ['source', 'medium', 'campaign', 'content'] as const
 const MAX_UTM_TAG = 200
 
-/** What a client of the draft mutations can branch on (gateway INPUT_REASONS). */
+/** What a client can branch on (gateway INPUT_REASONS). */
 export type Reason =
   | 'CFP_CLOSED'
   | 'LATE_LINK_INVALID'
@@ -755,9 +755,15 @@ export class MyProposals {
     if (!cfpOpen(win, this.now()))
       no('FORBIDDEN', 'The Call for Papers is closed')
     const conf = await this.conference(w)
-    if (!strs(conf?.formats).length)
-      no('FORBIDDEN', 'This conference has not announced its session formats')
+    const formats = strs(conf?.formats)
+    if (!formats.length)
+      refuse(
+        'FORMATS_NOT_ANNOUNCED',
+        'This conference has not announced its session formats',
+      )
     validate(input)
+    if (!formats.includes(input.format!))
+      no('BAD_USER_INPUT', 'This conference does not offer that session format')
     const offered = new Set(strs(conf?.topicIds))
     if (!input.topicIds!.every((t) => offered.has(t)))
       no('BAD_USER_INPUT', 'Invalid topic reference')

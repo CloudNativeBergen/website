@@ -607,6 +607,78 @@ describe('member source switch (#2101)', () => {
       },
     )
 
+    it('answers true to a repeated switch, and audits only the first', async () => {
+      await report(entry(['sp-1']))
+      for (let call = 0; call < 2; call++)
+        expect(await accept(['sp-1'])).toEqual({
+          data: { setMemberSource: true },
+        })
+      expect(await audits()).toHaveLength(1)
+    })
+
+    it('audits one of two switches made at the same time', async () => {
+      await report(entry(['sp-1']))
+      const both = await Promise.all([accept(['sp-1']), accept(['sp-1'])])
+      expect(both).toEqual([
+        { data: { setMemberSource: true } },
+        { data: { setMemberSource: true } },
+      ])
+      expect(await audits()).toHaveLength(1)
+    })
+
+    it('still refuses a repeated switch whose report was replaced after the check', async () => {
+      await report(entry(['sp-1']))
+      await accept(['sp-1'])
+      const res = await accept(
+        ['sp-1'],
+        racing('UPDATE job_status SET ran_at = ran_at + 1'),
+      )
+      expect(res.errors?.[0].extensions.reason).toBe('MEMBER_SYNC_CHANGED')
+      expect(await audits()).toHaveLength(1)
+    })
+
+    it('audits a switch again after a switch back', async () => {
+      await report(entry(['sp-1']))
+      await accept(['sp-1'])
+      await gql(
+        platform,
+        'mutation { setMemberSource(orgId: "org-s", identity: false) }',
+      )
+      await accept(['sp-1'])
+      expect((await audits()).map((a) => a.action)).toEqual([
+        'member_source.identity',
+        'member_source.sanity',
+        'member_source.identity',
+      ])
+    })
+
+    it('audits a switch while another organization is switched', async () => {
+      await d1
+        .prepare(
+          "INSERT INTO member_source (organizationId, switchedAt, switchedBy) VALUES ('org-else', 1, 'op')",
+        )
+        .run()
+      await report(entry(['sp-1']))
+      await accept(['sp-1'])
+      expect(await audits()).toHaveLength(1)
+    })
+
+    it('audits no switch whose write fails', async () => {
+      await report(entry(['sp-1']))
+      await d1
+        .prepare(
+          "CREATE TRIGGER fail_switch BEFORE INSERT ON member_source BEGIN SELECT RAISE(ABORT, 'no'); END",
+        )
+        .run()
+      try {
+        expect((await accept(['sp-1'])).errors).toBeDefined()
+        expect(await switched()).toBe(false)
+        expect(await audits()).toEqual([])
+      } finally {
+        await d1.prepare('DROP TRIGGER fail_switch').run()
+      }
+    })
+
     it('does not promise a switched organization that the next sync helps', async () => {
       await report(entry(['sp-1']))
       await accept(['sp-1'])
