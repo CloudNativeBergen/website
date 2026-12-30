@@ -34,6 +34,7 @@ const calls: { from: string; hostname: string; status: string }[] = []
 const readFails = vi.fn(() => false)
 const writeFails = vi.fn<(key: string) => boolean>(() => false)
 const claimsFail = vi.fn(() => false)
+const createFails = vi.fn(() => false)
 const patchFails = vi.fn<(key: string) => boolean>(() => false)
 
 vi.mock('@/lib/sanity/client', () => ({
@@ -60,6 +61,8 @@ vi.mock('@/lib/sanity/client', () => ({
   },
   clientWrite: {
     createIfNotExists: async (doc: Doc) => {
+      if (createFails()) throw new Error('sanity down')
+      if (docs.has(doc._id as string)) return
       docs.set(doc._id as string, {
         ...doc,
         conferenceId: (doc.conference as { _ref: string })._ref,
@@ -161,7 +164,7 @@ beforeEach(() => {
   for (const m of [docs, lists, rows, orgs, unrouted]) m.clear()
   calls.length = 0
   clearMissCache()
-  for (const f of [readFails, writeFails, claimsFail, patchFails])
+  for (const f of [readFails, writeFails, claimsFail, createFails, patchFails])
     f.mockReset().mockReturnValue(false)
   logged.mockReset()
   vi.stubGlobal('fetch', gateway)
@@ -279,7 +282,9 @@ describe('removing a host', () => {
       active: ['api.example.org'],
       unchecked: false,
     })
-    // Never listed here: not the organizer's doing, so later saves succeed.
+    // Told once: only the API can release it, so later saves succeed, also
+    // when Sanity has a record of it.
+    doc('api.example.org', { method: 'dns-txt', status: 'revoked' })
     expect(await save([MAIN, HOST], [MAIN, HOST])).toEqual(DONE)
   })
 
@@ -295,10 +300,148 @@ describe('removing a host', () => {
   it('finishes on the next save, when the list no longer names the host', async () => {
     writeFails.mockReturnValue(true)
     await save([MAIN], [MAIN, HOST])
+    expect(status(HOST)).toBe('verified')
+    // Still failing: named again, though this save did not remove it.
+    expect(await save([MAIN], [MAIN])).toEqual({
+      active: [HOST],
+      unchecked: false,
+    })
     writeFails.mockReturnValue(false)
     expect(await save([MAIN], [MAIN])).toEqual(DONE)
     expect(status(HOST)).toBe('revoked')
   })
+
+  describe('that was never on the list', () => {
+    // The tenant-directory backfill gives an edition its platform addresses in
+    // D1 whether or not Sanity lists them. No Sanity record, never removed.
+    const NEVER = ['acme-2031.konf.run', 'acme.konf.run']
+    beforeEach(() => {
+      for (const host of NEVER) row(host)
+      row('conf.example.org', { method: 'dns-txt' })
+      doc('conf.example.org', { method: 'dns-txt' })
+      doc('tunnel.example.net', { method: 'dns-txt', status: 'failing' })
+      row('tunnel.example.net', { method: 'dns-txt', status: 'failing' })
+    })
+    const LISTED = ['conf.example.org', 'tunnel.example.net', '*.example.org']
+    const untouched = () => {
+      expect(NEVER.map(status)).toEqual(['verified', 'verified'])
+      expect(status('conf.example.org')).toBe('verified')
+      expect(calls.filter((c) => NEVER.includes(c.hostname))).toEqual([])
+      for (const host of NEVER)
+        expect(docs.has(`domainVerification.${host}`)).toBe(false)
+    }
+
+    it('is left alone by a save that changes nothing', async () => {
+      expect(await save(LISTED, LISTED)).toEqual(DONE)
+      untouched()
+      expect(calls).toEqual([])
+      expect(status('tunnel.example.net')).toBe('failing')
+    })
+
+    it('is left alone by a save that adds a host', async () => {
+      expect(await save([...LISTED, 'new.example.org'], LISTED)).toEqual(DONE)
+      untouched()
+      expect(docs.get('domainVerification.new.example.org')?.status).toBe(
+        'pending',
+      )
+    })
+
+    it('is left alone by a save that removes another host', async () => {
+      expect(
+        await save(
+          LISTED.filter((h) => h !== 'tunnel.example.net'),
+          LISTED,
+        ),
+      ).toEqual(DONE)
+      untouched()
+      expect(status('tunnel.example.net')).toBe('revoked')
+      expect(docs.get('domainVerification.tunnel.example.net')?.status).toBe(
+        'revoked',
+      )
+    })
+  })
+
+  it('revokes an unlisted host that Sanity has a record of', async () => {
+    // Left by a removal that failed before this save.
+    doc(HOST, { status: 'revoked' })
+    expect(await save([MAIN], [MAIN])).toEqual(DONE)
+    expect(status(HOST)).toBe('revoked')
+  })
+
+  it('notes the removal in Sanity before it writes to D1', async () => {
+    let noted: unknown
+    writeFails.mockImplementation(() => {
+      noted ??= docs.get(`domainVerification.${HOST}`)
+      return false
+    })
+    await save([MAIN], [MAIN, HOST])
+    expect(noted).toMatchObject({
+      hostname: HOST,
+      conferenceId: OURS,
+      status: 'revoked',
+      method: 'platform-owned',
+      token: 'tok',
+    })
+  })
+
+  it('leaves D1 alone and says so when the removal cannot be noted', async () => {
+    createFails.mockReturnValue(true)
+    expect(await save([MAIN], [MAIN, HOST])).toEqual({
+      active: [HOST],
+      unchecked: true,
+    })
+    expect(status(HOST)).toBe('verified')
+    expect(calls).toEqual([])
+  })
+
+  it("never writes over another conference's Sanity record", async () => {
+    doc(HOST, { conferenceId: THEIRS, token: 'theirs' })
+    const before = { ...docs.get(`domainVerification.${HOST}`) }
+    expect(await save([MAIN], [MAIN, HOST])).toEqual(DONE)
+    expect(docs.get(`domainVerification.${HOST}`)).toEqual(before)
+  })
+
+  it('makes no Sanity record for a custom domain, which would block a claim', async () => {
+    row('api.example.org', { method: 'dns-txt', claimed: true })
+    await save([MAIN], [MAIN, 'api.example.org'])
+    expect(docs.size).toBe(0)
+  })
+
+  it('gives a noted host to the edition the platform allocates it to next', async () => {
+    await save([MAIN], [MAIN, HOST])
+    lists.set(THEIRS, [HOST])
+    row(HOST, { conferenceId: THEIRS })
+    await syncDomainVerifications(THEIRS, [HOST], undefined, {
+      allocatePlatformHosts: true,
+    })
+    expect(docs.get(`domainVerification.${HOST}`)).toMatchObject({
+      conference: { _ref: THEIRS },
+      status: 'verified',
+    })
+    // The edition that let go of it can no longer touch it.
+    expect(await save([MAIN], [MAIN, HOST])).toEqual(DONE)
+    expect(status(HOST)).toBe('verified')
+  })
+
+  it('releases nothing when its own list is missing from the answer', async () => {
+    doc(HOST)
+    lists.delete(OURS)
+    expect(await syncDomainVerifications(OURS, [MAIN], [MAIN, HOST])).toEqual({
+      active: [HOST],
+      unchecked: true,
+    })
+    expect(status(HOST)).toBe('verified')
+    expect(docs.get(`domainVerification.${HOST}`)?.status).toBe('verified')
+  })
+
+  it.each([`drafts.${THEIRS}`, `versions.r1.${THEIRS}`])(
+    'is not held back by %s, which claims nothing',
+    async (id) => {
+      lists.set(id, [HOST])
+      expect(await save([MAIN], [MAIN, HOST])).toEqual(DONE)
+      expect(status(HOST)).toBe('revoked')
+    },
+  )
 
   it.each([
     ['D1', readFails],
@@ -330,6 +473,16 @@ describe('removing a host', () => {
     await save([MAIN], [MAIN, HOST])
     expect(await save([MAIN, HOST], [MAIN])).toEqual(DONE)
     expect(status(HOST)).toBe('verified')
+    expect(docs.get(`domainVerification.${HOST}`)?.status).toBe('verified')
+    // And it can be removed again.
+    expect(await save([MAIN], [MAIN, HOST])).toEqual(DONE)
+    expect(status(HOST)).toBe('revoked')
+  })
+
+  it('restores a revoked D1 row that Sanity has no record of', async () => {
+    row(HOST, { status: 'revoked' })
+    expect(await save([MAIN, HOST], [MAIN])).toEqual(DONE)
+    expect(status(HOST)).toBe('verified')
   })
 
   it("never restores another conference's host", async () => {
@@ -347,12 +500,14 @@ describe('removing a host', () => {
   })
 
   it('releases nothing unless the caller passes the previous list', async () => {
+    doc(HOST)
     lists.set(OURS, [MAIN])
     expect(await syncDomainVerifications(OURS, [MAIN])).toEqual(DONE)
     expect(status(HOST)).toBe('verified')
   })
 
   it('releases nothing for a caller that only adds a host', async () => {
+    doc(HOST)
     // Allocating a short address passes that host alone, and no previous list.
     lists.set(OURS, [MAIN])
     expect(await syncDomainVerifications(OURS, [MAIN], [])).toEqual(DONE)

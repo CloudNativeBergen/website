@@ -268,22 +268,39 @@ phase 6; `--verify` catches drift. Removing a host from an edition's domain
 list is the exception, see below. Without `KONF_SITE_SIGNING_KEY` or a
 gateway URL (previews) nothing is sent.
 
-Removing a host (#2312): when an organizer saves a domain list without a host,
-`syncDomainVerifications` revokes that host's record in both stores. While the
-site reads D1 it starts from the edition's own D1 rows as well as from Sanity,
-because a platform host can have a row in D1 only. It goes by the edition's list
-as Sanity has it at that moment, and leaves alone a host that another edition
-holds in D1 or lists in Sanity. The write needs a host the gateway routes, and
-it routes none of a draft edition's, so the site also tries the hosts of the
-organization's other editions. If the organization has no routed host, the
-removed host stays active until an edition is live and the list is saved again.
-If a record could not be revoked or checked, the list is still saved, and the organizer is told that the
-host may still be active and to save again. The next save of the list tries
-again. It cannot release a host claimed through the API (`claimed_at` is set):
-the organizer is told once, when the host is removed, and only the API can
-release it. The site can keep serving a revoked host for up to 60 seconds (see
-phase 6). The legacy `verification` column does not change, so the API still
-resolves the host.
+Removing a host (#2312): when an organizer saves a domain list without a host
+that was on it, `syncDomainVerifications` revokes that host's record in both
+stores. While the site reads D1 it reads the edition's own D1 rows as well as
+Sanity, because a platform host can have a row in D1 only.
+
+- An unlisted host is revoked only if this save removed it, or if Sanity has a
+  record of it for this edition, which an earlier removal left behind. A D1 row
+  alone is not enough: the tenant-directory backfill gives an edition platform
+  hosts that were never on its list, and a save leaves those alone.
+- For a removed platform host with a D1 row only, a revoked Sanity record is
+  written before D1. The next save finds the host by it if the D1 write fails.
+  Listing the host again restores both.
+- It goes by the edition's list as Sanity has it at that moment. If that list
+  cannot be read or is missing, nothing in D1 is revoked, and the organizer is
+  told.
+- It leaves alone a host that another edition holds in D1, or lists in its
+  published Sanity document. Draft and version documents claim nothing.
+- The write needs a host the gateway routes, and it routes none of a draft
+  edition's, so the site also tries the hosts of the organization's other
+  editions. If the organization has no routed host, the removed host stays
+  active until an edition is live and the list is saved again.
+
+If a record could not be revoked, the list is still saved, and the organizer is
+told that the host may still be active and to save again. The next save tries
+again. If the records could not be checked, a platform host with a D1 row only
+has no Sanity record yet, so the message says to add it back, save and remove it
+again.
+
+It cannot release a host claimed through the API (`claimed_at` is set): the
+organizer is told once, when the host is removed, and only the API can release
+it. The site can keep serving a revoked host for up to 60 seconds (see phase 6).
+The legacy `verification` column does not change, so the API still resolves the
+host.
 
 Phase 6 (reader switch): every reader of "is this host proven?" goes through
 `src/lib/domain-verification/source.ts`: routing, the redirect allowlist (and

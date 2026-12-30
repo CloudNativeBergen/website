@@ -470,9 +470,15 @@ export const PLATFORM_DOMAINS_UNCHECKED =
   'We could not check the platform addresses right now, so nothing was saved. Try again in a few minutes.'
 
 /** The list is saved, but a removed address may still be active. */
-export const domainsNotReleased = (hosts: readonly string[]) =>
+export const domainsNotReleased = (
+  hosts: readonly string[],
+  unchecked: boolean,
+) =>
   hosts.length > 0
-    ? `Your list is saved, but these removed addresses may still be active: ${hosts.join(', ')}. Save again in a few minutes to finish removing them.`
+    ? unchecked
+      ? // A platform host may have no record yet that the next save could find.
+        `Your list is saved, but we could not check that these removed addresses are switched off: ${hosts.join(', ')}. Save again in a few minutes. A platform address must be added back, saved and then removed again.`
+      : `Your list is saved, but these removed addresses may still be active: ${hosts.join(', ')}. Save again in a few minutes to finish removing them.`
     : 'Your list is saved, but we could not check that earlier removed addresses are switched off. Save again in a few minutes.'
 
 /**
@@ -1370,8 +1376,8 @@ export const conferenceRouter = router({
    * Both guards run BEFORE any write: a rejection patches nothing.
    *
    * The one error AFTER the write is SERVICE_UNAVAILABLE when a removed address
-   * could not be switched off (#2312): the list is saved, and saving again
-   * finishes the removal.
+   * could not be switched off (#2312): the list is saved, and the message says
+   * how to finish the removal.
    */
   updateDomains: adminProcedure
     .input(UpdateDomainsSchema)
@@ -1432,7 +1438,7 @@ export const conferenceRouter = router({
       if (active.length > 0 || unchecked)
         throw new TRPCError({
           code: 'SERVICE_UNAVAILABLE',
-          message: domainsNotReleased(active),
+          message: domainsNotReleased(active, unchecked),
         })
       return result
     }),

@@ -768,6 +768,10 @@ describe('conference router — domains (safeguarded)', () => {
       'Your list is saved, but these removed addresses may still be active: old.example.no. Save again in a few minutes to finish removing them.',
     ],
     [
+      { active: ['old.example.no'], unchecked: true },
+      'Your list is saved, but we could not check that these removed addresses are switched off: old.example.no. Save again in a few minutes. A platform address must be added back, saved and then removed again.',
+    ],
+    [
       { active: [], unchecked: true },
       'Your list is saved, but we could not check that earlier removed addresses are switched off. Save again in a few minutes.',
     ],

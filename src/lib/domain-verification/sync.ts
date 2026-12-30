@@ -15,6 +15,7 @@ import { isPlatformZoneHost, isReservedPlatformWildcard } from './platform'
 import {
   ensureDomainVerification,
   listDomainVerificationsForConference,
+  notePlatformHostRelease,
   readDomainLists,
   revokeDomainVerification,
   writeRecordToD1,
@@ -45,9 +46,9 @@ const hostKey = (entry: string) =>
 
 /**
  * Ensure a record for every entry in `domains` and, when `removed` (the list
- * before the save) names any host, revoke every host this conference no longer
- * lists. A caller that only adds hosts passes none, and `domains` may then be
- * just the added ones.
+ * before the save) names any host, revoke the ones this conference no longer
+ * lists, with those an earlier save left behind. A caller that only adds hosts
+ * passes none, and `domains` may then be just the added ones.
  *
  * `allocatePlatformHosts` is the platform's GRANT of a subdomain of its own zone
  * to this conference and belongs to the tenant-provisioning path alone
@@ -86,10 +87,12 @@ export async function syncDomainVerifications(
 }
 
 /**
- * Revoke what this conference holds but no longer lists, in both stores. Starts
- * from the stored records and not from `removed`, for two reasons: a platform
- * host can have a D1 row and no Sanity record, and after a failed attempt the
- * list no longer names the host that is left.
+ * Revoke, in both stores, the unlisted hosts this conference holds and once had:
+ * those `removed` names, and those with a Sanity record, which an earlier
+ * attempt left behind. A D1 row alone is not enough. The tenant-directory
+ * backfill gives an edition platform hosts that were never on its list, and they
+ * serve it. So a removed host with a D1 row only gets a revoked Sanity record
+ * before D1 is written, and the next save knows it from the others.
  *
  * What is listed comes from Sanity, not from the caller, whose list may be out of
  * date by now. It is read AFTER the records each time: a host is stored on the
@@ -116,13 +119,12 @@ async function releaseDomains(
   try {
     const readLists = async () => {
       const lists = await readDomainLists(conferenceId)
-      const own = lists.own ?? domains
-      const listed = new Set(own.map(hostKey))
+      const listed = new Set(lists.own.map(hostKey))
       const others = new Set(lists.others.map(hostKey))
       return {
         listed,
         /** Hosts of this org, to call the gateway from. */
-        callers: [...own, ...lists.siblings],
+        callers: [...lists.own, ...lists.siblings],
         released: (record: DomainVerificationRecord) =>
           record.conferenceId === conferenceId &&
           record.status !== 'revoked' &&
@@ -132,6 +134,7 @@ async function releaseDomains(
     }
 
     const stored = await listDomainVerificationsForConference(conferenceId)
+    const recorded = new Set(stored.map((r) => hostKey(r.hostname)))
     const { released } = await readLists()
     for (const { hostname } of stored.filter(released)) {
       try {
@@ -150,7 +153,8 @@ async function releaseDomains(
       const { listed, callers, released } = await readLists()
       for (const record of rows) {
         const host = hostKey(record.hostname)
-        const release = released(record)
+        const release =
+          released(record) && (gone.has(host) || recorded.has(host))
         // The allocation outlives a release, so listing the host again restores
         // it, as `ensureDomainVerification` does from a Sanity record.
         const restore =
@@ -159,6 +163,14 @@ async function releaseDomains(
           record.method === 'platform-owned' &&
           listed.has(host)
         if (!release && !restore) continue
+        // Platform hosts only: a record of a custom host would keep others from
+        // claiming it, and a listed custom host always has one already.
+        if (
+          release &&
+          record.method === 'platform-owned' &&
+          !recorded.has(host)
+        )
+          await notePlatformHostRelease(host, conferenceId, record.token)
         const next = release
           ? { ...record, status: 'revoked' as const }
           : {

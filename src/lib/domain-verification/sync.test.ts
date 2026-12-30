@@ -22,7 +22,11 @@ vi.mock('./sanity', () => ({
   // Every record, whoever holds it: the guard must not lean on the filter.
   listDomainVerificationsForConference: async () => [...records.values()],
   revokeDomainVerification,
-  readDomainLists: async () => ({ own: null, others: [], siblings: [] }),
+  readDomainLists: async () => ({
+    own: ['conf.example.org', 'second.example.org'],
+    others: [],
+    siblings: [],
+  }),
 }))
 vi.mock('@/lib/konf-api/client', () => ({
   konfApiUrl: () => 'https://api.test/graphql',

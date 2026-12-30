@@ -120,13 +120,15 @@ export async function listDomainVerificationsForConference(
 }
 
 /**
- * Who lists which host right now, for a release: this conference's stored list
- * (null when it has none), what every other conference lists, and the lists of
- * the same organization's other conferences. Read fresh, because a list can
- * change, or a short address move to another edition, while a release runs.
+ * Who lists which host right now, for a release: this conference's stored list,
+ * what every other conference lists, and the lists of the same organization's
+ * other conferences. Read fresh, because a list can change, or a short address
+ * move to another edition, while a release runs. Only published documents claim
+ * a host. Throws when this conference is not among them: the answer is then
+ * incomplete, and cannot say what is unlisted.
  */
 export async function readDomainLists(conferenceId: string): Promise<{
-  own: string[] | null
+  own: string[]
   others: string[]
   siblings: string[]
 }> {
@@ -139,13 +141,15 @@ export async function readDomainLists(conferenceId: string): Promise<{
       `*[_type == "conference" && defined(domains)]{_id, "org": organization._ref, domains}`,
     )) ?? []
   const own = all.find((c) => c._id === id)
-  // This conference's own draft document claims nothing.
-  const rest = all.filter((c) => c._id !== id && c._id !== `drafts.${id}`)
+  if (!own) throw new Error(`no stored domain list for conference ${id}`)
+  const rest = all.filter(
+    (c) => c._id !== id && !/^(drafts|versions)\./.test(c._id),
+  )
   return {
-    own: own?.domains ?? null,
+    own: own.domains,
     others: rest.flatMap((c) => c.domains),
     siblings: rest
-      .filter((c) => own?.org && c.org === own.org)
+      .filter((c) => own.org && c.org === own.org)
       .flatMap((c) => c.domains),
   }
 }
@@ -366,6 +370,31 @@ export async function revokeDomainVerification(
   if (!existing || existing.conferenceId !== conferenceId) return
   await clientWrite.patch(_id).set({ status: 'revoked' }).commit()
   await mirrorToD1(_id)
+}
+
+/**
+ * Record in Sanity that a conference released a platform host only D1 knows, so
+ * that a later save still finds it if the D1 write fails. The caller read the
+ * allocation from the conference's own D1 row: this grants nothing. A record that
+ * exists is left alone, whoever holds it, and `ensureDomainVerification` gives
+ * the host back when it is listed again or allocated to another conference.
+ */
+export async function notePlatformHostRelease(
+  hostname: string,
+  conferenceId: string,
+  token: string,
+): Promise<void> {
+  await clientWrite.createIfNotExists({
+    _type: 'domainVerification',
+    _id: domainVerificationId(hostname),
+    hostname,
+    conference: createReference(conferenceId),
+    token: token || generateVerificationToken(),
+    status: 'revoked',
+    method: 'platform-owned',
+    consecutiveFailures: 0,
+    consecutiveSoftFailures: 0,
+  })
 }
 
 /**
