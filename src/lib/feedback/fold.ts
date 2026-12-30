@@ -487,7 +487,7 @@ export async function foldExpiredFeedback({
         report.held++
         // Every run it holds: its responses are past the retention.
         console.error(
-          `[feedback] RETENTION OVERDUE: the responses of talk ${row._id} are past 24 months, but a version waits in a release that is not active (or releases could not be listed); publish or archive the release so the fold can run`,
+          `[feedback] RETENTION OVERDUE: the responses of talk ${row._id} are past 24 months, but a version waits in a release that is not active (or releases could not be listed); unschedule or publish the release so the fold can run. Do not archive it: unarchiving and publishing it later would bring the Feedback Code back and lose the folded totals`,
         )
       }
       if (outcome.status === 'late') report.notReached++

@@ -94,6 +94,8 @@ const REQUEST_TIMEOUT_MS = 10_000
 export async function fetchSpeakerFeedbackInputs(
   speakerId: string,
   referencingDocs: Array<Record<string, unknown>>,
+  /** For a preview: speakers the same run erases first, so not live by then. */
+  erasedBefore: readonly string[] = [],
 ): Promise<SpeakerFeedbackInputs> {
   const talkIds = [
     ...new Set(
@@ -136,7 +138,9 @@ export async function fetchSpeakerFeedbackInputs(
   // A reference whose speaker document is gone is not live (minting's rule).
   const liveIds = new Set(
     speakers.flatMap((s) =>
-      s?._type === 'speaker' && !s.erasedAt ? [s._id] : [],
+      s?._type === 'speaker' && !s.erasedAt && !erasedBefore.includes(s._id)
+        ? [s._id]
+        : [],
     ),
   )
 
