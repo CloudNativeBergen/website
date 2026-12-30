@@ -81,7 +81,7 @@ Fallback: the site can open a CFP on the draft's own address. It is rehearsed on
 
 - Cloud Native Days switches role source only after its 2027 edition is live. After a switch, nobody has an organizer role on the address of a draft (AUTHORIZATION.md §5.1), so organizers could not prepare the draft or see its proposals. The same goes for any organization that is preparing a draft.
 - The speaker editor does not need stream A. Organizer review can start on organization roles, but reviewers from outside the organization need #2110.
-- The API does not yet do everything that follows when a confirmed talk is edited or withdrawn: Slack, the message thread, co-speakers, the email audience and feedback codes. The site keeps that code, and `konf-cfp` will call it through a signed route (#2302). The order is the shared code on the site, then the route, then the caller. All three must be live before the speaker editor moves.
+- The API does not yet do everything that follows when a confirmed talk is edited or withdrawn: Slack, the message thread, co-speakers, the email audience and feedback codes. The site keeps that code, and `konf-cfp` calls it through a signed route (#2302) once the [CFP effects key](./SECRETS.md#cfp-effects-key) is set. That must be live before the speaker editor moves.
 - The 2027 CFP opens on the current speaker editor, expected in late January. The editor moves to the API after that CFP closes.
 - Web push for new and withdrawn proposals (#2220) ships before the editor moves.
 - `api/public-schema.graphql`, `src/lib/konf-api/graphql-env.d.ts` and `pnpm-lock.yaml` conflict often. Merge one API contract PR at a time, and regenerate these files instead of merging them by hand.

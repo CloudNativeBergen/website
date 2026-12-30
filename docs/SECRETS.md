@@ -25,7 +25,8 @@ Environments: **Preview** and **Production** are separate everywhere. Never reus
 | `CF_API_TOKEN` (zone-scoped, SSL and Certificates: Edit; `CF_ZONE_ID` is a plain id)                                                                                               | Worker `konf-tenant-directory[-preview]`, for custom hostnames                                                                                                    | Per env expected; **not verified**            | none yet (gap)                                                                                               | Create a new zone-scoped token in Cloudflare, `wrangler secret put CF_API_TOKEN --env <env>`, delete the old token. Distinct from the CI deploy token below.                                                                                                             |
 | `PROVISIONING_SIGNING_KEY` (private Ed25519 JWK with `kid`)                                                                                                                        | Worker `konf-tenant-directory` (production; preview has no `SITE_URL`)                                                                                            | separate                                      | `KONF_<ENV>_PROVISIONING_SIGNING_KEY`                                                                        | Same as [Site key](#site-key), reversed: add the new public key to the site's `TENANT_DIRECTORY_PUBLIC_KEYS` first, then `wrangler secret put PROVISIONING_SIGNING_KEY --env <env>`, then drop the old kid. Signs `createOrganization`'s call to the site (kontroll#79). |
 | `TENANT_DIRECTORY_PUBLIC_KEYS` (JSON `{ kid: SPKI PEM }`)                                                                                                                          | Vercel env, Production                                                                                                                                            | separate                                      | none (public keys)                                                                                           | See the row above. Unset: the site refuses every `createOrganization` call.                                                                                                                                                                                              |
-| `CFP_PUBLIC_KEYS` (JSON `{ kid: SPKI PEM }`)                                                                                                                                       | Vercel env, Production                                                                                                                                            | separate, and never a key from the row above  | none (public keys)                                                                                           | [CFP effects key](#cfp-effects-key). Unset or invalid: the site refuses every call from `konf-cfp` to `/api/cfp/service/proposal-effects`.                                                                                                                               |
+| `SITE_EFFECTS_SIGNING_KEY` (private Ed25519 JWK with `kid`)                                                                                                                        | Worker `konf-cfp`, optional (production; preview has no `SITE_URL`)                                                                                               | separate, never the provisioning key          | `KONF_<ENV>_SITE_EFFECTS_SIGNING_KEY`                                                                        | [CFP effects key](#cfp-effects-key). Unset or invalid: `konf-cfp` does not call the site after a withdrawal or an edit; the change itself is stored.                                                                                                                     |
+| `CFP_PUBLIC_KEYS` (JSON `{ kid: SPKI PEM }`)                                                                                                                                       | Vercel env, Production                                                                                                                                            | separate, never a provisioning key            | none (public keys)                                                                                           | [CFP effects key](#cfp-effects-key). Unset or invalid: the site refuses every call from `konf-cfp` to `/api/cfp/service/proposal-effects`.                                                                                                                               |
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`                                                                                                                                    | GitHub environments `workers-preview`, `workers-production`                                                                                                       | separate token per environment                | not in fnox                                                                                                  | Create a new scoped token in Cloudflare, replace the GitHub environment secret, delete the old token.                                                                                                                                                                    |
 | Site secrets (`AUTH_SECRET`, `AUTH_GITHUB_*`, `AUTH_LINKEDIN_*`, `SANITY_API_TOKEN_READ`/`_WRITE`, `RESEND_API_KEY`, `CRON_SECRET`, `BADGE_ISSUER_*`, and the rest of `fnox list`) | Vercel env                                                                                                                                                        | per Vercel environment                        | same name as the variable                                                                                    | See [AUTH.md](./AUTH.md) for the auth ones; otherwise rotate at the provider, update fnox, update Vercel, redeploy.                                                                                                                                                      |
 
@@ -57,16 +58,33 @@ New fnox references use `if_missing = "warn"`, so a key not yet in your keychain
 
 ## CFP effects key
 
-`konf-cfp` signs its calls to the site's `POST /api/cfp/service/proposal-effects` ([MESSAGING_SYSTEM.md](./MESSAGING_SYSTEM.md#withdrawals-through-the-api)); the site verifies them with `CFP_PUBLIC_KEYS`. It is a key pair of its own (Ed25519). Do not reuse the `PROVISIONING_SIGNING_KEY` pair, which can create organizations. The assertion's issuer is `konf-cfp`, its audience `konf-site-effects`, and it lives at most 60 seconds.
+`konf-cfp` signs its calls to the site's `POST /api/cfp/service/proposal-effects` ([MESSAGING_SYSTEM.md](./MESSAGING_SYSTEM.md#withdrawals-through-the-api)); the site verifies them with `CFP_PUBLIC_KEYS`. The private half is `SITE_EFFECTS_SIGNING_KEY`. It is a key pair of its own (Ed25519). Do not reuse the `PROVISIONING_SIGNING_KEY` pair, which can create organizations. The assertion's issuer is `konf-cfp`, its audience `konf-site-effects`, and it lives at most 60 seconds.
 
-The Worker's side does not exist yet (#2302). Until it does, leave `CFP_PUBLIC_KEYS` unset. First setup, in this order:
+Create the pair with bash or zsh. The private key goes straight into fnox; the script refuses to write it to a terminal. The public key is printed as `{ "<kid>": "<PEM>" }`:
 
-1. Deploy the site with the route.
-2. Set `CFP_PUBLIC_KEYS` in Vercel (Production) and redeploy the site.
-3. Put the private key on the `konf-cfp` Worker.
-4. Deploy the `konf-cfp` version that makes the call.
+```sh
+set -o pipefail
+pnpm -s tsx scripts/cfp-effects-key.ts | fnox set KONF_PRODUCTION_SITE_EFFECTS_SIGNING_KEY
+```
 
-Either side can be rolled back alone: the withdrawal itself never depends on this call. To rotate, add the new public key under a new `kid` and redeploy the site, switch the Worker's private key, then remove the old `kid`.
+If you see an error, run it again and use the public key from the last run: each run makes a new pair and replaces the stored key.
+
+First setup, in this order:
+
+1. Set `CFP_PUBLIC_KEYS` in Vercel (Production) to the printed JSON and redeploy the site.
+2. Put the private key on the Worker: `mise run secrets:sync -- cfp production`. This puts every secret `konf-cfp` declares, not only this one.
+3. Deploy the `konf-cfp` version that makes the call. Its `SITE_URL` is in `services/cfp/service.cue`, for production only, so preview never calls the site.
+
+`konf-cfp` logs every call that did not succeed as `site_effects.failed`, with the event, the proposal id, a `reason` and the site's HTTP status if it answered. `not_configured` means that `SITE_URL` or the key is missing or invalid. Status 401 means that the site does not accept the key.
+
+Either side can be rolled back alone: the withdrawal itself never depends on this call.
+
+To rotate:
+
+1. Create a new pair with the command above; it gets a new `kid`.
+2. Add the new entry to `CFP_PUBLIC_KEYS`, keep the old one, and redeploy the site.
+3. Run `mise run secrets:sync -- cfp production`.
+4. Remove the old `kid` from `CFP_PUBLIC_KEYS` and redeploy the site.
 
 ## Gateway key
 

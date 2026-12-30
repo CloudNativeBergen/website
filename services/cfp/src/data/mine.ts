@@ -28,6 +28,13 @@ import {
 import { lateLinkAllows } from './late-link'
 import { OPTIONS, type Tenant } from './source'
 
+/** A committed change the site must act on (site-effects.ts). */
+export interface SiteEffect {
+  event: 'withdrawn' | 'updated'
+  proposalId: string
+  /** The acting speaker's Sanity id, as stored on the talk. */
+  actorSpeakerId: string
+}
 /** konf-identity `SpeakerLink`: safe match keys and the profile. */
 export interface SpeakerLink {
   providers: string[]
@@ -679,6 +686,8 @@ export class MyProposals {
     private readonly notify: (e: NotificationEvent) => void = () => {},
     /** LATE_SUBMISSION_KEY; without it no late link is accepted. */
     private readonly lateKey?: string,
+    /** The site, after commit (#2302). Never throws (site-effects.ts). */
+    private readonly siteEffects: (e: SiteEffect) => void = () => {},
   ) {}
 
   private assertWritable() {
@@ -974,6 +983,13 @@ export class MyProposals {
     if (input.abstract != null && !input.description && cur.description)
       input.description = mergeText(cur.description, input.abstract)
     await this.save(id, cur.rev, toDoc(input), () => no('CONFLICT', CHANGED))
+    // Only a confirmed talk is public, so only its edit reaches cached pages.
+    if (cur.status === 'confirmed')
+      this.siteEffects({
+        event: 'updated',
+        proposalId: id,
+        actorSpeakerId: w.speakerId,
+      })
     return this.get(w, id)
   }
 
@@ -1008,6 +1024,11 @@ export class MyProposals {
       proposalId: id,
       actorSpeakerId: w.speakerId,
       previousStatus: cur.status,
+    })
+    this.siteEffects({
+      event: 'withdrawn',
+      proposalId: id,
+      actorSpeakerId: w.speakerId,
     })
     return this.get(w, id)
   }

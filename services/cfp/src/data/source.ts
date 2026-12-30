@@ -12,6 +12,10 @@ export interface DataEnv {
   SANITY_API_TOKEN_WRITE?: string
   /** Checks late-submission links; without it every link is refused (docs/SECRETS.md). */
   LATE_SUBMISSION_KEY?: string
+  /** This website's own deployment, production only; without it the site is not called. */
+  SITE_URL?: string
+  /** Signs the calls to the site: private Ed25519 JWK with kid (docs/SECRETS.md). Without it there are none. */
+  SITE_EFFECTS_SIGNING_KEY?: string
   /** konf-identity `SpeakerLink`: match keys and profile, D1-owned. */
   IDENTITY: { link(userId: string): Promise<import('./mine').SpeakerLink> }
   /** konf-conference `ProgramDate`: CFP and program dates, D1-owned. */

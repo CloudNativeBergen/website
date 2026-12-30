@@ -449,9 +449,16 @@ Notes on each channel:
 A speaker who withdraws on the site goes through `proposal.action`, which does
 everything itself. A withdrawal through the API is stored by `konf-cfp`, and
 `konf-notifications` tells the routed organizers (the CFP team, otherwise all of
-them) in the hub and on Slack. The rest is the site's code, which `konf-cfp` will
-reach through `POST /api/cfp/service/proposal-effects`. The caller is not built
-yet (#2302).
+them) in the hub and on Slack. The rest is the site's code, which `konf-cfp`
+reaches through `POST /api/cfp/service/proposal-effects` (#2302).
+
+- **When.** After the change is stored and without delaying the answer:
+  `withdrawn` for every withdrawal, `updated` for an edit of a confirmed talk.
+  Production only.
+- **Failure.** `konf-cfp` waits 10 seconds for an answer and tries once more after
+  a network error, a timeout or a `5xx`. Then it logs `site_effects.failed`
+  ([SECRETS.md](./SECRETS.md#cfp-effects-key)) and gives up; the speaker's change
+  stands.
 
 - **Request.** Header `x-konf-service`: a signed assertion over the exact body,
   verified with `CFP_PUBLIC_KEYS` ([SECRETS.md](./SECRETS.md#cfp-effects-key)).
