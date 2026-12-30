@@ -100,6 +100,82 @@ describe('audit log retention (#2330)', () => {
     expect(logs).toEqual([])
   })
 
+  it('deletes a row stamped by the column default after two years', async () => {
+    await d1
+      .prepare("INSERT INTO audit_event (action, userId) VALUES ('today', 'u')")
+      .run()
+    const later = new Date()
+    later.setUTCFullYear(later.getUTCFullYear() + 2)
+    later.setUTCDate(later.getUTCDate() + 2)
+    vi.mocked(Date.now).mockReturnValue(later.getTime())
+    await hourlyRun()
+    expect(await left()).toEqual([])
+  })
+
+  it('has deleted the rows by the time the sync resolves', async () => {
+    await add('older', CUTOFF - 1)
+    const slow = {
+      prepare: (sql: string) => ({
+        bind: (...values: unknown[]) => ({
+          run: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 50))
+            return d1
+              .prepare(sql)
+              .bind(...values)
+              .run()
+          },
+        }),
+      }),
+    } as unknown as D1Database
+    await hourlyRun(slow)
+    expect(await left()).toEqual([])
+  })
+
+  it.each([
+    ['seconds', CUTOFF / 1000],
+    ['text', '2020-01-01'],
+    ['microseconds', CUTOFF * 1000],
+  ])('is not blocked by a batch of %s at the lowest ids', async (_, at) => {
+    await d1
+      .prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+        INSERT INTO audit_event (at, action, userId) SELECT ?2, 'unusable', 'u' FROM n`,
+      )
+      .bind(PURGE_BATCH, at)
+      .run()
+    await add('older', CUTOFF - 1)
+    await hourlyRun()
+    expect(await left()).toEqual(Array(PURGE_BATCH).fill('unusable'))
+  })
+
+  it('does not read the whole table when nothing has expired', async () => {
+    await d1
+      .prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+        INSERT INTO audit_event (at, action, userId) SELECT ?2, 'new', 'u' FROM n`,
+      )
+      .bind(10 * PURGE_BATCH, NOW - 1)
+      .run()
+    let read = 0
+    const counting = {
+      prepare: (sql: string) => ({
+        bind: (...values: unknown[]) => ({
+          run: async () => {
+            const result = await d1
+              .prepare(sql)
+              .bind(...values)
+              .run()
+            read += result.meta.rows_read
+            return result
+          },
+        }),
+      }),
+    } as unknown as D1Database
+    await hourlyRun(counting)
+    expect(read).toBeGreaterThan(0)
+    expect(read).toBeLessThanOrEqual(3 * PURGE_BATCH)
+  })
+
   it('keeps rows whose timestamp is not epoch milliseconds', async () => {
     await add('seconds', CUTOFF / 1000 - 1)
     await add('zero', 0)
@@ -109,8 +185,8 @@ describe('audit log retention (#2330)', () => {
     expect(await left()).toEqual(['seconds', 'zero', 'iso text'])
   })
 
-  it('deletes at most one batch a run, oldest first, and finishes on the next', async () => {
-    // Inserted newest first, so insertion order is not age order.
+  it('deletes at most one batch a run, lowest id first, and finishes on the next', async () => {
+    // Inserted newest first: the order is by id, not by age.
     await d1
       .prepare(
         `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
@@ -119,7 +195,10 @@ describe('audit log retention (#2330)', () => {
       .bind(PURGE_BATCH + 2, CUTOFF)
       .run()
     await hourlyRun()
-    expect(await left()).toEqual(['row-1', 'row-2'])
+    expect(await left()).toEqual([
+      `row-${PURGE_BATCH + 1}`,
+      `row-${PURGE_BATCH + 2}`,
+    ])
     await hourlyRun()
     expect(await left()).toEqual([])
   })

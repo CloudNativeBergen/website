@@ -280,7 +280,8 @@ not yet checked for this).
 - **Break-glass** (documented in `docs/AUTH.md` in phase 1): if no operator can sign in,
   an engineer with Cloudflare access sets `platformOperator = 1` with
   `wrangler d1 execute` against identity, records an `audit_event` row by hand with the
-  reason, and reverts within 24 h. Rotating `ENVELOPE_PRIVATE_KEY` invalidates every
+  reason (leave `at` out: the default is correct, and a value that is not epoch
+  milliseconds is kept forever), and reverts within 24 h. Rotating `ENVELOPE_PRIVATE_KEY` invalidates every
   envelope at once.
 - Operator writes (`conference/src/data/index.ts:159-164`) move from log lines to the bus →
   identity `audit_event`.
