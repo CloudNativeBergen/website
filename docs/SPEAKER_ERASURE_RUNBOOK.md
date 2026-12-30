@@ -962,8 +962,9 @@ The service also keeps an audit log (`audit_event`): sign-ins, linked accounts,
 changes to members and invitations, and what platform operators did. A row holds
 ids, the time, the action and details such as a role, never a name or an email
 address (#1310). A row for a switch of role source can also list the speaker ids
-of organizers who had no Konf login. Rows are never deleted, not even when the
-login is. No retention period is decided yet (#2330).
+of organizers who had no Konf login. Rows are deleted two years after the event,
+by the hourly member sync (#2330). Deleting the login does not delete them
+earlier.
 
 ### Outside the dataset entirely
 
