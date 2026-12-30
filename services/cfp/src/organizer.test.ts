@@ -19,7 +19,7 @@ import {
 } from '@runkonf/tenancy'
 import { summarizeReviews } from '../../../src/lib/review/summary'
 import type { SpeakerLink } from './data/mine'
-import { MAX_PROPOSALS, toReviewStats } from './data/organizer'
+import { MAX_PROPOSALS, ORGANIZER_LIST, toReviewStats } from './data/organizer'
 
 vi.mock('jose', async () => {
   const { createRequire } = await import('node:module')
@@ -379,18 +379,30 @@ describe('proposals', () => {
     expect(await gql(LIST)).toEqual(before)
   })
 
+  // The real filter, order and slice, without the projection: its subqueries
+  // scan the dataset once per row, which took 18 seconds in CI.
   it('refuses to answer above the row cap', async () => {
-    const many = (n: number) =>
-      Array.from({ length: n }, (_, i) =>
-        talk(`t_${i}`, 'conf_a', { speakers: [] }),
-      )
+    const rowsOnly = ORGANIZER_LIST.slice(0, ORGANIZER_LIST.indexOf(']{') + 1)
+    const evaluate = fetch.getMockImplementation()!
     const people = seed().filter((d) => d._type !== 'talk')
-    dataset = [...people, ...many(MAX_PROPOSALS)]
-    expect((await gql('{ proposals { id } }')).data.proposals).toHaveLength(
+    const read = async (n: number) => {
+      dataset = [
+        ...people,
+        ...Array.from({ length: n }, (_, i) => talk(`t_${i}`, 'conf_a')),
+      ]
+      fetch.mockImplementation((q, params) =>
+        evaluate(q === ORGANIZER_LIST ? rowsOnly : q, params),
+      )
+      try {
+        return await gql('{ proposals { id } }')
+      } finally {
+        fetch.mockImplementation(evaluate)
+      }
+    }
+    expect((await read(MAX_PROPOSALS)).data.proposals).toHaveLength(
       MAX_PROPOSALS,
     )
-    dataset = [...people, ...many(MAX_PROPOSALS + 1)]
-    const r = await gql('{ proposals { id } }')
+    const r = await read(MAX_PROPOSALS + 1)
     expect(r.data ?? null).toBeNull()
     expect(r.errors).toHaveLength(1)
   })
