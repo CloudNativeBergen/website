@@ -906,7 +906,8 @@ function expirePublicTalkReads(
     { _ref?: string; _id?: string } | undefined
   const conferenceId = conference?._ref ?? conference?._id
   if (!conferenceId) return
-  revalidateTag(conferenceTag(conferenceId), 'default')
+  // At once: see expireProgrammeFeedbackLinks for why `/program` needs it.
+  revalidateTag(conferenceTag(conferenceId), { expire: 0 })
   expireFeedbackCodeIndex(conferenceId)
 }
 
@@ -1947,9 +1948,16 @@ export const proposalRouter = router({
         if (talkConferenceId && touchesConfirmed) {
           expireFeedbackCodeIndex(talkConferenceId)
         }
-        // Cached speaker lists (e.g. /admin/speakers) show talk status.
+        // Cached speaker lists (e.g. /admin/speakers) show talk status. At once
+        // when `/program` may show the talk: a background refresh could store
+        // the old one for another hour.
         if (talkConferenceId) {
-          revalidateTag(conferenceTag(talkConferenceId), 'default')
+          revalidateTag(
+            conferenceTag(talkConferenceId),
+            touchesConfirmed || status === Status.withdrawn
+              ? { expire: 0 }
+              : 'default',
+          )
         }
 
         // An organizer withdrawing their OWN talk is a speaker self-withdraw:
@@ -2305,9 +2313,10 @@ export const proposalRouter = router({
           proposal._rev,
         )
 
-        revalidateTag(conferenceTag(talkConferenceId), 'default')
         if (proposal.status === Status.confirmed) {
-          expireFeedbackCodeIndex(talkConferenceId)
+          expirePublicTalkReads(proposal)
+        } else {
+          revalidateTag(conferenceTag(talkConferenceId), 'default')
         }
 
         // Never-fail from here: the removal is committed.

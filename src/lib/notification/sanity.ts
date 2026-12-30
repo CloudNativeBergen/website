@@ -20,6 +20,7 @@ import { sendPushForNotifications } from '@/lib/push/send'
 import {
   truncateToGraphemeBoundary,
   conversationLinkPath,
+  WITHDRAWAL_ITEM,
 } from '@/lib/messaging/links'
 import { notificationDocument } from './proposal-copy'
 import type {
@@ -540,7 +541,8 @@ const MARK_READ_BY_LINKS_LIMIT = 8
  * Mark every UNREAD notification whose `link` is one of `links` read for
  * `speakerId`, returning how many were patched. Used to auto-clear a
  * conversation's message notifications when the recipient opens the thread
- * (they navigate by the same deep link the notification carries).
+ * (they navigate by the same deep link the notification carries). The thread
+ * link also clears that thread's {@link WITHDRAWAL_ITEM}.
  *
  * SECURITY: mirrors {@link markNotificationsRead}. The recipient filter
  * (`recipient._ref == $speakerId`) IS the ownership guard — only the caller's
@@ -567,7 +569,7 @@ export async function markNotificationsReadByLinks({
   const ids = await scopedFetch<string[]>(
     clientReadUncached,
     { conferenceId },
-    `*[_type == "notification" && recipient._ref == $speakerId && !defined(readAt) && link in $links]._id`,
+    `*[_type == "notification" && recipient._ref == $speakerId && !defined(readAt) && (link in $links || link + "#messages" in $links && ${WITHDRAWAL_ITEM})]._id`,
     { speakerId, links: boundedLinks },
   )
 

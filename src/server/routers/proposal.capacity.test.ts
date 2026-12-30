@@ -161,10 +161,9 @@ describe('proposal.admin.update and a workshop capacity (#1344)', () => {
       err: null,
     })
     await update({ title: 'Renamed' })
-    expect(revalidateTag).toHaveBeenCalledWith(
-      'sanity:conference-conf-A',
-      'default',
-    )
+    expect(revalidateTag).toHaveBeenCalledWith('sanity:conference-conf-A', {
+      expire: 0,
+    })
     expect(revalidateTag).not.toHaveBeenCalledWith(
       'content:speakers',
       'default',

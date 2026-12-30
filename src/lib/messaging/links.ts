@@ -29,6 +29,15 @@ export function withdrawnMessageId(proposalId: string): string {
   return `message.withdrawn.${proposalId}`
 }
 
+/**
+ * GROQ: an organizer's hub item from `konf-notifications` for a withdrawal whose
+ * reason is in the talk's thread. They get no `message_received` item for that
+ * message, so this one is the thread's unread mark. Only a withdrawal item has a
+ * `message`. Its thread link is `link + "#messages"`.
+ */
+// groq-global-scoped: probes one message id built from the item's own talk.
+export const WITHDRAWAL_ITEM = `notificationType == "proposal_status_changed" && defined(message) && link == "/admin/proposals/" + relatedProposal._ref && count(*[_type == "message" && _id == "message.withdrawn." + ^.relatedProposal._ref]) > 0`
+
 /** `addMessage` was given a fixed id, and that message was posted just before. */
 export class MessageExistsError extends Error {
   constructor(readonly messageId: string) {

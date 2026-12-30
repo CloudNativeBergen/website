@@ -476,17 +476,23 @@ reaches through `POST /api/cfp/service/proposal-effects` (#2302).
   is withdrawn: it posts under the next numbered id and tells people once. After
   ten messages for one talk the answer is `500` and nothing is posted.
 - **Every accepted call** expires the conference's public reads and its Feedback
-  Code index.
+  Code index at once, as a withdrawal on the site does. The next read goes through
+  Sanity's CDN with `cacheMode: 'noStale'`. If it runs before Sanity has purged the
+  CDN, `/program` can still show the old talk for up to an hour.
+- **A conference without a domain** gets every effect. Links in the emails then use
+  the platform host (`conferenceBaseUrl`), which does not know the conference. A
+  conference that has a domain but cannot be loaded answers `500`.
 - **Only when `event` is `withdrawn` and the stored talk is withdrawn**, the
   speakers without another confirmed talk leave the email audience, and the
   reason is posted in the talk's thread as `message.withdrawn.<proposalId>`. No
   reason, no message, as on the site.
 - **Fan-out.** Only the call that stored the message runs `notifyNewMessage`, with
   `organizersAlreadyNotified`: no Slack post, and no hub item or push for the
-  routed organizers. The inbox counts unread `message_received` items, so for them
-  the thread does not turn unread; their notice is the status item from
-  `konf-notifications`. A co-speaker who is an organizer outside the CFP team still
-  gets a hub item. Emails follow the table above, the org-contact copy included.
+  routed organizers. Their notice is the status item from `konf-notifications`. The
+  inbox counts that item as one unread message once the thread has the withdrawal
+  message (`WITHDRAWAL_ITEM` in `src/lib/messaging/links.ts`). A co-speaker who is
+  an organizer outside the CFP team still gets a hub item. Emails follow the table
+  above, the org-contact copy included.
 
 If the site stops after the message is stored, that fan-out is lost, not repeated.
 The same happens when Sanity stores the message but its answer is lost: the call
@@ -519,7 +525,8 @@ Opening a thread clears its `message_received` notifications for the bell:
 link variants (a recipient only ever received one) once messages load, again on
 regained focus, and again when the newest message id advances while the tab is
 visible. It never fires while impersonating (that would corrupt the real
-speaker's unread state).
+speaker's unread state). It also clears the status item of a withdrawal through the
+API, because that item is the thread's unread mark for the routed organizers.
 
 ## Link contracts
 
