@@ -588,6 +588,67 @@ describe('taking a draft edition live (#2308)', () => {
     },
   )
 
+  it('after a stopped go-live, clearing the override is refused, and going live finishes it (#2325)', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await role('admin', 1)
+    vi.spyOn(editions, 'setPublished').mockRejectedValueOnce(
+      new Error('stopped'),
+    )
+    await goLive(as.member())
+    const clear = () =>
+      run(
+        'mutation { setConferenceLifecycle(status: null) { id lifecycleStatus } }',
+        as.operator(DRAFT),
+      )
+    expect((await clear()).errors![0]).toMatchObject({
+      message: expect.stringContaining('set it to live'),
+      extensions: { reason: 'EDITION_NOT_PUBLISHED' },
+    })
+    expect(await state()).toMatchObject({ lifecycle: 'live', published: 0 })
+    expect((await goLive(as.member())).errors).toBeUndefined()
+    expect(await clear()).toEqual({
+      data: { setConferenceLifecycle: { id: DRAFT, lifecycleStatus: 'live' } },
+    })
+  })
+
+  it.each(['draft', 'cancelled', 'live'])(
+    'a %s edition without a row is refused before any write, and says what to do (#2325)',
+    async (from) => {
+      await role('admin', 1)
+      await dbs.directory
+        .prepare('UPDATE conferences SET lifecycle = ? WHERE id = ?')
+        .bind(from, DRAFT)
+        .run()
+      await dbs.conference
+        .prepare('DELETE FROM conferences WHERE conference_id = ?')
+        .bind(DRAFT)
+        .run()
+      const out = await run(
+        'mutation { setConferenceLifecycle(status: live) { id } }',
+        as.operator(DRAFT),
+      )
+      expect(out.errors![0]).toMatchObject({
+        message: expect.stringContaining('ask a platform operator to add them'),
+        extensions: { reason: 'EDITION_NOT_REGISTERED' },
+      })
+      expect(await state()).toMatchObject({ lifecycle: from, short: LIVE })
+      expect(site.calls).toEqual([])
+    },
+  )
+
+  it('an operator cannot take the reminder hour on a draft, only once it is live (#2325)', async () => {
+    await role('admin', 1)
+    const reserve = () =>
+      run('mutation { reserveWorkshopReminder { token } }', as.operator(DRAFT))
+    expect((await reserve()).errors![0].extensions.reason).toBe(
+      'EDITION_IS_DRAFT',
+    )
+    await goLive(as.member())
+    expect((await reserve()).data?.reserveWorkshopReminder).toMatchObject({
+      token: expect.any(String),
+    })
+  })
+
   it('an operator cannot save settings on a draft, only once it is live', async () => {
     await role('admin', 1)
     const refused = await updateTitle('lost', as.operator(DRAFT))

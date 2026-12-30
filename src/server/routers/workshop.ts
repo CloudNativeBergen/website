@@ -1652,6 +1652,18 @@ export const workshopRouter = router({
               // stores, if the write of it succeeded.
               sentAt: new Date(now).toISOString(),
             }
+          case 'draft':
+            throw new TRPCError({
+              code: 'PRECONDITION_FAILED',
+              message:
+                'This edition is a draft, so nothing was sent. Take it live before you send reminders.',
+            })
+          case 'draft-unknown':
+            throw new TRPCError({
+              code: 'PRECONDITION_FAILED',
+              message:
+                'We could not check whether this edition is live, so nothing was sent. Try again in a few minutes. If it keeps happening, contact the platform operator.',
+            })
           case 'email-unavailable':
             throw new TRPCError({
               code: 'PRECONDITION_FAILED',

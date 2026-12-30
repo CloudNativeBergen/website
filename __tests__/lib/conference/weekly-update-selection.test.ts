@@ -211,12 +211,18 @@ describe('getConferencesForWeeklyUpdate — drafts (#2332)', () => {
   type Answer = {
     conferenceLifecycle?: string | null
     memberAuthority?: { orgId: string } | null
+    siteDomainRecords?: { conferenceId: string }[]
   }
   const ORG = { _ref: 'org-acme' }
   const HIDDEN: Answer = {
     conferenceLifecycle: null,
     memberAuthority: { orgId: 'org-acme' },
   }
+  const heldBy = (conferenceId: string): Answer => ({
+    ...HIDDEN,
+    conferenceLifecycle: 'live',
+    siteDomainRecords: [{ conferenceId }],
+  })
   const edition = (id: string, ...domains: string[]) => ({
     _id: id,
     title: id,
@@ -257,7 +263,7 @@ describe('getConferencesForWeeklyUpdate — drafts (#2332)', () => {
   it('skips a draft, says so, and keeps the live edition', async () => {
     answers = {
       'acme-2027.konf.run': HIDDEN,
-      'acme-2026.konf.run': { ...HIDDEN, conferenceLifecycle: 'live' },
+      'acme-2026.konf.run': heldBy('c-live'),
     }
     expect(
       await selected(
@@ -299,11 +305,21 @@ describe('getConferencesForWeeklyUpdate — drafts (#2332)', () => {
   it('keeps an edition when one of its hosts answers a lifecycle', async () => {
     answers = {
       'acme.konf.run': HIDDEN,
-      'acme-2026.konf.run': { ...HIDDEN, conferenceLifecycle: 'live' },
+      'acme-2026.konf.run': heldBy('c-live'),
     }
     expect(
       await selected(edition('c-live', 'acme.konf.run', 'acme-2026.konf.run')),
     ).toEqual(['c-live'])
+  })
+
+  it('skips a draft that has the short address before the directory moved it (#2325)', async () => {
+    answers = {
+      'acme-2027.konf.run': HIDDEN,
+      'acme.konf.run': heldBy('c-previous'),
+    }
+    expect(
+      await selected(edition('c-draft', 'acme-2027.konf.run', 'acme.konf.run')),
+    ).toEqual([])
   })
 
   it('keeps and warns when only one of two hosts reads as hidden', async () => {
@@ -324,7 +340,8 @@ describe('getConferencesForWeeklyUpdate — drafts (#2332)', () => {
     expect(await selected(edition('c-live', 'acme.example.com'))).toEqual([
       'c-live',
     ])
-    expect(asked).toEqual([])
+    // Asked for proof that it is not a draft, never for proof that it is.
+    expect(asked).toEqual(['acme.example.com'])
     expect(warnSpy).toHaveBeenCalledWith(
       expect.stringMatching(/cannot tell whether .*c-live/),
     )

@@ -4,6 +4,7 @@
 // step is safe to repeat. The copied row holds Slack invite URLs: never log it, return it or
 // let it reach an error.
 import { and, eq, getTableColumns, sql } from 'drizzle-orm'
+import { createGraphQLError } from 'graphql-yoga'
 import { planAllows, requirePlan, sellsTickets } from '@runkonf/tenancy'
 import { mapBackfill, type SanityConference } from '../../scripts/backfill'
 import { validate } from '../subgraph'
@@ -25,8 +26,27 @@ async function stored(env: ScheduledEnv, orgId: string, conferenceId: string) {
   const row = await rawDb(env.DB).query.conferences.findFirst({
     where: rowOf(orgId, conferenceId),
   })
-  if (!row) throw new Error(`conference ${conferenceId} not found in this org`)
+  // Said to people as it is (#2325): trying again does not help.
+  if (!row)
+    throw createGraphQLError(
+      'this edition has no settings in the new database, so it cannot be published; ask a platform operator to add them, then try again',
+      {
+        extensions: {
+          code: 'BAD_USER_INPUT',
+          reason: 'EDITION_NOT_REGISTERED',
+        },
+      },
+    )
   return row
+}
+
+/** Whether the edition's row is published. */
+export async function isPublished(
+  env: ScheduledEnv,
+  orgId: string,
+  conferenceId: string,
+): Promise<boolean> {
+  return (await stored(env, orgId, conferenceId)).published
 }
 
 /** The Sanity document as the backfill maps it, minus the ids and `published`. */
@@ -119,13 +139,17 @@ export async function bindingMismatch(
   return differing(await fromSanity(env, orgId, conferenceId), row)
 }
 
-/** Refuses a plan that cannot publish what Sanity says the edition sells. */
+/**
+ * Refuses an edition without a row, and a plan that cannot publish what Sanity
+ * says the edition sells.
+ */
 export async function requirePublishPlan(
   env: ScheduledEnv,
   orgId: string,
   conferenceId: string,
   plan: unknown,
 ): Promise<void> {
+  await stored(env, orgId, conferenceId)
   if (
     !planAllows(plan, GATE) &&
     sellsTickets(await fromSanity(env, orgId, conferenceId))

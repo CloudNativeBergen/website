@@ -213,11 +213,17 @@ class Conferences extends ScopedRepository {
   /**
    * The workshop reminder's hourly lock (#2080). Only the site's server lane
    * (whose router has already admitted a workshop admin) or an operator; the
-   * generic patch never touches these columns. Checked before any query.
+   * generic patch never touches these columns. Never on a draft, whose
+   * reminder must not go out (#2325). Checked before any query.
    */
   private reminderWhere() {
     if (!can(principalOf(this.tenant), 'reminder_lock'))
       throw fail('the reminder lock is for the site lane only', 'FORBIDDEN')
+    if (this.tenant.scopes.includes(DRAFT_SCOPE))
+      throw createGraphQLError(
+        'this edition is a draft; take it live before sending reminders',
+        { extensions: { code: 'BAD_USER_INPUT', reason: 'EDITION_IS_DRAFT' } },
+      )
     const { org_id, conference_id } = this.columns
     if (!conference_id) throw fail('no conference in this request', 'NOT_FOUND')
     return and(

@@ -1298,6 +1298,36 @@ describe('settings phase 3 (#2080)', () => {
       ).toEqual({ a: at, n: 3 })
     })
 
+    it.each([
+      ['an operator', ['platform:operator']],
+      ['the site lane', ['site:server']],
+    ])(
+      'refuses %s on a draft, leaving the row as it is (#2325)',
+      async (_, scopes) => {
+        const on = (draft: string[]) => ({
+          ...tenant('org-a', 'conf-a'),
+          userId: 'op',
+          scopes: [...scopes, ...draft],
+        })
+        for (const [q, v] of [
+          [RESERVE, undefined],
+          [RELEASE, { t: 'x' }],
+          [RECORD, { at: '2026-05-03T10:00:00.000Z', n: 1 }],
+        ] as const) {
+          const { body } = await gql(on(['conference:draft']), q, v)
+          expect(body.errors?.[0].extensions).toMatchObject({
+            code: 'BAD_USER_INPUT',
+            reason: 'EDITION_IS_DRAFT',
+          })
+        }
+        expect(reserved()).toBeNull()
+        // The same caller on a live edition still gets the hour.
+        const { body } = await gql(on([]), RESERVE)
+        expect(body.data.reserveWorkshopReminder.token).toBeTruthy()
+        expect(reserved()).toBeTruthy()
+      },
+    )
+
     it('refuses every caller off the site lane, before touching the row', async () => {
       for (const as of [
         admin,
@@ -1850,13 +1880,23 @@ describe('Editions going live (#2308)', () => {
 
   it("refuses another org's edition before reading Sanity, the same as an unknown one", async () => {
     const before = row()
-    await expect(prepare('basic', 'draft', 'org-b')).rejects.toThrow(
-      `conference ${ID} not found in this org`,
-    )
-    await expect(publish('basic', 'org-b')).rejects.toThrow(
-      `conference ${ID} not found in this org`,
-    )
-    await expect(publish('free', 'org-b')).rejects.toThrow('not found')
+    const e = await rpc()
+    for (const attempt of [
+      () => prepare('basic', 'draft', 'org-b'),
+      () => publish('basic', 'org-b'),
+      () => publish('free', 'org-b'),
+      () => e.isPublished('org-b', ID),
+      () => e.requirePublishPlan('org-b', ID, 'basic'),
+      () => e.requirePublishPlan('org-b', ID, 'free'),
+      () => e.requirePublishPlan('org-a', 'conf-none', 'basic'),
+    ])
+      await expect(attempt()).rejects.toMatchObject({
+        message: expect.stringContaining('ask a platform operator'),
+        extensions: {
+          code: 'BAD_USER_INPUT',
+          reason: 'EDITION_NOT_REGISTERED',
+        },
+      })
     expect(sanityFetch).not.toHaveBeenCalled()
     expect(row()).toEqual(before)
   })
@@ -1972,7 +2012,10 @@ describe('Editions going live (#2308)', () => {
 
   it('setPublished publishes that row only, and a repeat keeps later edits', async () => {
     await prepare()
+    const isPublished = async () => (await rpc()).isPublished('org-a', ID)
+    expect(await isPublished()).toBe(false)
     await publish()
+    expect(await isPublished()).toBe(true)
     expect((await gql(tenant('org-a', ID))).body.data.conference).toMatchObject(
       { id: ID, title: 'A 2027 final' },
     )
@@ -2047,7 +2090,9 @@ describe('Editions going live (#2308)', () => {
     ])
     expect(row()).toEqual(before)
     sanityFetch.mockClear()
-    await expect(ask('org-b')).rejects.toThrow('not found in this org')
+    await expect(ask('org-b')).rejects.toMatchObject({
+      extensions: { reason: 'EDITION_NOT_REGISTERED' },
+    })
     expect(sanityFetch).not.toHaveBeenCalled()
   })
 

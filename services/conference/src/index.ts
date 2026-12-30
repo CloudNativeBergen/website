@@ -4,6 +4,7 @@ import { WorkerEntrypoint } from 'cloudflare:workers'
 import { createData, isTicketed } from './data'
 import {
   bindingMismatch,
+  isPublished,
   prepareEdition,
   requirePublishPlan,
   setPublished,
@@ -143,11 +144,17 @@ export class Editions extends WorkerEntrypoint<WorkerEnv> {
   }
 
   /**
-   * Reopening a cancelled or archived edition, before the directory changes:
-   * the plan check setPublished repeats, on what Sanity says.
+   * An edition that is not a draft going live, before the directory changes:
+   * it must have a row, and the plan check setPublished repeats, on what
+   * Sanity says.
    */
   requirePublishPlan(orgId: string, conferenceId: string, plan: unknown) {
     return requirePublishPlan(this.env, orgId, conferenceId, plan)
+  }
+
+  /** Whether the row is published; refuses an edition without one. */
+  isPublished(orgId: string, conferenceId: string) {
+    return isPublished(this.env, orgId, conferenceId)
   }
 
   /** Going live, last step: once the directory says `live`. */

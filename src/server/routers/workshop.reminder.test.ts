@@ -164,6 +164,18 @@ describe('workshop.admin.sendReminder', () => {
 
   it.each([
     [
+      'draft',
+      { kind: 'draft' },
+      'PRECONDITION_FAILED',
+      /is a draft, so nothing was sent\. Take it live/,
+    ],
+    [
+      'draft-unknown',
+      { kind: 'draft-unknown' },
+      'PRECONDITION_FAILED',
+      /could not check whether this edition is live, so nothing was sent/,
+    ],
+    [
       'portal-unavailable',
       { kind: 'portal-unavailable' },
       'PRECONDITION_FAILED',

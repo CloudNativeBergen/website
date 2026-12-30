@@ -241,6 +241,8 @@ export const INPUT_REASONS: ReadonlySet<string> = new Set([
   'API_READ_WITHOUT_D1_WRITE',
   'EDITION_CHANGED',
   'EDITION_IS_DRAFT',
+  'EDITION_NOT_PUBLISHED',
+  'EDITION_NOT_REGISTERED',
   'GO_LIVE_INCOMPLETE',
   'DRAFT_INCOMPLETE',
   // Organizer role switch (#2309, docs/AUTHORIZATION.md 5.1).

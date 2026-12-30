@@ -664,43 +664,80 @@ const MAX_WEEKLY_UPDATE_CONFERENCES = 50
  * null for a draft, as for a host it does not know. `memberAuthority` tells the
  * two apart: it names the organization of a registered host, hidden or not.
  *
- * Only platform hosts are asked. The platform registers them as verified, while
- * an unverified custom domain is hidden on a live edition too. One host that
- * answers a lifecycle is proof that the edition is not a draft. An edition of a
- * suspended organization is hidden the same way and reads as a draft.
+ * Only platform hosts can say `draft`. The platform registers them as verified,
+ * while an unverified custom domain is hidden on a live edition too. One host
+ * that answers a lifecycle is proof that the edition is not a draft; the custom
+ * domains are asked for that proof when the platform hosts leave it open. An
+ * edition of a suspended organization is hidden the same way and reads as a
+ * draft.
+ *
+ * While an edition goes live, Sanity can give it the organization's short
+ * address before the directory does. That host then answers for the previous
+ * edition, so an answer counts only if the directory's row does not name
+ * another one. Rows from before #2207 can be missing from that read: such an
+ * answer is `unproven`, and gives way to a host that says draft or fails.
  */
-async function readDraftState(
+export async function readDraftState(
   conference: Conference,
 ): Promise<'draft' | 'not-draft' | 'unknown'> {
   const orgId = conference.organization?._ref
-  const hosts = (conference.domains ?? [])
-    .map(normalizeDomain)
-    .filter((host) => isPlatformZoneHost(host))
-  if (!orgId || hosts.length === 0) return 'unknown'
+  if (!orgId) return 'unknown'
+  const hosts = (conference.domains ?? []).map(normalizeDomain)
+  const ask = async (list: string[]) =>
+    (
+      await Promise.all(
+        list.map((host) => readHostDraftState(host, orgId, conference._id)),
+      )
+    ).filter((state) => state !== 'other-edition')
 
-  const states = await Promise.all(
-    hosts.map(async (host) => {
-      try {
-        const data = await readKonfApi<{
-          conferenceLifecycle?: string | null
-          memberAuthority?: { orgId: string } | null
-        }>(host, '{ conferenceLifecycle memberAuthority { orgId } }')
-        if (data.conferenceLifecycle) return 'not-draft'
-        return data.conferenceLifecycle === null &&
-          data.memberAuthority?.orgId === orgId
-          ? 'draft'
-          : 'unknown'
-      } catch (error) {
-        console.warn(
-          `[weekly-update] lifecycle read failed for ${host}:`,
-          (error as Error).message,
-        )
-        return 'unknown'
-      }
-    }),
-  )
+  const states = await ask(hosts.filter((h) => isPlatformZoneHost(h)))
   if (states.includes('not-draft')) return 'not-draft'
-  return states.includes('unknown') ? 'unknown' : 'draft'
+  if (states.includes('draft'))
+    return states.every((state) => state === 'draft') ? 'draft' : 'unknown'
+  const open = states.includes('unknown')
+  if (states.length > 0 && !open) return 'not-draft'
+  const custom = await ask(
+    hosts.filter((h) => !isPlatformZoneHost(h) && !h.includes('*')),
+  )
+  return custom.includes('not-draft') || (!open && custom.includes('unproven'))
+    ? 'not-draft'
+    : 'unknown'
+}
+
+async function readHostDraftState(
+  host: string,
+  orgId: string,
+  conferenceId: string,
+): Promise<'draft' | 'not-draft' | 'unproven' | 'other-edition' | 'unknown'> {
+  try {
+    const data = await readKonfApi<{
+      conferenceLifecycle?: string | null
+      memberAuthority?: { orgId: string } | null
+    }>(host, '{ conferenceLifecycle memberAuthority { orgId } }')
+    if (data.conferenceLifecycle) {
+      // Its own read: the gateway refuses it on a hidden host.
+      const { siteDomainRecords } = await readKonfApi<{
+        siteDomainRecords: { conferenceId: string }[] | null
+      }>(
+        host,
+        'query($h: String) { siteDomainRecords(hostname: $h) { conferenceId } }',
+        { h: host },
+      )
+      const holder = siteDomainRecords?.[0]?.conferenceId
+      if (!holder) return 'unproven'
+      return holder === conferenceId ? 'not-draft' : 'other-edition'
+    }
+    return data.conferenceLifecycle === null &&
+      data.memberAuthority?.orgId === orgId
+      ? 'draft'
+      : 'unknown'
+  } catch (error) {
+    console.warn(
+      `[draft-state] lifecycle read failed for ${host}:`,
+      (error as Error).message,
+    )
+    return 'unknown'
+  }
 }
 
 /**

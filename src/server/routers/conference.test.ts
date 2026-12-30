@@ -1975,6 +1975,51 @@ describe('conference router — D1 write path (#1881)', () => {
     },
   )
 
+  const refuseLifecycle = (reason: string) =>
+    fetchMock.mockImplementation(async (url: URL | string, init) =>
+      String(url).includes('/api/auth/token')
+        ? ok({ token: 'user-jwt' })
+        : String(init?.body).includes('rolloutFlags')
+          ? ok({ data: { rolloutFlags: { d1Write: true } } })
+          : String(init?.body).includes('setConferenceLifecycle')
+            ? ok({
+                errors: [
+                  {
+                    message: 'refused',
+                    extensions: { code: 'BAD_USER_INPUT', reason },
+                  },
+                ],
+              })
+            : ok({ data: { updateConference: { id: CONFERENCE_ID } } }),
+    )
+
+  it('clearing the override on an unpublished live edition publishes it (#2325)', async () => {
+    refuseLifecycle('EDITION_NOT_PUBLISHED')
+    await makeCaller({ isOrganizer: true }).updateLifecycleStatus({
+      lifecycleStatus: null,
+    })
+    const [, [, init]] = apiCalls()
+    expect(JSON.parse(init.body).variables.input).toEqual({ published: true })
+    expect(commitMock).toHaveBeenCalled()
+  })
+
+  it.each([
+    ['EDITION_NOT_PUBLISHED', 'cancelled'],
+    ['EDITION_NOT_REGISTERED', null],
+  ] as const)(
+    'a %s refusal of %s stops the save (#2325)',
+    async (reason, lifecycleStatus) => {
+      refuseLifecycle(reason)
+      await expect(
+        makeCaller({ isOrganizer: true }).updateLifecycleStatus({
+          lifecycleStatus,
+        }),
+      ).rejects.toMatchObject({ code: 'INTERNAL_SERVER_ERROR' })
+      expect(apiCalls()).toHaveLength(1)
+      expect(commitMock).not.toHaveBeenCalled()
+    },
+  )
+
   it("expires every own host's cache after a lifecycle change (#2308)", async () => {
     uncachedFetchMock.mockResolvedValue(['cnb.konf.run', 'cnb-2026.konf.run'])
     await makeCaller({ isOrganizer: true }).updateLifecycleStatus({

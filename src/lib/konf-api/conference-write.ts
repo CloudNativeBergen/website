@@ -245,7 +245,15 @@ export async function writeMovedToD1(
         conferenceId,
         input.lifecycleStatus as LifecycleStatus | null,
         jwt,
-      )
+      ).catch((error) => {
+        // Clearing the override on a live edition that is not published yet:
+        // the write below publishes it.
+        const unpublished =
+          input.lifecycleStatus === null &&
+          error instanceof KonfApiError &&
+          error.reason === 'EDITION_NOT_PUBLISHED'
+        if (!unpublished) throw error
+      })
     await updateConferenceViaApi(host, conferenceId, moved, jwt)
   } catch (error) {
     // A plan refusal is final: surface it as the upgrade prompt, and never
