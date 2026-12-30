@@ -188,7 +188,7 @@ describe('syncMembers', () => {
       expect(q).not.toMatch(/\b(UPDATE|DELETE|REPLACE|UPSERT)\b/i)
     expect(seen.filter((q) => q.startsWith('INSERT INTO member '))).toEqual(
       Array(6).fill(
-        'INSERT INTO member (id, organizationId, userId, role) SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM member_source WHERE organizationId = ?2) ON CONFLICT DO NOTHING',
+        'INSERT INTO member (id, organizationId, userId, role) SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM member_source WHERE organizationId = ?2) AND EXISTS (SELECT 1 FROM user WHERE id = ?3) ON CONFLICT DO NOTHING',
       ),
     )
   })
@@ -395,6 +395,42 @@ describe('syncMembers drift mode (MEMBER_SOURCE_ORGS)', () => {
     const orgs = (await members(d1)).map((m) => m.organizationId)
     expect(orgs).not.toContain('org-b')
     expect(orgs).toContain('org-a')
+  })
+
+  it('a user deleted while a sync is running does not stop it (#2359)', async () => {
+    const { d1, env } = await freshDb()
+    conferences = [
+      { orgId: 'org-a', ids: ['sp-ok'] },
+      { orgId: 'org-b', ids: ['sp-ok', 'sp-owner'] },
+    ]
+    // The deletion lands after the run has read the users.
+    const DB = new Proxy(d1, {
+      get(target, property) {
+        if (property !== 'prepare') {
+          const v = Reflect.get(target, property)
+          return typeof v === 'function' ? v.bind(target) : v
+        }
+        return (sql: string) => {
+          const stmt = target.prepare(sql)
+          if (!sql.startsWith('SELECT id, email FROM user')) return stmt
+          return {
+            all: async () => {
+              const before = await stmt.all()
+              await target.prepare("DELETE FROM user WHERE id = 'u-ok'").run()
+              return before
+            },
+          }
+        }
+      },
+    })
+    await syncMembers({ ...env, DB })
+    expect(
+      (await members(d1)).map((m) => [m.organizationId, m.userId]).sort(),
+    ).toEqual([
+      ['org-a', 'u-owner'],
+      ['org-b', 'u-owner'],
+    ])
+    expect((await memberSyncStatus(d1))?.status).toBe('ok')
   })
 
   it("records granting orgs' access drift as preflight, the switch gate's evidence (#2101)", async () => {

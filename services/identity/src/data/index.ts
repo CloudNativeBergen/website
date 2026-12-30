@@ -1,5 +1,5 @@
 // Public data layer. Exports functions and the auth instance, never the raw handle.
-import { and, count, eq, gt, like, lt, sql, type AnyColumn } from 'drizzle-orm'
+import { and, count, eq, gt, lt, sql, type AnyColumn } from 'drizzle-orm'
 import { platformBatch, type Envelope } from '@runkonf/tenancy'
 import { rawDb } from './db'
 import {
@@ -173,15 +173,10 @@ export function createData(env: DataEnv) {
     },
     /** Stores a handoff record under a hashed key. */
     async putHandoff(key: string, value: string, expiresAt: Date) {
-      // Unredeemed handoffs would otherwise pile up.
+      // Unredeemed handoffs and abandoned sign-ins would otherwise pile up.
       await db
         .delete(verification)
-        .where(
-          and(
-            like(verification.identifier, 'handoff:%'),
-            lt(verification.expiresAt, new Date()),
-          ),
-        )
+        .where(lt(verification.expiresAt, new Date()))
       await db
         .insert(verification)
         .values({ id: crypto.randomUUID(), identifier: key, value, expiresAt })

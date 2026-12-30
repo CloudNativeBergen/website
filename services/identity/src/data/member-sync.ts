@@ -41,8 +41,9 @@ const SPEAKERS = `*[_type == "speaker" && _id in $ids && !(_id in path("drafts.*
 
 // The NOT EXISTS is in the write itself: an operator may switch the org after
 // this run read member_source, and a switched org must never be granted (#2101).
+// The user may be deleted meanwhile too; that must not stop the run (#2359).
 const INSERT =
-  'INSERT INTO member (id, organizationId, userId, role) SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM member_source WHERE organizationId = ?2) ON CONFLICT DO NOTHING'
+  'INSERT INTO member (id, organizationId, userId, role) SELECT ?1, ?2, ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM member_source WHERE organizationId = ?2) AND EXISTS (SELECT 1 FROM user WHERE id = ?3) ON CONFLICT DO NOTHING'
 
 const log = (level: 'log' | 'warn' | 'error', event: string, f = {}) =>
   console[level](JSON.stringify({ event, ...f }))

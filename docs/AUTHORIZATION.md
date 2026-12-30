@@ -344,6 +344,7 @@ before acceptance; "Site" = `site:server` with no user token.
 | api_client.revoke                     | Y   | Y   | N   | N   | N   | N                   | N   | N   | N   | N   | N    |
 | pat.manage_own (self-service)         | N   | Y   | Y   | Y   | N   | N                   | N   | N   | N   | N   | N    |
 | user.revoke_all                       | Y   | N   | N   | N   | N   | N                   | N   | N   | N   | N   | N    |
+| user.delete                           | Y   | N   | N   | N   | N   | N                   | N   | N   | N   | N   | N    |
 | billing.read (#2129)                  | Y   | Y   | Y   | N   | N   | N                   | N   | N   | N   | N   | N    |
 | billing.manage (checkout, portal)     | N   | Y   | N   | N   | N   | N                   | N   | N   | N   | N   | N    |
 | signup.create_org (user lane)         | Y   | N   | N   | N   | N   | N                   | N   | N   | N   | N   | N    |

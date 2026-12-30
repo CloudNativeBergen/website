@@ -74,6 +74,12 @@ describe('can(): the table generated from the matrix', () => {
     expect(can(new Set<Column>([col]), action)).toBe(allowed)
   })
 
+  it('lets only a platform operator delete a login', () => {
+    expect(
+      COLUMNS.filter((col) => can(new Set<Column>([col]), 'user.delete')),
+    ).toEqual(['Op'])
+  })
+
   it('denies everything to an empty principal and to an unknown action', () => {
     for (const a of ACTIONS) expect(can(new Set(), a)).toBe(false)
     expect(can(new Set(COLUMNS), 'org.delete' as Action)).toBe(false)

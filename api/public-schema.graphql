@@ -287,6 +287,11 @@ type Mutation {
   inviteMember(email: String!, role: MemberRole!): MemberInvitation
   operatorCancelInvitation(invitationId: ID!, orgId: ID!): Boolean
   operatorChangeMemberRole(orgId: ID!, role: MemberRole!, userId: ID!): Boolean
+
+  """
+  Deletes a login for good: the user, sessions, provider accounts, memberships, push subscriptions and speaker profile, and invitations sent to its verified email. Pending invitations the user sent stay valid. The user id and the email must name the same login. Refused for the caller's own login, a platform operator and an organization's only owner. Audited. Platform operators only. Returns the deleted user id.
+  """
+  operatorDeleteLogin(email: String!, userId: ID!): ID
   operatorInviteMember(email: String!, orgId: ID!, role: MemberRole!): MemberInvitation
   operatorRemoveMember(orgId: ID!, userId: ID!): Boolean
   removeMember(userId: ID!): Boolean
@@ -623,6 +628,11 @@ type Query {
   The session user's speaker profile; null until first update, and null without a session user.
   """
   myProfile: SpeakerProfile
+
+  """
+  The logins with this email (any case) or this user id; give exactly one. Empty when there is none. Platform operators only.
+  """
+  operatorFindLogin(email: String, userId: ID): [OperatorLogin!]
 
   """
   Network and public speaker profiles, for organizers only; null for anyone else. Never private profiles, user ids or emails.
@@ -963,6 +973,33 @@ type MemberSyncStatus {
   granted: Int
   ranAt: String!
   status: String!
+}
+
+type OperatorLogin {
+  createdAt: String
+  email: String
+  emailVerified: Boolean
+  name: String
+
+  """When the newest stored session was created; null without a session."""
+  newestSessionAt: String
+  organizations: [OperatorLoginOrganization!]
+  platformOperator: Boolean
+
+  """Linked sign-in provider names, sorted."""
+  providers: [String!]
+  userId: ID
+}
+
+type OperatorLoginOrganization {
+  id: ID
+  name: String
+
+  """
+  The organization has no other owner. Another owner is needed before the login can be deleted.
+  """
+  onlyOwner: Boolean
+  role: String
 }
 
 type Organization {

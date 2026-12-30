@@ -176,6 +176,7 @@ describe('gateway', () => {
       'openBillingPortal',
       'operatorCancelInvitation',
       'operatorChangeMemberRole',
+      'operatorDeleteLogin',
       'operatorInviteMember',
       'operatorRemoveMember',
       'provisionConference',

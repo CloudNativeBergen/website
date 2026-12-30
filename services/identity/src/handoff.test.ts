@@ -364,6 +364,19 @@ describe('handoff exchange', () => {
     env.HANDOFF_SITE_LIMIT = allow()
   })
 
+  it('purges every expired verification row on the next put, and no live one', async () => {
+    await env.DB.prepare(
+      "INSERT INTO verification (id, identifier, value, expiresAt) VALUES ('v-old', 'auth-state:old', '{}', ?1), ('v-live', 'auth-state:live', '{}', ?2)",
+    )
+      .bind(Date.now() - 1000, Date.now() + 600_000)
+      .run()
+    await tokenFor('any@x.test')
+    const { results } = await env.DB.prepare(
+      "SELECT id FROM verification WHERE id LIKE 'v-%'",
+    ).all()
+    expect(results).toEqual([{ id: 'v-live' }])
+  })
+
   it('purges expired handoff rows on the next put', async () => {
     await tokenFor('stale@x.test')
     vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3_600_000)
