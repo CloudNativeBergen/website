@@ -380,6 +380,9 @@ describe('the site call after commit (#2302)', () => {
         .sub,
     }))
   beforeEach(async () => {
+    // A withdrawal in an earlier test may still be on its way to the site.
+    await settled()
+    cf.pending.length = 0
     site.mockReset().mockResolvedValue(new Response())
     vi.stubGlobal('fetch', site)
     const { privateKey } = await generateKeyPair('EdDSA', { extractable: true })
@@ -433,12 +436,17 @@ describe('the site call after commit (#2302)', () => {
 
   it('the mutation answers the same when the site hangs, fails or is not configured', async () => {
     dataset.push(talk('t_conf', 'conf_a', 'confirmed', ['sp_me']))
-    site.mockImplementationOnce(() => new Promise(() => {}))
+    let release = (_: Response) => {}
+    site.mockImplementationOnce(() => new Promise((r) => (release = r)))
     const hangs = await edit('t_conf')
+    await vi.waitFor(() => expect(site).toHaveBeenCalledTimes(1))
     site.mockResolvedValue(new Response(null, { status: 500 }))
     const fails = await gql(WITHDRAW, as('u_me'), { id: 't_conf' })
+    await vi.waitFor(() => expect(site).toHaveBeenCalledTimes(3))
     env.SITE_EFFECTS_SIGNING_KEY = undefined
     const unset = await gql(WITHDRAW, as('u_me'), { id: 't_acc' })
+    release(new Response())
+    await settled()
     expect(hangs.errors ?? fails.errors ?? unset.errors).toBeUndefined()
     expect(hangs.data.updateMyProposal.title).toBe('Better title')
     expect(fails.data.withdrawMyProposal.status).toBe('withdrawn')
