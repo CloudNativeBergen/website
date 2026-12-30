@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SanityClient } from '@sanity/client'
 
 const h = vi.hoisted(() => ({
@@ -94,7 +94,10 @@ function transaction() {
               statusCode: takenIdStatus,
             })
           }
-          pending.set(mutation.create._id, mutation.create)
+          pending.set(mutation.create._id, {
+            _createdAt: new Date().toISOString(),
+            ...mutation.create,
+          })
           stagedCreates += 1
           if (failAfterCreate) {
             failAfterCreate = false
@@ -334,6 +337,14 @@ describe('addMessage with a fixed id posts once', () => {
     category: 'proposal_status' as const,
     messageId,
   }
+  const MINUTE = 60_000
+  const storedAt = (_createdAt?: string) =>
+    documents.set(messageId, {
+      _id: messageId,
+      _type: 'message',
+      body: 'Withdrawn: earlier',
+      ...(_createdAt !== undefined && { _createdAt }),
+    })
   const conversation = (_rev: string, openedAt?: string): Document => ({
     _id: 'conversation-1',
     _type: 'conversation',
@@ -403,22 +414,60 @@ describe('addMessage with a fixed id posts once', () => {
       }),
     }))
     // After a 5xx or a lost answer the stored message may be this call's own.
-    if (statusCode !== 409) documents.set(messageId, { _id: messageId })
+    if (statusCode !== 409) storedAt(new Date().toISOString())
 
     await expect(addMessage(withdrawal)).rejects.toBe(failure)
   })
 
-  it('does not take a failed check for an existing message', async () => {
+  describe('when a message is stored under the id', () => {
+    const now = new Date('2026-12-30T12:00:00.000Z')
+    const ago = (ms: number) => new Date(now.getTime() - ms).toISOString()
+    beforeEach(() => {
+      vi.useFakeTimers({ now, toFake: ['Date'] })
+      documents.set('conversation-1', conversation('initial', 'earlier'))
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it('refuses a repeat up to just under 10 minutes later', async () => {
+      storedAt(ago(10 * MINUTE - 1))
+      await expect(addMessage(withdrawal)).rejects.toBeInstanceOf(
+        MessageExistsError,
+      )
+      expect(messages()).toHaveLength(1)
+    })
+
+    it.each([
+      ['exactly 10 minutes old', ago(10 * MINUTE)],
+      ['a month old', ago(30 * 24 * 60 * MINUTE)],
+      ['without a creation time', undefined],
+      ['with an unreadable creation time', 'not a date'],
+    ])('posts a new message next to one %s', async (_name, createdAt) => {
+      storedAt(createdAt)
+
+      const posted = await addMessage(withdrawal)
+
+      expect(posted._id).not.toBe(messageId)
+      expect(messages()).toMatchObject([
+        { _id: messageId, body: 'Withdrawn: earlier' },
+        { _id: posted._id, body: 'Withdrawn: Ill' },
+      ])
+    })
+  })
+
+  it('posts a new message when the check fails', async () => {
     documents.set('conversation-1', conversation('initial', 'earlier'))
-    documents.set(messageId, { _id: messageId })
+    storedAt(new Date().toISOString())
     vi.spyOn(console, 'error').mockImplementation(() => {})
     h.getDocument.mockImplementation(async (id: string) => {
       if (id === messageId) throw new Error('down')
       return documents.get(id)
     })
 
-    await expect(addMessage(withdrawal)).rejects.toThrow(
-      'Document already exists',
-    )
+    const posted = await addMessage(withdrawal)
+
+    expect(posted._id).not.toBe(messageId)
+    expect(messages()).toHaveLength(2)
   })
 })

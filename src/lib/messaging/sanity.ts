@@ -1660,19 +1660,30 @@ export async function createGeneralConversation({
   return id
 }
 
+/** Overlapping requests and retries land within minutes; anything later is a new event. */
+const REPEAT_WINDOW_MS = 10 * 60 * 1000
+
 /**
- * Whether `messageId` is stored. Reads the document endpoint, which does not
- * wait for the query index, so it sees a message another request just wrote.
- * A failed read is `false`: only a message that was seen counts as posted.
+ * What a fixed message id holds: nothing (`free`), a message posted within
+ * {@link REPEAT_WINDOW_MS} (`repeat`), or an older one (`spent`). Reads the
+ * document endpoint, which does not wait for the query index, so it sees a
+ * message another request just wrote. A failed read or an unreadable
+ * `_createdAt` is `spent`: telling people twice beats not telling them.
  */
-async function messageExists(messageId: string): Promise<boolean> {
+async function fixedIdState(
+  messageId: string,
+): Promise<'free' | 'repeat' | 'spent'> {
   try {
     const doc = await clientReadUncached.getDocument(messageId)
     // getDocument('a,b') reads a list; validate the returned identity too.
-    return doc?._id === messageId
+    if (doc?._id !== messageId) return 'free'
+    // An unreadable date gives NaN, which is never below the limit.
+    return Date.now() - Date.parse(doc._createdAt) < REPEAT_WINDOW_MS
+      ? 'repeat'
+      : 'spent'
   } catch (error) {
     console.error(`Could not check for message ${messageId}:`, error)
-    return false
+    return 'spent'
   }
 }
 
@@ -1688,9 +1699,11 @@ async function messageExists(messageId: string): Promise<boolean> {
  * replies never pass it (an organizer answering a resolved thread keeps it
  * resolved).
  *
- * POST ONCE: pass `messageId` for a message that may only be posted once. When
- * it is already stored nothing is written, the conversation included, and this
- * throws {@link MessageExistsError}.
+ * POST ONCE: pass `messageId` for an event that several requests may report.
+ * When that message was stored less than {@link REPEAT_WINDOW_MS} ago nothing is
+ * written, the conversation included, and this throws
+ * {@link MessageExistsError}. An older one belongs to an earlier event, so the
+ * new message is posted under a random id.
  */
 export async function addMessage({
   messageId: fixedId,
@@ -1707,7 +1720,7 @@ export async function addMessage({
   | { origin?: 'person'; category?: never }
   | { origin: 'system'; category: Category }
 ) & {
-  /** A fixed id, for a message that may only be posted once. */
+  /** A fixed id, for an event that several requests may report. */
   messageId?: string
   conversationId: string
   /**
@@ -1741,7 +1754,7 @@ export async function addMessage({
   }
 }): Promise<Message> {
   const now = new Date().toISOString()
-  const messageId = fixedId ?? `message.${nanoid()}`
+  let messageId = fixedId ?? `message.${nanoid()}`
 
   // DENORMALIZED tenant key (CaaS T1-1): a message has no conference key of its
   // own, so copy the organization down from the parent conversation's conference
@@ -1833,13 +1846,13 @@ export async function addMessage({
       // Sanity documents that `create` fails on a taken id, but not the status,
       // and a revision conflict is a 409 too: ask whether the message is there.
       // Not after a 5xx or a lost answer, where it may be this call's own.
-      if (
-        fixedId &&
-        statusCode >= 400 &&
-        statusCode < 500 &&
-        (await messageExists(messageId))
-      ) {
-        throw new MessageExistsError(messageId)
+      if (messageId === fixedId && statusCode >= 400 && statusCode < 500) {
+        const state = await fixedIdState(messageId)
+        if (state === 'repeat') throw new MessageExistsError(messageId)
+        if (state === 'spent') {
+          messageId = `message.${nanoid()}`
+          continue
+        }
       }
       if (first && statusCode === 409) {
         const latest = await readConversationOpening(conversationId)

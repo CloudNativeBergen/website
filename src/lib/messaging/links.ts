@@ -24,12 +24,12 @@ export function proposalConversationId(proposalId: string): string {
   return `conversation.proposal.${proposalId}`
 }
 
-/** Deterministic id for the one thread message a talk's withdrawal posts. */
+/** Deterministic id for the thread message a talk's withdrawal posts. */
 export function withdrawnMessageId(proposalId: string): string {
   return `message.withdrawn.${proposalId}`
 }
 
-/** `addMessage` was given a fixed id, and that message is already stored. */
+/** `addMessage` was given a fixed id, and that message was posted just before. */
 export class MessageExistsError extends Error {
   constructor(readonly messageId: string) {
     super(`Message ${messageId} already exists`)

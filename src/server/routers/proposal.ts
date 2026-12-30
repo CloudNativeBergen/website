@@ -2011,7 +2011,7 @@ export const proposalRouter = router({
         // Set only when the message fanned out, so it can stand in for the
         // organizer status alert.
         let postedToThread = false
-        // Another request already posted this talk's withdrawal.
+        // Another request posted this talk's withdrawal just before.
         let alreadyWithdrawn = false
         // A cancel/withdraw message belongs in the talk's own conference
         // thread; the owner arm admits a proposal of another conference.

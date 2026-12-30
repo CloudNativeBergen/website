@@ -946,6 +946,67 @@ describe('proposal router', () => {
         )
       })
 
+      // The real addMessage, on a store that holds an earlier withdrawal.
+      it.each([
+        ['a month', true, 30 * 24 * 60 * 60_000],
+        ['a minute', false, 60_000],
+      ])(
+        'a forced withdrawal %s after the last one tells people: %s',
+        async (_name, tells, age) => {
+          vi.spyOn(console, 'warn').mockImplementation(() => {})
+          vi.mocked(eventBus.publish).mockResolvedValue(undefined)
+          vi.mocked(handleAudienceUpdate).mockResolvedValue(undefined)
+          const fixedId = 'message.withdrawn.proposal-1'
+          const stored = new Map<string, unknown>([
+            [
+              fixedId,
+              {
+                _id: fixedId,
+                _createdAt: new Date(Date.now() - age).toISOString(),
+              },
+            ],
+          ])
+          const { clientWrite, clientReadUncached } =
+            (await import('@/lib/sanity/client')) as any
+          clientReadUncached.getDocument = vi.fn(async (id: string) =>
+            stored.get(id),
+          )
+          clientWrite.transaction = () => {
+            let doc: { _id: string }
+            const transaction = {
+              create: (created: { _id: string }) => {
+                doc = created
+                return transaction
+              },
+              patch: () => transaction,
+              commit: async () => {
+                if (stored.has(doc._id))
+                  throw Object.assign(new Error('taken'), { statusCode: 409 })
+                stored.set(doc._id, doc)
+              },
+            }
+            return transaction
+          }
+          const real = await vi.importActual<
+            typeof import('@/lib/messaging/sanity')
+          >('@/lib/messaging/sanity')
+          vi.mocked(addMessage).mockImplementation(real.addMessage)
+
+          await createAdminCaller().proposal.action({
+            id: 'proposal-1',
+            action: Action.withdraw,
+            reason: 'Ill',
+            notify: true,
+            forceEmail: true,
+          })
+
+          expect(stored.size).toBe(tells ? 2 : 1)
+          expect(eventBus.publish).toHaveBeenCalledTimes(tells ? 1 : 0)
+          // `shouldNotify` is what sends the forced email.
+          if (tells) expect(published().metadata.shouldNotify).toBe(true)
+        },
+      )
+
       it('keeps the organizer alerts when an organizer withdraws their own talk', async () => {
         vi.mocked(getProposalSanity).mockResolvedValue({
           proposal: {
