@@ -58,6 +58,7 @@ import {
 import { deliverPromotionEmails } from '@/lib/workshop/promoted'
 import { moveSignups, readMove } from '@/lib/workshop/move'
 import { SEATS_BUSY } from '@/lib/workshop/seats-busy'
+import { toPublicWorkshop } from '@/lib/workshop/public'
 import { getWorkshops } from '@/lib/proposal/server'
 import {
   sendBasicWorkshopConfirmation,
@@ -98,7 +99,11 @@ import {
   previewEarlyAccessBulkEmail,
 } from './sponsorEarlyAccess'
 import { decideWorkshopPortalAccess } from '@/lib/workshop/access'
-import { type FullSeats, WorkshopSignupStatus } from '@/lib/workshop/types'
+import {
+  type FullSeats,
+  type ProposalWithWorkshopData,
+  WorkshopSignupStatus,
+} from '@/lib/workshop/types'
 import {
   sponsorStartTimeProblem,
   type WorkshopRegistrationTimes,
@@ -383,7 +388,7 @@ export const workshopRouter = router({
 
       return {
         success: true,
-        data: workshops,
+        data: (workshops as ProposalWithWorkshopData[]).map(toPublicWorkshop),
         count: workshops.length,
       }
     } catch (error) {

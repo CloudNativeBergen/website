@@ -1,4 +1,4 @@
-import type { ProposalWithWorkshopData } from './types'
+import type { PublicWorkshop } from './public'
 import type { Format } from '@/lib/proposal/types'
 
 export function getWorkshopDuration(format: Format): string {
@@ -30,7 +30,7 @@ export function getOperatingSystemLabel(os: string): string {
 // Schedule times are already 24-hour "HH:MM", the house style.
 export const formatTime = (time: string): string => time.substring(0, 5)
 
-export function getWorkshopDateTime(workshop: ProposalWithWorkshopData) {
+export function getWorkshopDateTime(workshop: PublicWorkshop) {
   return {
     date: workshop.date || workshop.scheduleInfo?.date,
     startTime: workshop.startTime || workshop.scheduleInfo?.timeSlot?.startTime,
@@ -59,12 +59,12 @@ export function checkTimeOverlap(
 
 export interface TimeConflictResult {
   hasConflict: boolean
-  conflictingWorkshop: ProposalWithWorkshopData | null
+  conflictingWorkshop: PublicWorkshop | null
 }
 
 export function checkWorkshopTimeConflict(
-  workshop: ProposalWithWorkshopData,
-  userWorkshops: ProposalWithWorkshopData[],
+  workshop: PublicWorkshop,
+  userWorkshops: PublicWorkshop[],
 ): TimeConflictResult {
   const {
     date: workshopDate,

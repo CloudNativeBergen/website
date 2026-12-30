@@ -8,8 +8,8 @@ import { Button } from '@/components/Button'
 import { speakerImageUrl } from '@/lib/sanity/client'
 import { ModalShell } from '@/components/ModalShell'
 import { TAP_GUARD_MS, useOpenedLongEnough } from '@/hooks/useOpenedLongEnough'
+import type { PublicWorkshop } from '@/lib/workshop/public'
 import type {
-  ProposalWithWorkshopData,
   WorkshopSignupExisting,
   ExperienceLevel,
   OperatingSystem,
@@ -38,7 +38,7 @@ import { CheckCircleIcon as CheckCircleIconSolid } from '@heroicons/react/24/sol
 import { speakerPath } from '@/lib/speaker/path'
 
 interface WorkshopCardProps {
-  workshop: ProposalWithWorkshopData
+  workshop: PublicWorkshop
   userSignups: WorkshopSignupExisting[]
   onSignup: (
     workshopId: string,

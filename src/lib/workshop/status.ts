@@ -10,7 +10,8 @@
  * - WorkshopList (public): hasConfirmedSignup
  */
 
-import type { ProposalWithWorkshopData, WorkshopSignupExisting } from './types'
+import type { PublicWorkshop } from './public'
+import type { WorkshopSignupExisting } from './types'
 import { WorkshopSignupStatus as SignupStatus } from './types'
 
 /**
@@ -62,7 +63,7 @@ export function getUserWorkshopSignup(
  * Determine if workshop should show as full to users
  * (considers both capacity and waitlist)
  */
-export function shouldShowAsFull(workshop: ProposalWithWorkshopData): boolean {
+export function shouldShowAsFull(workshop: PublicWorkshop): boolean {
   return workshop.available <= 0
 }
 
@@ -70,7 +71,7 @@ export function shouldShowAsFull(workshop: ProposalWithWorkshopData): boolean {
  * Get appropriate button text based on workshop state
  */
 export function getSignupButtonText(
-  workshop: ProposalWithWorkshopData,
+  workshop: PublicWorkshop,
   isSignedUp: boolean,
   isOnWaitlist: boolean,
   hasTimeConflict: boolean,
