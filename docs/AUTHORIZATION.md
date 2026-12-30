@@ -321,7 +321,7 @@ before acceptance; "Site" = `site:server` with no user token.
 | domain.mirror (#2207 phase 5)         | Y   | N   | N   | N   | N   | N                   | N   | N   | N   | N   | Y    |
 | domain.read_all (#2207 phase 6)       | N   | N   | N   | N   | N   | N                   | N   | N   | N   | N   | Y    |
 | conference.manage_roles               | Y   | Y   | Y   | N   | Y   | N                   | N   | N   | N   | N   | N    |
-| proposal.submit (CFP open)            | Y   | Y   | Y   | Y   | Y   | Y                   | Y   | Y   | Y   | Y   | N    |
+| proposal.submit (CFP open, #2302)     | Y   | Y   | Y   | Y   | Y   | Y                   | Y   | Y   | Y   | Y   | N    |
 | proposal.read                         | Y   | Y   | Y   | N   | Y   | Y (asg if assigned) | N   | own | own | N   | N    |
 | proposal.edit                         | N   | Y   | Y   | N   | Y   | N                   | N   | own | N   | N   | N    |
 | proposal.read_reviews                 | Y   | Y   | Y   | N   | Y   | after own           | N   | N   | N   | N   | N    |
@@ -356,6 +356,18 @@ Billing and sign-up (`billing.*`, `signup.*`): see `docs/BILLING.md`. `signup.cr
 is the user lane: any signed-in user on a session with no tenant (a UserContext, which
 holds no column, or an operator's PlatformContext) with a valid invite code. No org role
 is involved, so the resolver checks the envelope type, not `can()`.
+
+Own proposals (`proposal.submit`, #2302): the cfp mutations `submitProposal`,
+`createMyProposalDraft`, `submitMyProposalDraft`, `updateMyProposal` and
+`withdrawMyProposal` act on the signed-in user's linked speaker and the envelope's own
+conference. Another speaker's proposal answers NOT_FOUND. An unpublished conference
+refuses all five. A draft can be created while the CFP is closed and is submitted while
+it is open, or later with a late submission link from an organizer. The link lifts the
+dates only: formats, required fields, terms and the limit of three active proposals
+still apply. It names one conference, an expiry and optionally one email address, which
+must be the speaker's own or a verified address of the login. `submitMyProposalDraft`
+and `createMyProposalDraft` name a refusal a client can act on in `extensions.reason`
+(`INPUT_REASONS` in `api/src/gateway.ts`).
 
 Domains (`domain.manage`, #2207): the tenant-directory `domains` query and the
 `claimDomain`, `recheckDomain` and `removeDomain` mutations, on the tenant lane for the

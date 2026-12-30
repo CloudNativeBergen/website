@@ -25,6 +25,7 @@ import {
   toBlocks,
   toText,
 } from './rich-text'
+import { lateLinkAllows } from './late-link'
 import { OPTIONS, type Tenant } from './source'
 
 /** konf-identity `SpeakerLink`: safe match keys and the profile. */
@@ -160,7 +161,20 @@ export interface ProposalFields {
   prerequisites?: string | null
   capacity?: number | null
   tos?: boolean | null
+  /** Stored by the two creates only: `toDoc` ignores it. */
+  utm?: Partial<Record<(typeof UTM_TAGS)[number], string | null>> | null
 }
+/** First-touch marketing tags, as the site's ProposalUtmSchema. */
+const UTM_TAGS = ['source', 'medium', 'campaign', 'content'] as const
+const MAX_UTM_TAG = 200
+
+/** What a client of the draft mutations can branch on (gateway INPUT_REASONS). */
+export type Reason =
+  | 'CFP_CLOSED'
+  | 'LATE_LINK_INVALID'
+  | 'LIMIT_REACHED'
+  | 'FORMATS_NOT_ANNOUNCED'
+  | 'PROPOSAL_CHANGED'
 
 export class ProposalError extends Error {
   constructor(
@@ -171,12 +185,16 @@ export class ProposalError extends Error {
       | 'CONFLICT'
       | 'SERVICE_UNAVAILABLE',
     message: string,
+    readonly reason?: Reason,
   ) {
     super(message)
   }
 }
 const no = (code: ProposalError['code'], m: string): never => {
   throw new ProposalError(code, m)
+}
+const refuse = (reason: Reason, m: string): never => {
+  throw new ProposalError('BAD_USER_INPUT', m, reason)
 }
 export const NOT_FOUND = 'Proposal not found'
 
@@ -185,7 +203,7 @@ export const NOT_FOUND = 'Proposal not found'
 // groq-global: a speaker document is not tenant-scoped; the match keys come
 // from identity for the envelope's own user, never from the caller.
 export const SPEAKERS_BY_KEYS = `*[_type == "speaker" && !(_id in path("drafts.**")) && !defined(erasedAt) && (count(providers[@ in $providers]) > 0 || count(knownEmails[lower(@) in $emails]) > 0)]{
-      _id, providers, knownEmails, "granted": ticketEmailGrants[].email
+      _id, email, providers, knownEmails, "granted": ticketEmailGrants[].email
     }`
 
 type Row = Record<string, unknown>
@@ -249,6 +267,8 @@ const ACTIVE = (s: Status) =>
 const ACCEPTED: Status[] = ['accepted', 'confirmed']
 const AFTER_ACCEPTANCE = new Set(['title', 'abstract', 'description'])
 const MAX_PROPOSALS = 3
+const LIMIT = 'You have reached the maximum of 3 proposals per conference'
+const CHANGED = 'The proposal changed; reload and retry'
 const MAX_SPEAKER_CAPACITY = 200
 const MAX_CAPACITY = 500
 
@@ -486,12 +506,13 @@ const FIELDS = `_id, _rev, _createdAt, _updatedAt, status, title, description, f
       ${INVITATIONS},
       ${SCHEDULE_INFO}`
 // Every root filter carries the tenant AND the speaker predicate literally.
-export const MINE = `*[_type == "talk" && conference._ref == $conferenceId && conference->organization._ref == $orgId && $speakerId in speakers[]._ref] | order(_updatedAt desc){
+// Studio's own copies of a talk are never a proposal.
+export const MINE = `*[_type == "talk" && !(_id in path("drafts.**")) && !(_id in path("versions.**")) && conference._ref == $conferenceId && conference->organization._ref == $orgId && $speakerId in speakers[]._ref] | order(_updatedAt desc){
       ${FIELDS}
     }`
 // The seats a capacity change may not go below (the site's changeCapacity).
 export const SEATS_TAKEN = `count(*[_type == "workshopSignup" && workshop._ref == $id && conference._ref == $conferenceId && status == "confirmed" && !(_id in path("drafts.**"))])`
-export const ONE = `*[_type == "talk" && _id == $id && conference._ref == $conferenceId && conference->organization._ref == $orgId && $speakerId in speakers[]._ref][0]{
+export const ONE = `*[_type == "talk" && _id == $id && !(_id in path("drafts.**")) && !(_id in path("versions.**")) && conference._ref == $conferenceId && conference->organization._ref == $orgId && $speakerId in speakers[]._ref][0]{
       ${FIELDS}
     }`
 export const CONFERENCE_CFP = `*[_type == "conference" && _id == $conferenceId && organization._ref == $orgId][0]{
@@ -503,6 +524,8 @@ const ref = (id: string) => ({ _type: 'reference', _ref: id, _key: key() })
 const s = (v: unknown) => (typeof v === 'string' && v.trim()) || null
 interface Stored extends MyProposal {
   rev: string
+  /** The stored status is `draft` or missing; `status` also shows an unknown one as draft. */
+  isDraft: boolean
 }
 const rows = (v: unknown) =>
   (Array.isArray(v) ? (v as Row[]) : []).filter(isObj)
@@ -543,6 +566,7 @@ const toProposal = (r: Row, speakerId: string, now: Date): Stored => {
   return {
     id: r._id as string,
     rev: r._rev as string,
+    isDraft: r.status == null || r.status === 'draft',
     status: (STATUS as readonly string[]).includes(r.status as string)
       ? (r.status as Status)
       : 'draft',
@@ -599,8 +623,9 @@ const toProposal = (r: Row, speakerId: string, now: Date): Stored => {
   }
 }
 const strip = (p: Stored): MyProposal => {
-  const { rev, ...rest } = p
+  const { rev, isDraft, ...rest } = p
   void rev
+  void isDraft
   return rest
 }
 
@@ -628,6 +653,15 @@ function toDoc(p: ProposalFields) {
   return doc
 }
 
+/** A tag the site would drop is dropped here too: never an error. */
+function utmDoc(utm: ProposalFields['utm']): Row {
+  const tags = UTM_TAGS.flatMap((k) => {
+    const v = utm?.[k]?.trim()
+    return v && v.length <= MAX_UTM_TAG ? [[k, v]] : []
+  })
+  return tags.length ? { utm: Object.fromEntries(tags) } : {}
+}
+
 export interface Who extends Tenant {
   speakerId: string
 }
@@ -641,11 +675,59 @@ export class MyProposals {
     private readonly writable = true,
     /** konf-notifications, after commit (epic #2215). Never throws (index.ts `notify`). */
     private readonly notify: (e: NotificationEvent) => void = () => {},
+    /** LATE_SUBMISSION_KEY; without it no late link is accepted. */
+    private readonly lateKey?: string,
   ) {}
 
   private assertWritable() {
     if (!this.writable)
       no('SERVICE_UNAVAILABLE', 'Proposal changes are not enabled yet')
+  }
+
+  /**
+   * First in every write: the CFP window, refusing an edition that is not
+   * published (null). A published edition with a closed CFP has a window.
+   */
+  private async published(): Promise<CfpWindow> {
+    return (
+      (await this.window()) ??
+      no('FORBIDDEN', 'This conference is not published')
+    )
+  }
+
+  private conference(w: Who) {
+    return this.sanity.fetch<Row | null>(CONFERENCE_CFP, { ...w })
+  }
+
+  private async atLimit(w: Who) {
+    const mine = await this.list(w)
+    return mine.filter((p) => ACTIVE(p.status)).length >= MAX_PROPOSALS
+  }
+
+  /** ifRevisionId: a change between the rule check and the write fails. */
+  private save(id: string, rev: string, doc: Row, changed: () => never) {
+    return this.sanity
+      .patch(id)
+      .set(doc)
+      .ifRevisionId(rev)
+      .commit()
+      .catch((e: unknown) => {
+        if ((e as { statusCode?: number } | null)?.statusCode === 409) changed()
+        throw e
+      })
+  }
+
+  private async checkSeats(w: Who, cur: Stored, capacity?: number | null) {
+    if (capacity == null || capacity === cur.capacity) return
+    const taken = await this.sanity.fetch<number>(SEATS_TAKEN, {
+      ...w,
+      id: cur.id,
+    })
+    if (capacity < taken)
+      no(
+        'CONFLICT',
+        `Cannot reduce capacity below current signup count (${taken})`,
+      )
   }
 
   private async load(w: Who, id: string) {
@@ -668,43 +750,27 @@ export class MyProposals {
 
   async submit(w: Who, raw: ProposalFields, link: SpeakerLink) {
     this.assertWritable()
+    const win = await this.published()
     const input = withDescription(raw)
-    const win = await this.window()
     if (!cfpOpen(win, this.now()))
       no('FORBIDDEN', 'The Call for Papers is closed')
-    const conf = await this.sanity.fetch<Row | null>(CONFERENCE_CFP, { ...w })
+    const conf = await this.conference(w)
     if (!strs(conf?.formats).length)
       no('FORBIDDEN', 'This conference has not announced its session formats')
     validate(input)
     const offered = new Set(strs(conf?.topicIds))
     if (!input.topicIds!.every((t) => offered.has(t)))
       no('BAD_USER_INPUT', 'Invalid topic reference')
-    const mine = await this.list(w)
-    if (mine.filter((p) => ACTIVE(p.status)).length >= MAX_PROPOSALS)
-      no(
-        'FORBIDDEN',
-        'You have reached the maximum of 3 proposals per conference',
-      )
+    if (await this.atLimit(w)) no('FORBIDDEN', LIMIT)
     const created = await this.sanity.create({
       _type: 'talk',
       _id: crypto.randomUUID(),
       ...toDoc(input),
+      ...utmDoc(input.utm),
       status: 'submitted',
       speakers: [ref(w.speakerId)],
       conference: { _type: 'reference', _ref: w.conferenceId },
-      // #2022: the conference keeps what the profile said at submission and
-      // never writes back to it. The opaque Sanity speaker id, not the user id.
-      ...(link.profile && {
-        speakerSnapshot: {
-          // Weak: erasure finds the talk through `references()` (#2078).
-          speaker: { _type: 'reference', _ref: w.speakerId, _weak: true },
-          name: link.profile.name,
-          bio: link.profile.bio,
-          links: link.profile.links,
-          photoKey: link.profile.photoKey,
-          takenAt: this.now().toISOString(),
-        },
-      }),
+      ...this.snapshot(w, link),
     })
     this.notify({
       type: 'proposal.submitted',
@@ -717,8 +783,139 @@ export class MyProposals {
     return this.get(w, created._id)
   }
 
+  /**
+   * #2022: the conference keeps what the profile said at submission and
+   * never writes back to it. The opaque Sanity speaker id, not the user id.
+   */
+  private snapshot(w: Who, { profile }: SpeakerLink): Row | null {
+    return (
+      profile && {
+        speakerSnapshot: {
+          // Weak: erasure finds the talk through `references()` (#2078).
+          speaker: { _type: 'reference', _ref: w.speakerId, _weak: true },
+          name: profile.name,
+          bio: profile.bio,
+          links: profile.links,
+          photoKey: profile.photoKey,
+          takenAt: this.now().toISOString(),
+        },
+      }
+    )
+  }
+
+  /** Like the site: allowed before the CFP opens and after it closes. */
+  async createDraft(w: Who, raw: ProposalFields) {
+    this.assertWritable()
+    await this.published()
+    const input = withDescription(raw)
+    // The schema makes the title required; a blank one is refused here.
+    validateFields(input)
+    if (input.topicIds) {
+      const offered = new Set(strs((await this.conference(w))?.topicIds))
+      if (!input.topicIds.every((t) => offered.has(t)))
+        no('BAD_USER_INPUT', 'Invalid topic reference')
+    }
+    if (await this.atLimit(w)) refuse('LIMIT_REACHED', LIMIT)
+    const created = await this.sanity.create({
+      _type: 'talk',
+      _id: crypto.randomUUID(),
+      ...toDoc(input),
+      ...utmDoc(input.utm),
+      status: 'draft',
+      speakers: [ref(w.speakerId)],
+      conference: { _type: 'reference', _ref: w.conferenceId },
+    })
+    return this.get(w, created._id)
+  }
+
+  /**
+   * Edits and submits a draft in one write. A late link opens a closed CFP
+   * and lifts no other rule (the site's assertMayBecomeSubmitted).
+   */
+  async submitDraft(
+    w: Who,
+    id: string,
+    raw: ProposalFields,
+    link: SpeakerLink,
+    late: { token?: string | null; emails: string[] },
+  ) {
+    this.assertWritable()
+    const win = await this.published()
+    const cur = await this.load(w, id)
+    const changed = () =>
+      refuse(
+        'PROPOSAL_CHANGED',
+        'The proposal has changed or is no longer a draft; reload it',
+      )
+    if (!cur.isDraft) changed()
+    if (!cfpOpen(win, this.now())) {
+      if (!late.token) refuse('CFP_CLOSED', 'The Call for Papers is closed')
+      if (!(await this.lateAllowed(w, late.token!, late.emails)))
+        refuse(
+          'LATE_LINK_INVALID',
+          'This late submission link is not valid; ask the organizers for a new one',
+        )
+    }
+    const conf = await this.conference(w)
+    const formats = strs(conf?.formats)
+    if (!formats.length)
+      refuse(
+        'FORMATS_NOT_ANNOUNCED',
+        'This conference has not announced its session formats',
+      )
+    checkInput(raw)
+    const input = withDescription(raw, cur.description)
+    const next = { ...cur, ...input }
+    validate(next, cur.capacity)
+    if (!formats.includes(next.format!))
+      no('BAD_USER_INPUT', 'This conference does not offer that session format')
+    // The site lets a draft hold topics the conference does not offer.
+    const ok = new Set([...strs(conf?.topicIds), ...cur.topicIds])
+    if (!(input.topicIds ?? []).every((t) => ok.has(t)))
+      no('BAD_USER_INPUT', 'Invalid topic reference')
+    await this.checkSeats(w, cur, input.capacity)
+    if (await this.atLimit(w)) refuse('LIMIT_REACHED', LIMIT)
+    if (input.abstract != null && !input.description && cur.description)
+      input.description = mergeText(cur.description, input.abstract)
+    const done = await this.save(
+      id,
+      cur.rev,
+      { ...toDoc(input), status: 'submitted', ...this.snapshot(w, link) },
+      changed,
+    )
+    this.notify({
+      type: 'proposal.submitted',
+      // The committed revision: a draft can be unsubmitted and sent again.
+      id: `proposal.submitted:${id}:${done._rev}`,
+      orgId: w.orgId,
+      conferenceId: w.conferenceId,
+      proposalId: id,
+      actorSpeakerId: w.speakerId,
+    })
+    return this.get(w, id)
+  }
+
+  private async lateAllowed(w: Who, token: string, emails: string[]) {
+    if (this.lateKey)
+      return lateLinkAllows(token, this.lateKey, {
+        conferenceId: w.conferenceId,
+        emails,
+        now: this.now().getTime(),
+      })
+    console.warn(JSON.stringify({ event: 'cfp.late_link.no_key' }))
+    return false
+  }
+
   async update(w: Who, id: string, raw: ProposalFields) {
     this.assertWritable()
+    let win: CfpWindow | undefined
+    let failed: unknown
+    try {
+      win = await this.published()
+    } catch (e) {
+      if (e instanceof ProposalError) throw e
+      failed = e
+    }
     checkInput(raw)
     const cur = await this.load(w, id)
     const input = withDescription(raw, cur.description)
@@ -727,7 +924,8 @@ export class MyProposals {
       (k) => input[k as keyof ProposalFields] !== undefined,
     )
     if (cur.status === 'draft' || cur.status === 'submitted') {
-      if (!cfpOpen(await this.window(), now))
+      if (!win) throw failed
+      if (!cfpOpen(win, now))
         no(
           'FORBIDDEN',
           'The Call for Papers has closed; contact the organizers',
@@ -739,21 +937,13 @@ export class MyProposals {
         if (!merged.title?.trim()) no('BAD_USER_INPUT', 'Title is required')
       }
       if (input.topicIds) {
-        const conf = await this.sanity.fetch<Row | null>(CONFERENCE_CFP, {
-          ...w,
-        })
+        const conf = await this.conference(w)
         const ok = new Set([...strs(conf?.topicIds), ...cur.topicIds])
         if (!input.topicIds.every((t) => ok.has(t)))
           no('BAD_USER_INPUT', 'Invalid topic reference')
       }
     } else if (ACCEPTED.includes(cur.status)) {
       // Decision 9: title and abstract only, until the program is published.
-      let win: CfpWindow | null | undefined
-      try {
-        win = await this.window()
-      } catch {
-        win = undefined
-      }
       if (programPublished(win, now))
         no('FORBIDDEN', 'The program is published; contact the organizers')
       if (keys.some((k) => !AFTER_ACCEPTANCE.has(k)))
@@ -774,33 +964,17 @@ export class MyProposals {
     // the seats taken. No sign-up can land meanwhile: only a listed
     // (confirmed) workshop takes them, and a status change fails the
     // ifRevisionId below.
-    if (
-      input.capacity != null &&
-      input.capacity !== cur.capacity &&
-      (cur.status === 'draft' || cur.status === 'submitted')
-    ) {
-      const taken = await this.sanity.fetch<number>(SEATS_TAKEN, { ...w, id })
-      if (input.capacity < taken)
-        no(
-          'CONFLICT',
-          `Cannot reduce capacity below current signup count (${taken})`,
-        )
-    }
+    await this.checkSeats(w, cur, input.capacity)
     // Merged last: a refused edit does not pay for it.
     if (input.abstract != null && !input.description && cur.description)
       input.description = mergeText(cur.description, input.abstract)
-    // ifRevisionId: a change between the rule check and the write fails.
-    await this.sanity
-      .patch(id)
-      .set(toDoc(input))
-      .ifRevisionId(cur.rev)
-      .commit()
-      .catch(() => no('CONFLICT', 'The proposal changed; reload and retry'))
+    await this.save(id, cur.rev, toDoc(input), () => no('CONFLICT', CHANGED))
     return this.get(w, id)
   }
 
   async withdraw(w: Who, id: string, reason: string) {
     this.assertWritable()
+    const win = await this.published()
     const why = reason.trim()
     // The site requires a reason (#212, requireWithdrawalReason).
     if (!why)
@@ -809,21 +983,21 @@ export class MyProposals {
     const cur = await this.load(w, id)
     if (!WITHDRAWABLE.includes(cur.status))
       no('FORBIDDEN', `A ${cur.status} proposal cannot be withdrawn`)
-    if (withdrawalCutoff(await this.window(), this.now()))
+    if (withdrawalCutoff(win, this.now()))
       no(
         'FORBIDDEN',
         'Withdrawals are closed within 14 days of the event; contact the organizers',
       )
-    const done = await this.sanity
-      .patch(id)
-      .set({ status: 'withdrawn', withdrawnReason: why })
-      .ifRevisionId(cur.rev)
-      .commit()
-      .catch(() => no('CONFLICT', 'The proposal changed; reload and retry'))
+    const done = await this.save(
+      id,
+      cur.rev,
+      { status: 'withdrawn', withdrawnReason: why },
+      () => no('CONFLICT', CHANGED),
+    )
     this.notify({
       type: 'proposal.withdrawn',
       // The committed revision: one event per withdrawal, stable on replay.
-      id: `proposal.withdrawn:${id}:${(done as { _rev?: string } | undefined)?._rev ?? crypto.randomUUID()}`,
+      id: `proposal.withdrawn:${id}:${done._rev}`,
       orgId: w.orgId,
       conferenceId: w.conferenceId,
       proposalId: id,

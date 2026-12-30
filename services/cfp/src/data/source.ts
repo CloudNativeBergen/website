@@ -10,6 +10,8 @@ export interface DataEnv {
   SANITY_API_TOKEN_READ: string
   /** wrangler secret put SANITY_API_TOKEN_WRITE (per environment) */
   SANITY_API_TOKEN_WRITE?: string
+  /** Checks late-submission links; without it every link is refused (docs/SECRETS.md). */
+  LATE_SUBMISSION_KEY?: string
   /** konf-identity `SpeakerLink`: match keys and profile, D1-owned. */
   IDENTITY: { link(userId: string): Promise<import('./mine').SpeakerLink> }
   /** konf-conference `ProgramDate`: CFP and program dates, D1-owned. */

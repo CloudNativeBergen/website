@@ -12,6 +12,8 @@ import crypto from 'crypto'
  */
 
 const HMAC_LABEL = 'konf.late-submission.v1'
+const API_KEY_LABEL = 'konf.late-submission.key.v2'
+const API_LABEL = 'konf.late-submission.v2'
 
 interface LateSubmissionPayload {
   conferenceId: string
@@ -20,25 +22,41 @@ interface LateSubmissionPayload {
   email?: string
 }
 
-function sign(data: string): string {
+const hmac = (key: string, data: string) =>
+  crypto.createHmac('sha256', key).update(data).digest('base64url')
+
+function rootSecret(): string {
   const secret = process.env.INVITATION_TOKEN_SECRET
   if (!secret) {
     throw new Error('INVITATION_TOKEN_SECRET environment variable is not set.')
   }
-  return crypto
-    .createHmac('sha256', secret)
-    .update(`${HMAC_LABEL}.${data}`)
-    .digest('base64url')
+  return secret
 }
+
+const sign = (data: string) => hmac(rootSecret(), `${HMAC_LABEL}.${data}`)
+
+/**
+ * The key konf-cfp checks links with (its secret `LATE_SUBMISSION_KEY`,
+ * docs/SECRETS.md): base64url text, and that text is the HMAC key on both
+ * sides. It cannot make a link this site accepts, nor any other token.
+ */
+export const deriveLateSubmissionApiKey = (secret: string) =>
+  hmac(secret, API_KEY_LABEL)
 
 export function mintLateSubmissionToken(
   payload: LateSubmissionPayload,
 ): string {
   const email = payload.email?.trim().toLowerCase()
+  const { conferenceId, exp } = payload
   const data = JSON.stringify({
-    conferenceId: payload.conferenceId,
-    exp: payload.exp,
+    conferenceId,
+    exp,
     ...(email ? { email } : {}),
+    // For the API only (services/cfp/src/data/late-link.ts); ignored below.
+    api: hmac(
+      deriveLateSubmissionApiKey(rootSecret()),
+      `${API_LABEL}.${JSON.stringify([conferenceId, exp, email || null])}`,
+    ),
   })
   return `${Buffer.from(data).toString('base64url')}.${sign(data)}`
 }
