@@ -80,6 +80,8 @@ Fail safe: if the read fails or times out (500 ms), the site uses the last flags
 
 Kill switch: `KONF_API_DISABLED=1` on Vercel turns all three site flags off for every tenant and stops identity sessions. The gateway has no switch; set `d1_override = 0` in D1 instead. While it is set, settings saves go to Sanity only, so D1 drifts. Before setting it, check whether any organization's member source is identity ([AUTHORIZATION.md §5.1](./AUTHORIZATION.md#51-phase-1b-runbook-switching-an-org-to-identity-2101)): on production, organizer roles are then read from Sanity for every organization, so compare `organizers[]` with the member list in Kontroll first. Before removing it, run `pnpm tsx scripts/parity-conference.ts --all` and fix every difference (it checks D1 only for tenants with `d1_override` on; see the caveat in [DATA_OWNERSHIP.md](./DATA_OWNERSHIP.md)). All 4 conferences have `d1_override = 1` since 2026-11-05. For any tenant with `d1_override` off, the script reads Sanity on both sides, so it cannot detect D1 drift; a clean result proves nothing about D1 there. Use the conference Worker's daily D1 sweep instead, which reads D1 directly (`conference.parity.sweep` logs; see [DATA_OWNERSHIP.md](./DATA_OWNERSHIP.md)). A save made after the switch is off goes to D1 first and does not repair fields edited during the outage.
 
+Workshop reminders are refused for every edition while the switch is on: whether an edition is a draft is known only to the API, and the site does not guess from Sanity. The message says that nothing was sent. Send them after the switch is off. The weekly Slack update keeps its rule for an unknown state and is sent, so a draft with a Slack channel gets one too.
+
 <a id="the-read-path-flag"></a>
 
 ### Read path (`api_read`)

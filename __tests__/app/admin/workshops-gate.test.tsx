@@ -16,6 +16,7 @@ import {
 
 const mockGetConference = vi.fn()
 const mockGetOrganizationById = vi.fn()
+const mockReadDraftState = vi.fn()
 const mockGetWorkshops = vi.fn()
 const mockGetAuthSession = vi.fn()
 
@@ -32,6 +33,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/lib/conference/sanity', () => ({
   getConferenceForCurrentDomain: (...args: unknown[]) =>
     mockGetConference(...args),
+  readDraftState: (...args: unknown[]) => mockReadDraftState(...args),
 }))
 
 vi.mock('@/lib/organization/sanity', () => ({
@@ -91,6 +93,7 @@ beforeEach(() => {
     speaker: { _id: 'organizer-1', organizerOrgIds: ['org-A'] },
   })
   mockWorkshopPortalUrl.mockResolvedValue(null)
+  mockReadDraftState.mockResolvedValue('not-draft')
   mockGetConference.mockResolvedValue({
     conference: {
       _id: 'conf-1',
@@ -182,6 +185,20 @@ describe('/admin/workshops — the workshop reminder (#1334, was #1298)', () => 
 
   it('offers the reminder once the portal link works and registration is open', async () => {
     mockWorkshopPortalUrl.mockResolvedValue('https://2026.example.org/workshop')
+    await expect(reminderDisabledReason()).resolves.toBeNull()
+  })
+
+  it('disables the reminder for a draft, even with a working link', async () => {
+    mockWorkshopPortalUrl.mockResolvedValue('https://2026.example.org/workshop')
+    mockReadDraftState.mockResolvedValue('draft')
+    await expect(reminderDisabledReason()).resolves.toBe(
+      'This edition is a draft. Take it live to send reminders.',
+    )
+  })
+
+  it('leaves the reminder on when the state is unknown: the send refuses', async () => {
+    mockWorkshopPortalUrl.mockResolvedValue('https://2026.example.org/workshop')
+    mockReadDraftState.mockResolvedValue('unknown')
     await expect(reminderDisabledReason()).resolves.toBeNull()
   })
 

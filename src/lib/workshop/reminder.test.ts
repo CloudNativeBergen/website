@@ -69,6 +69,7 @@ const ROLES = [
   { typeName: 'Conference only', grantsWorkshop: false },
 ]
 const liveRoles = vi.fn(async () => ROLES)
+const orgSlug = vi.fn<() => Promise<string | null>>()
 const signups = vi.fn<() => Promise<HolderSignup[]>>(async () => [])
 /** The last-send write: `patch(id).set(fields).commit()`. */
 const lastSendWrite = vi.fn<
@@ -89,11 +90,13 @@ async function casWrite(rev: string | undefined, apply: () => void) {
 vi.mock('@/lib/sanity/client', () => ({
   clientReadUncached: {
     fetch: async (query: string) =>
-      query.includes('"workshopSignup"')
-        ? signups()
-        : query.includes('workshopReminderReservedAt')
-          ? { ...stored }
-          : { ticketTypeRoles: await liveRoles() },
+      query.includes('"organization"')
+        ? orgSlug().then((slug) => slug && { slug })
+        : query.includes('"workshopSignup"')
+          ? signups()
+          : query.includes('workshopReminderReservedAt')
+            ? { ...stored }
+            : { ticketTypeRoles: await liveRoles() },
   },
   clientWrite: {
     patch: (id: string) => {
@@ -232,6 +235,7 @@ beforeEach(() => {
   })
   workshopPortalUrl.mockResolvedValue(PORTAL)
   signups.mockResolvedValue([])
+  orgSlug.mockReset().mockResolvedValue(null)
   fetchEventTicketCandidates.mockResolvedValue([
     ticket('ada@example.org', 'Workshop + Conference'),
     ticket('Ada@Example.org', 'Workshop + Conference'), // the same person again
@@ -374,6 +378,66 @@ describe('sendWorkshopReminder — drafts (#2325)', () => {
     await expect(remind(on(PLATFORM, ALIAS))).resolves.toEqual({
       kind: 'draft',
     })
+    nothingHappened()
+  })
+
+  describe('its platform addresses, when the domain list has none (#2346)', () => {
+    /** The year of the fixture's start date. */
+    const DATED = 'acme-2026.konf.run'
+    const edition = () => ({
+      ...(on(CUSTOM) as object),
+      startDate: '2026-10-28',
+    })
+
+    beforeEach(() => void orgSlug.mockResolvedValue('acme'))
+
+    it.each([DATED, ALIAS])(
+      'still mails a live edition with an unverified domain, known by %s',
+      async (host) => {
+        const silent = { conferenceLifecycle: null, memberAuthority: null }
+        answer({
+          [CUSTOM]: HIDDEN,
+          [DATED]: silent,
+          [ALIAS]: silent,
+          [host]: LIVE,
+        })
+        await expect(remind(edition() as never)).resolves.toMatchObject({
+          kind: 'sent',
+          sent: 2,
+        })
+      },
+    )
+
+    it.each<[string, Lifecycle | Error]>([
+      ['is hidden, as a draft’s is', HIDDEN],
+      ['fails', new Error('timeout')],
+      ['answers for the previous edition', PREVIOUS],
+      ['answers but has no row naming this edition', NO_ROW],
+    ])('sends nothing when they each %s', async (_, a) => {
+      answer({ [CUSTOM]: HIDDEN, [DATED]: a, [ALIAS]: a })
+      await expect(remind(edition() as never)).resolves.toEqual({
+        kind: 'draft-unknown',
+      })
+      nothingHappened()
+    })
+
+    it('sends nothing when the organization cannot be read', async () => {
+      orgSlug.mockRejectedValue(new Error('sanity down'))
+      answer({ [CUSTOM]: HIDDEN })
+      await expect(remind(edition() as never)).resolves.toEqual({
+        kind: 'draft-unknown',
+      })
+      nothingHappened()
+    })
+  })
+
+  it('sends nothing with KONF_API_DISABLED=1, and asks the API nothing', async () => {
+    vi.stubEnv('KONF_API_DISABLED', '1')
+    answer({ [PLATFORM]: LIVE })
+    await expect(remind(on(PLATFORM))).resolves.toEqual({
+      kind: 'draft-unknown',
+    })
+    expect(askDirectory).not.toHaveBeenCalled()
     nothingHappened()
   })
 
@@ -1078,25 +1142,6 @@ describe('sendWorkshopReminder', () => {
       const [ada] = emails()
       expect(ada.subject).toContain('CNDN 2026 D1 Edition')
       expect(ada.html).toContain('CNDN 2026 D1 Edition')
-    })
-
-    it('falls back to Sanity when KONF_API_DISABLED=1', async () => {
-      vi.stubEnv('KONF_API_URL', 'https://api.example.com')
-      flagTenants('apiRead', 'conference-1')
-      vi.stubEnv('KONF_API_DISABLED', '1')
-
-      const gatewayFetch = vi.fn()
-      vi.stubGlobal('fetch', gatewayFetch)
-
-      const outcome = await remind(conference, 0)
-      expect(outcome).toMatchObject({ kind: 'sent', sent: 2 })
-      expect(gatewayFetch).not.toHaveBeenCalled()
-
-      const [ada] = emails()
-      expect(ada.subject).toContain('CNDN 2026')
-      expect(ada.subject).not.toContain('D1 Edition')
-      expect(ada.html).toContain('CNDN 2026')
-      expect(ada.html).not.toContain('D1 Edition')
     })
 
     it('falls back to Sanity when the gateway errors', async () => {
