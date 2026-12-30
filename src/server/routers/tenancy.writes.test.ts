@@ -85,8 +85,8 @@ vi.mock('@/lib/conference/sanity', () => ({
  */
 vi.mock('@/lib/sanity/client', () => {
   const fetch = async (query: string, params: Record<string, unknown> = {}) => {
-    if (query.endsWith('[0].email')) {
-      return h.docs.get(String(params.id))?.email ?? null
+    if (query.endsWith('[0]{ _id, _type, email, knownEmails }')) {
+      return h.docs.get(String(params.id)) ?? null
     }
     // The ownership probe from `getDocumentTenant`.
     if (query.includes('"memberOrgIds"')) {
@@ -657,10 +657,13 @@ describe('speaker admin mutations refuse a foreign id (#730)', () => {
   })
 
   it('delete takes the speaker off this organization’s mailing lists (#2374)', async () => {
-    h.docs.get('speaker-A')!.email = 'a@example.com'
+    Object.assign(h.docs.get('speaker-A')!, {
+      email: 'a@example.com',
+      knownEmails: ['a@example.com', 'A@old.example'],
+    })
     await speaker().admin.delete({ id: 'speaker-A' })
     expect(h.removeFromSpeakerAudiences.mock.calls).toEqual([
-      [['a@example.com'], ORG_A],
+      [['a@example.com', 'a@old.example'], ORG_A],
     ])
   })
 

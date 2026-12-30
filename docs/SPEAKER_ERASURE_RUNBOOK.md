@@ -209,6 +209,10 @@ set. An erroneous erasure destroys another person's account.
 
 - You have the production Sanity **write** token in the environment
   (`SANITY_API_TOKEN_WRITE`) and `NEXT_PUBLIC_SANITY_*` set.
+- For `--commit` you also have the production `RESEND_API_KEY`, and the email
+  secret of every organization that has its own Resend account. Without the key
+  the tool stops before it writes. Without an organization's secret it looks in
+  the platform account instead and does not find that organization's contacts.
 - Identity is verified and logged (above).
 - You have the speaker's document `_id`. Find it without printing personal data
   into a shared channel:

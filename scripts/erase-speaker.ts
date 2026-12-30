@@ -18,7 +18,6 @@
  * pretending to revalidate them; the runbook has the manual step.
  */
 
-import { removeFromSpeakerAudiences } from '@/lib/speaker/audience-erasure'
 import { acceptedSharedHandleLines } from '@/lib/speaker/erasure-mentions'
 import {
   ERASED_NOT_VERIFIED,
@@ -160,6 +159,12 @@ async function main(): Promise<number> {
     return 1
   }
 
+  // The module needs RESEND_API_KEY on load. A dry run and --verify must work
+  // without it, and a commit must stop here, while the addresses still exist.
+  const audiences = commit
+    ? await import('@/lib/speaker/audience-erasure')
+    : null
+
   console.log(commit ? '=== ERASING (writes) ===' : '=== DRY RUN ===')
 
   const result = await eraseSpeakerInPlace({
@@ -175,8 +180,8 @@ async function main(): Promise<number> {
   // not. A failure is therefore printed for the operator to finish by hand.
   const emails = result.plan?.emails ?? []
   let audienceFailures: string[] = []
-  if (commit && result.committed) {
-    audienceFailures = await removeFromSpeakerAudiences(emails, null)
+  if (audiences && result.committed) {
+    audienceFailures = await audiences.removeFromSpeakerAudiences(emails, null)
     if (audienceFailures.length > 0) {
       console.log(
         `\nNOT REMOVED from these speaker audiences (remove ${emails.join(', ')} by hand, runbook, step 2):`,

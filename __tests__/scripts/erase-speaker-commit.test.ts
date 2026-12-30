@@ -162,11 +162,14 @@ beforeEach(() => {
   }
 })
 
-function run(): Promise<{ code: number; stdout: string; stderr: string }> {
+function run(
+  args = ['--commit'],
+  env: Record<string, string> = {},
+): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     execFile(
       'pnpm',
-      ['--silent', 'erase-speaker', SPEAKER, '--actor', 'test', '--commit'],
+      ['--silent', 'erase-speaker', SPEAKER, '--actor', 'test', ...args],
       {
         cwd: ROOT,
         timeout: 60_000,
@@ -177,6 +180,7 @@ function run(): Promise<{ code: number; stdout: string; stderr: string }> {
           NEXT_PUBLIC_SANITY_DATASET: 'test',
           SANITY_API_TOKEN_READ: 'read-token-for-test',
           SANITY_API_TOKEN_WRITE: WRITE_TOKEN,
+          ...env,
         },
       },
       (error, stdout, stderr) =>
@@ -252,6 +256,27 @@ describe('erase-speaker --commit', () => {
     )
     expect(result.stdout).toContain('  - conf-a: ')
     expect(result.code).toBe(1)
+  }, 90_000)
+
+  // NODE_ENV=test skips the key check, so these runs must not have it.
+  const noResendKey = { NODE_ENV: 'production', RESEND_API_KEY: '' }
+
+  it('a dry run and --verify need no Resend key (#2374)', async () => {
+    const dryRun = await run([], noResendKey)
+    expect(dryRun.stderr).not.toContain('RESEND_API_KEY')
+    expect(dryRun.stdout).toContain('=== DRY RUN ===')
+
+    const verify = await run(['--verify'], noResendKey)
+    expect(verify.stdout).toContain('Verification: ')
+    expect(verify.code).toBe(0)
+  }, 90_000)
+
+  it('--commit without a Resend key stops before it writes (#2374)', async () => {
+    const result = await run(['--commit'], noResendKey)
+
+    expect(result.stderr).toContain('RESEND_API_KEY is not set')
+    expect(result.code).toBe(1)
+    expect(seen.filter((s) => s.path.includes('/data/mutate/'))).toEqual([])
   }, 90_000)
 
   it('exits 1 and says the outcome is unknown when the commit gets no clear answer', async () => {
