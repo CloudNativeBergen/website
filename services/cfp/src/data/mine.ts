@@ -168,7 +168,7 @@ export interface ProposalFields {
 const UTM_TAGS = ['source', 'medium', 'campaign', 'content'] as const
 const MAX_UTM_TAG = 200
 
-/** What a client of the draft mutations can branch on (gateway INPUT_REASONS). */
+/** What a client can branch on (gateway INPUT_REASONS). */
 export type Reason =
   | 'CFP_CLOSED'
   | 'LATE_LINK_INVALID'

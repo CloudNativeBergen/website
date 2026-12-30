@@ -637,6 +637,32 @@ describe('member source switch (#2101)', () => {
       expect(await audits()).toHaveLength(1)
     })
 
+    it('audits a switch again after a switch back', async () => {
+      await report(entry(['sp-1']))
+      await accept(['sp-1'])
+      await gql(
+        platform,
+        'mutation { setMemberSource(orgId: "org-s", identity: false) }',
+      )
+      await accept(['sp-1'])
+      expect((await audits()).map((a) => a.action)).toEqual([
+        'member_source.identity',
+        'member_source.sanity',
+        'member_source.identity',
+      ])
+    })
+
+    it('audits a switch while another organization is switched', async () => {
+      await d1
+        .prepare(
+          "INSERT INTO member_source (organizationId, switchedAt, switchedBy) VALUES ('org-else', 1, 'op')",
+        )
+        .run()
+      await report(entry(['sp-1']))
+      await accept(['sp-1'])
+      expect(await audits()).toHaveLength(1)
+    })
+
     it('audits no switch whose write fails', async () => {
       await report(entry(['sp-1']))
       await d1
