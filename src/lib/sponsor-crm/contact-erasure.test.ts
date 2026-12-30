@@ -379,6 +379,7 @@ describe('a sponsor contact with no speaker document is erased from send records
     expect(result.committed).toBe(true)
     expect(result.outcomeUnknown).toBe(false)
     expect(result.patches).toHaveLength(1)
+    expect(result.audienceFailures).toEqual(['*: the removal did not finish'])
   })
 
   it('a failure once a revocation has started is an unknown outcome', async () => {

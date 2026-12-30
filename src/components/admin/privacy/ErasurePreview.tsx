@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/Button'
 import type {
   OrgErasurePreview,
@@ -31,13 +31,24 @@ export function ErasurePreview({
   const matches = confirm.trim().toLowerCase() === preview.email
   const blocked = preview.refusals.length > 0 || preview.nothingFound
 
+  // The result replaces the form that had the focus, so without this a screen
+  // reader says nothing of how an irreversible erasure ended.
+  const resultHeading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (result) resultHeading.current?.focus()
+  }, [result])
+
   if (result) {
     return (
       <section
         aria-label="Verification"
         className="space-y-2 rounded-lg border border-gray-200 p-4 dark:border-gray-700"
       >
-        <h2 className="text-lg font-semibold">
+        <h2
+          ref={resultHeading}
+          tabIndex={-1}
+          className="text-lg font-semibold focus:outline-2 focus:outline-offset-2 focus:outline-gray-600 dark:focus:outline-gray-300"
+        >
           Verification: {result.clean ? 'CLEAN' : 'NOT CLEAN'}
         </h2>
         <ul className="font-mono text-sm">

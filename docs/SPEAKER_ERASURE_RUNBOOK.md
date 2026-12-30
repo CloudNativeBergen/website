@@ -81,12 +81,24 @@ line:
 - `OUTCOME UNKNOWN`: the write was sent, but its answer was lost or was a server
   error. For a speaker, re-run the CLI with that speaker id (step 5). For any
   other line, run the preview again.
-- `NOT VERIFIED`: the check after the write did not run. Do the same.
+- `NOT CHECKED`: the step was not done, but an earlier step may have erased its
+  data. Run the preview again and erase what is left.
+- `NOT VERIFIED`: the check after the write did not run. For a speaker, re-run
+  the CLI with that speaker id (step 5). For any other line, run the preview
+  again.
 - A `mailing list` line: some removals failed, or the run stopped before them, so
-  the address may still be on a Resend audience. The CLI does not remove it. For
-  failed removals, the `[speaker-erasure]` or `[contact-erasure]` log line names
-  them. For a stopped run, check the speaker audience of each of the
-  organization's conferences. Remove the address there by hand.
+  the address may still be on a Resend audience. For failed removals, the
+  `[speaker-erasure]` or `[contact-erasure]` log line names them. For a stopped
+  run, check the speaker or sponsor audience (the line says which) of each of
+  the organization's conferences. Remove the address there by hand. No CLI
+  removes it from a speaker audience. `pnpm erase-sponsor-contact --commit`
+  removes it from the sponsor audiences, but of **every** organization, and it
+  redacts the send records there too.
+- A `Workshop login` line that sends you to the server log: the signups that
+  named the login are deleted, or may be, so a new preview may not find it. The
+  `[privacy-erasure] logins left` log line has the WorkOS user ids. Check that no
+  workshop signup at any conference still has the id, then delete the user in
+  WorkOS.
 
 If the page says it got no answer from the server (for example after the
 300-second limit), it does not know what was written. Look for the
@@ -95,7 +107,8 @@ If the page says it got no answer from the server (for example after the
 **Ids the page does not show.** A document that is not proven to belong to this
 organization is counted, never named, and error texts are replaced by fixed
 ones. The `[privacy-erasure]` log lines hold the ids and the reasons: `refused`,
-`planning failed`, `residual documents`, `stopped after a write`. Collect the ids
+`planning failed`, `WorkOS lookup failed`, `residual documents`, `logins left`,
+`stopped after a write`. Collect the ids
 under `residual documents` from the log: after the erasure the CLI may no longer
 find a post by the person's name.
 
@@ -109,8 +122,8 @@ find a post by the person's name.
   operator with the CLI, has to erase it. There is no partial erasure of a
   shared profile.
 - **Co-speaker invitations**, **workshop signups** and **sponsor send records**
-  are erased at this organization's conferences only. The page counts what is
-  left at other organizations.
+  are erased at this organization's conferences only. The page does not say
+  whether another organization holds any.
 - The **workshop login** (WorkOS) is shared by every conference on the
   platform. The page deletes it only when the person has no workshop signup at
   another organization's conference; otherwise it deletes this organization's
@@ -749,7 +762,9 @@ in any tenant, in one revision-guarded transaction, then re-reads and prints
 `CLEAN` or the residual count. Give it every address the person used as a
 contact; the match is by address only. Then remove their entry from the
 sponsor's contact list in the CRM (the tool does not), and answer the request
-naming the free text it leaves. A refusal writes nothing; a second run stages
+naming the free text it leaves. With `--commit` it also takes the address out of
+the sponsor audiences on Resend, even when there is no record to redact. If a
+removal fails, it lists the audience and exits 1: remove the address by hand. A refusal writes nothing; a second run stages
 nothing.
 
 If the contact is the stored agreement signer, the tool also clears the signer
@@ -764,7 +779,7 @@ A person who was only ever invited as a co-speaker has no speaker document, so
 `erase-speaker` has nothing to run on. The admin Privacy page handles this: it
 matches co-speaker invitations by address, deletes the organization's ones and
 prints `CLEAN` once none are left. Invitations at another organization's
-conferences are that organization's to delete; the page counts them.
+conferences are that organization's to delete; the page does not show them.
 
 ### The limit: no live speaker document, no erasure
 

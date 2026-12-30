@@ -63,8 +63,10 @@ export const Stopped: Story = {
       verification: [
         'Speaker speaker-1: CLEAN',
         'Speaker speaker-2: OUTCOME UNKNOWN. The erasure was sent but not confirmed, so the profile may or may not be erased. The platform operator re-runs the CLI with this speaker id (runbook, step 5).',
-        'Sponsor contacts: NOT ERASED. The run stopped before this step. Run the preview again.',
-        'Invitations and workshop signups at this organization: NOT ERASED. The run stopped before this step. Run the preview again.',
+        'Speaker mailing list: NOT UPDATED. The run stopped before the address was removed, so it may still be on it. Ask the platform operator to remove it.',
+        'Sponsor mailing list: NOT UPDATED. The run stopped before the address was removed, so it may still be on it. Ask the platform operator to remove it.',
+        'Sponsor contacts: NOT CHECKED. The run stopped before this step was done, so data may be left. Run the preview again.',
+        'Invitations and workshop signups at this organization: NOT CHECKED. The run stopped before this step was done, so data may be left. Run the preview again.',
       ],
       counts: { speakers: 1, outcomeUnknown: 1 },
     },

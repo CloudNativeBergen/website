@@ -46,12 +46,16 @@ vi.mock('@/lib/sanity/client', async () => {
 })
 const workos = vi.hoisted(() => ({
   users: [] as { id: string }[],
+  listError: null as Error | null,
   deleteUser: vi.fn<(id: string) => Promise<void>>(async () => {}),
 }))
 vi.mock('@/lib/workshop/central-sign-in/workos', () => ({
   workshopWorkOS: () => ({
     userManagement: {
-      listUsers: async () => ({ data: workos.users }),
+      listUsers: async () => {
+        if (workos.listError) throw workos.listError
+        return { data: workos.users }
+      },
       deleteUser: workos.deleteUser,
     },
   }),
@@ -157,6 +161,7 @@ const logged = () =>
 beforeEach(() => {
   audit.mockClear()
   workos.users = []
+  workos.listError = null
   workos.deleteUser.mockReset()
   sponsorRun({})
   vi.mocked(removeFromSpeakerAudiences).mockResolvedValue([])
@@ -307,8 +312,9 @@ describe('a run that stops', () => {
     expect(result.verification).toEqual([
       'Speaker ada: CLEAN',
       'Speaker ada2: NOT ERASED. This step failed. Run the preview again.',
-      'Sponsor contacts: NOT ERASED. The run stopped before this step. Run the preview again.',
-      'Invitations and workshop signups at this organization: NOT ERASED. The run stopped before this step. Run the preview again.',
+      'Sponsor mailing list: NOT UPDATED. The run stopped before the address was removed, so it may still be on it. Ask the platform operator to remove it.',
+      'Sponsor contacts: NOT CHECKED. The run stopped before this step was done, so data may be left. Run the preview again.',
+      'Invitations and workshop signups at this organization: NOT CHECKED. The run stopped before this step was done, so data may be left. Run the preview again.',
     ])
     expect(audit.mock.calls).toEqual([
       [
@@ -415,7 +421,8 @@ describe('a run that stops', () => {
     seed()
     const patch = { id: 'act-1' } as SponsorResult['patches'][number]
     for (const [step, line, records] of [
-      [{ err: http(400) }, 'NOT ERASED. This step failed', 0],
+      // The speaker's transaction may have taken the send records already.
+      [{ err: http(400) }, 'NOT CHECKED. The run stopped', 0],
       [{ err: http(504), outcomeUnknown: true }, 'OUTCOME UNKNOWN', 0],
       [
         { err: http(400), committed: true, patches: [patch], residual: null },
@@ -446,6 +453,60 @@ describe('a run that stops', () => {
     )
   })
 
+  it('at the read of the records: names the sponsor list, and calls nothing the speaker took not erased', async () => {
+    seed(invitation('inv-1'))
+    let lists = 0
+    store().failReadsThat(
+      // The plan's, and the one before the delete.
+      ({ query }) => query.includes('"signups"') && ++lists === 2,
+    )
+
+    const result = await run()
+
+    // The speaker's transaction took the invitation too.
+    expect(store().doc('inv-1')).toBeUndefined()
+    expect(lists).toBe(2)
+    expect(result.clean).toBe(false)
+    expect(result.verification).toEqual([
+      'Speaker ada: CLEAN',
+      'Sponsor mailing list: NOT UPDATED. The run stopped before the address was removed, so it may still be on it. Ask the platform operator to remove it.',
+      'Sponsor contacts: NOT CHECKED. The run stopped before this step was done, so data may be left. Run the preview again.',
+      'Invitations and workshop signups at this organization: NOT CHECKED. The run stopped before this step was done, so data may be left. Run the preview again.',
+    ])
+  })
+
+  it('after the records only, with no speaker: is not failed, and the sponsor contacts are not erased', async () => {
+    seed(invitation('inv-1'))
+    store().remove('ada')
+    sponsorRun({ err: http(400) })
+
+    const result = await run()
+
+    expect(store().doc('inv-1')).toBeUndefined()
+    expect(result.clean).toBe(false)
+    expect(result.counts.invitations).toBe(1)
+    expect(lineOf(result.verification, 'Sponsor contacts')).toBe(
+      'Sponsor contacts: NOT ERASED. This step failed. Run the preview again.',
+    )
+    expect(audit.mock.calls.map((c) => c[2])).toEqual(['residual'])
+  })
+
+  it('after the sponsor step only: is not failed, since the address left the lists', async () => {
+    seed()
+    store().remove('ada')
+    let lists = 0
+    store().failReadsThat(
+      ({ query }) => query.includes('"signups"') && ++lists === 3,
+    )
+
+    const result = await run()
+
+    expect(result.clean).toBe(false)
+    expect(lineOf(result.verification, 'Sponsor contacts')).toContain('CLEAN')
+    expect(lineOf(result.verification, 'Sponsor mailing list')).toBeUndefined()
+    expect(audit.mock.calls.map((c) => c[2])).toEqual(['residual'])
+  })
+
   it('on the last count: says the records were not verified', async () => {
     seed(invitation('inv-1'))
     let lists = 0
@@ -465,6 +526,122 @@ describe('a run that stops', () => {
         'Invitations and workshop signups at this organization',
       ),
     ).toContain('NOT VERIFIED')
+  })
+
+  it('on the second workshop login: does not say that none is erased', async () => {
+    seed()
+    workos.users = [{ id: 'user_1' }, { id: 'user_2' }]
+    workos.deleteUser
+      .mockResolvedValueOnce()
+      .mockRejectedValueOnce(
+        Object.assign(new Error('forbidden'), { status: 403 }),
+      )
+
+    const result = await run()
+
+    expect(result.counts.logins).toBe(1)
+    expect(result.clean).toBe(false)
+    expect(lineOf(result.verification, 'Workshop login')).toBe(
+      'Workshop login: OUTCOME UNKNOWN. This step failed part-way, so the data may or may not be erased. Run the preview again.',
+    )
+  })
+
+  describe('with a login that only a deleted signup named', () => {
+    const LOGIN_LINE =
+      'A new preview may not find the login. The platform operator finds its id in the server log and finishes.'
+    const signup: Doc = {
+      _id: 'signup-1',
+      _type: 'workshopSignup',
+      userEmail: EMAIL,
+      userWorkOSId: 'user_other_address',
+      conference: ref('conf-a'),
+    }
+    const left = () =>
+      vi
+        .mocked(console.warn)
+        .mock.calls.filter(([what]) => what === '[privacy-erasure] logins left')
+        .map(([, detail]) => detail)
+    const expectOperator = (result: Awaited<ReturnType<typeof run>>) => {
+      expect(store().doc('signup-1')).toBeUndefined()
+      expect(result.clean).toBe(false)
+      expect(lineOf(result.verification, 'Workshop login')).toContain(
+        LOGIN_LINE,
+      )
+      expect(JSON.stringify(result)).not.toContain('user_other_address')
+      expect(left()).toEqual([
+        { orgId: 'org-a', workosIds: ['user_other_address'] },
+      ])
+    }
+
+    it('logs the id and sends to the operator when the sponsor step fails', async () => {
+      seed(signup)
+      sponsorRun({ err: http(400) })
+      expectOperator(await run())
+      expect(workos.deleteUser).not.toHaveBeenCalled()
+    })
+
+    it('does so when the answer to the delete of the signups is lost', async () => {
+      seed(signup)
+      store().remove('ada')
+      store().afterNextCommit(() => {
+        throw http(504)
+      })
+      expectOperator(await run())
+    })
+
+    it('does so for the one login that was refused, not for a deleted one', async () => {
+      seed(signup)
+      workos.users = [{ id: 'user_1' }]
+      workos.deleteUser
+        .mockResolvedValueOnce()
+        .mockRejectedValueOnce(
+          Object.assign(new Error('forbidden'), { status: 403 }),
+        )
+      expectOperator(await run())
+    })
+
+    it('does so when WorkOS cannot be reached, and logs that error masked', async () => {
+      seed(signup)
+      workos.listError = new Error(
+        'GET /users?email=ada%40example.com for old@example.net',
+      )
+      const result = await run()
+      expectOperator(result)
+      expect(lineOf(result.verification, 'Workshop login')).toContain(
+        'NOT CHECKED. WorkOS could not be reached',
+      )
+      expect(console.error).toHaveBeenCalledWith(
+        '[privacy-erasure] WorkOS lookup failed',
+        { orgId: 'org-a', detail: 'GET /users?email=<address> for <address>' },
+      )
+    })
+
+    it('says nothing of it once the login is deleted, or is in use elsewhere', async () => {
+      seed(signup)
+      const deleted = await run()
+      expect(deleted.clean).toBe(true)
+      expect(workos.deleteUser).toHaveBeenCalledWith('user_other_address')
+
+      // The other organization's signup arrives after the plan.
+      seed(signup)
+      sponsorMock.mockImplementation(async ({ dryRun }) => {
+        if (!dryRun) {
+          store().put({
+            ...signup,
+            _id: 'signup-b',
+            conference: ref('conf-b'),
+          })
+        }
+        return {
+          patches: [],
+          revocations: [],
+          residual: 0,
+        } as unknown as SponsorResult
+      })
+      const kept = await run()
+      expect(lineOf(kept.verification, 'Workshop login')).toContain('kept')
+      expect(left()).toEqual([])
+    })
   })
 
   it('is not clean when a mailing list still holds the address', async () => {
@@ -510,7 +687,9 @@ describe("another organization's ids", () => {
     seed()
     store().beforeEachRead(({ query }) => {
       if (query.includes('_id == $speakerId')) {
-        throw new Error(`talk-elsewhere ?$email=${encodeURIComponent(EMAIL)}`)
+        throw new Error(
+          `talk-elsewhere ?$email=${encodeURIComponent(EMAIL)}&$known=old@example.net`,
+        )
       }
     })
 
@@ -520,10 +699,15 @@ describe("another organization's ids", () => {
       'Speaker ada: the records could not be read, so nothing is planned. Run the preview again.',
     ])
     expect(JSON.stringify(preview)).not.toContain('talk-elsewhere')
-    const own = vi
+    expect(logged()).toContain(
+      'talk-elsewhere ?$email=<address>&$known=<address>',
+    )
+    // The core logs the same error, also when the CLI runs it.
+    const core = vi
       .mocked(console.error)
-      .mock.calls.filter(([what]) => String(what).startsWith('[privacy-'))
-    expect(JSON.stringify(own)).toContain('talk-elsewhere ?$email=<address>')
+      .mock.calls.find(([what]) => what === 'Error erasing speaker:')
+    expect(core?.[1]).toContain('talk-elsewhere')
+    expect(logged()).not.toMatch(/example\.(com|net)/)
   })
 
   it('stay out of the ownership answer, whose own refusals still show', async () => {

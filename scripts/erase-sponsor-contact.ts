@@ -60,6 +60,10 @@ async function main(): Promise<number> {
     console.log('\nREFUSED:')
     for (const refusal of result.refusals) console.log(`  - ${refusal}`)
   }
+  if (result.audienceFailures.length > 0) {
+    console.log('\nNOT REMOVED from these sponsor audiences (remove by hand):')
+    for (const failure of result.audienceFailures) console.log(`  - ${failure}`)
+  }
   if (result.err) {
     const outcome = result.outcomeUnknown
       ? 'OUTCOME UNKNOWN. Something was sent and may have been written; re-run'
@@ -74,10 +78,6 @@ async function main(): Promise<number> {
     return 0
   }
   console.log(`\nCommitted: ${result.committed}`)
-  if (result.audienceFailures.length > 0) {
-    console.log('\nNOT REMOVED from these sponsor audiences (remove by hand):')
-    for (const failure of result.audienceFailures) console.log(`  - ${failure}`)
-  }
   console.log(
     `Verification: ${result.residual === 0 ? 'CLEAN' : `RESIDUAL DATA FOUND (${result.residual})`}`,
   )
@@ -86,7 +86,7 @@ async function main(): Promise<number> {
       '(remove it in the CRM), and any name written into the subject or ' +
       'body of the emails (free text, see the runbook).',
   )
-  return result.residual === 0 ? 0 : 1
+  return result.residual === 0 && result.audienceFailures.length === 0 ? 0 : 1
 }
 
 main().then(

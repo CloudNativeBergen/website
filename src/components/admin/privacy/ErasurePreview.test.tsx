@@ -48,4 +48,20 @@ describe('ErasurePreview confirm step', () => {
       'Verification: NOT CLEAN',
     )
   })
+
+  it('moves the focus to the result, since the Erase button is gone', () => {
+    const props = { preview: sharedSpeakerPreview, onErase: vi.fn() }
+    const { rerender } = render(<ErasurePreview {...props} />)
+    screen.getByLabelText(/to confirm/).focus()
+
+    rerender(
+      <ErasurePreview
+        {...props}
+        result={{ clean: false, verification: ['Speaker s'], counts: {} }}
+      />,
+    )
+    expect(document.activeElement).toBe(
+      screen.getByRole('heading', { name: 'Verification: NOT CLEAN' }),
+    )
+  })
 })

@@ -94,3 +94,22 @@ export function uniqueEmails(emails: (string | null | undefined)[]): string[] {
  */
 export const DISPLAY_EMAIL_MATCHABLE =
   '(!defined(knownEmails) || count(knownEmails) == 0)'
+
+/**
+ * Replace everything that looks like an email address, also URL-encoded, for a
+ * log line: a failed request can quote its own URL and parameters. The domain
+ * must end in a name, so a `package@1.2.3` path in a stack stays readable.
+ */
+export function maskAddresses(text: string): string {
+  return text.replace(
+    /(?:[\p{L}\p{N}.!#*+'^_`{|}~-]|%2B|%[89A-F][\dA-F])+(?:@|%40)(?:[\p{L}\p{N}.-]|%[89A-F][\dA-F])*\.(?:\p{L}|%[89A-F][\dA-F])(?:[\p{L}\p{N}.-]|%[89A-F][\dA-F])*/giu,
+    '<address>',
+  )
+}
+
+/** An error for a log line, with its stack and without addresses. */
+export function maskedError(error: unknown): string {
+  return maskAddresses(
+    error instanceof Error ? (error.stack ?? error.message) : String(error),
+  )
+}

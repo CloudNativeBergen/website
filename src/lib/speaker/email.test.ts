@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { canonicalEmail, normalizeEmail, uniqueEmails } from './email'
+import {
+  maskAddresses,
+  canonicalEmail,
+  normalizeEmail,
+  uniqueEmails,
+} from './email'
 
 describe('normalizeEmail — identity canonicalization (#684)', () => {
   it('folds case so two provider casings of one mailbox collapse', () => {
@@ -94,5 +99,19 @@ describe('uniqueEmails', () => {
     expect(uniqueEmails([null, undefined, '', '  ', 'a@b.com'])).toEqual([
       'a@b.com',
     ])
+  })
+})
+
+describe('maskAddresses', () => {
+  it.each([
+    ['to Ada.L+x@Example.co.uk, failed', 'to <address>, failed'],
+    ['?$email=%22ada%2Bx%40example.com%22&a=1', '?$email=%<address>%22&a=1'],
+    ['["ada@a.no","bob@b.no"]', '["<address>","<address>"]'],
+    ['bj%C3%B8rn%40example.com', '<address>'],
+    // What an operator needs from the line stays.
+    ['*[lower(@) == $email] talk-1', '*[lower(@) == $email] talk-1'],
+    ['.pnpm/@sanity+client@7.1.0/x.js:1', '.pnpm/@sanity+client@7.1.0/x.js:1'],
+  ])('%s', (text, masked) => {
+    expect(maskAddresses(text)).toBe(masked)
   })
 })

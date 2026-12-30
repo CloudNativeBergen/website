@@ -42,7 +42,7 @@ import { groq } from 'next-sanity'
 import { clientReadUncached, clientWrite } from '@/lib/sanity/client'
 import { commitWasRejected, sanityStatus } from '@/lib/sanity/status'
 import { versionsClient } from '@/lib/feedback/sanity'
-import { normalizeEmail } from '@/lib/speaker/email'
+import { maskAddresses, normalizeEmail } from '@/lib/speaker/email'
 import {
   ERASED_NOT_VERIFIED,
   eraseSpeakerInPlace,
@@ -131,8 +131,8 @@ async function findSpeakers({ email, orgId }: Scope) {
 }
 
 /**
- * For the operator: what the page is not told. The address is masked, since a
- * failed request can quote its own URL.
+ * For the operator: what the page is not told. Addresses are masked, since a
+ * failed request can quote its own URL, with every address of the person.
  */
 export function logDetail(
   what: string,
@@ -145,7 +145,10 @@ export function logDetail(
   for (const form of [address, encodeURIComponent(address)]) {
     detail = detail.replaceAll(form, '<address>')
   }
-  console.error(`[privacy-erasure] ${what}`, { ...context, detail })
+  console.error(`[privacy-erasure] ${what}`, {
+    ...context,
+    detail: maskAddresses(detail),
+  })
 }
 
 /**
@@ -318,6 +321,7 @@ export async function planOrgErasure(
     workosIds = await workosUserIds(email)
   } catch (error) {
     workosError = error instanceof Error ? error.message : String(error)
+    logDetail('WorkOS lookup failed', email, error, { orgId })
   }
 
   const found = await findSpeakers(scope)
@@ -627,12 +631,19 @@ function isConflict(error: unknown): boolean {
 const NOT_REACHED =
   'NOT ERASED. The run stopped before this step. Run the preview again.'
 const NOT_ERASED = 'NOT ERASED. This step failed. Run the preview again.'
+const NOT_CHECKED =
+  'NOT CHECKED. The run stopped before this step was done, so data may be left. Run the preview again.'
 const notVerified = (erased: number) =>
   `${erased > 0 ? 'ERASED, ' : ''}NOT VERIFIED. The run stopped before the check, so data may be left. Run the preview again.`
 const OUTCOME_UNKNOWN =
   'OUTCOME UNKNOWN. This step failed part-way, so the data may or may not be erased. Run the preview again.'
 const SPEAKER_OUTCOME_UNKNOWN =
   'OUTCOME UNKNOWN. The erasure was sent but not confirmed, so the profile may or may not be erased. The platform operator re-runs the CLI with this speaker id (runbook, step 5).'
+
+const WORKOS_DOWN =
+  'NOT CHECKED. WorkOS could not be reached. Run the preview again.'
+const LOGIN_BY_OPERATOR =
+  'A new preview may not find the login. The platform operator finds its id in the server log and finishes.'
 
 const LIST_NOT_REACHED =
   'NOT UPDATED. The run stopped before the address was removed, so it may still be on it. Ask the platform operator to remove it.'
@@ -653,6 +664,8 @@ interface Run {
   lines: Map<string, string>
   counts: Record<string, number>
   clean: boolean
+  /** Login ids not known to be deleted. */
+  loginsLeft: string[]
   /** Something was written, or may have been: never report plain "failed". */
   wrote: boolean
 }
@@ -665,6 +678,7 @@ function startRun(plan: OrgErasurePlan): Run {
       ...(plan.fullSpeakerIds.length > 0
         ? [[SPEAKER_LIST, LIST_NOT_REACHED]]
         : []),
+      [SPONSOR_LIST, LIST_NOT_REACHED],
       [SPONSORS, NOT_REACHED],
       [RECORDS, NOT_REACHED],
       ...(plan.workosError || plan.deleteLogin ? [[LOGIN, NOT_REACHED]] : []),
@@ -678,7 +692,45 @@ function startRun(plan: OrgErasurePlan): Run {
       agreements: 0,
     },
     clean: true,
+    loginsLeft: plan.workosError || plan.deleteLogin ? [...plan.workosIds] : [],
     wrote: false,
+  }
+}
+
+/**
+ * Correct the lines of what the run left, from what it has done: an earlier
+ * step can have erased a later step's data, or the only way to find it again.
+ */
+function describeLeft(run: Run, plan: OrgErasurePlan, orgId: string) {
+  const { lines, counts, loginsLeft } = run
+  const is = (subject: string, ...statuses: string[]) =>
+    statuses.includes(lines.get(subject) ?? '')
+
+  // A speaker's transaction also takes their send records and invitations.
+  if (
+    plan.fullSpeakerIds.some(
+      (id) => !is(`Speaker ${id}`, NOT_REACHED, NOT_ERASED),
+    )
+  ) {
+    if (is(SPONSORS, NOT_REACHED, NOT_ERASED)) lines.set(SPONSORS, NOT_CHECKED)
+    // NOT_ERASED stays: those records were read after the speakers.
+    if (is(RECORDS, NOT_REACHED)) lines.set(RECORDS, NOT_CHECKED)
+  }
+
+  // A login under another address is found through its signup only.
+  const signupsGone = counts.signups > 0 || is(RECORDS, OUTCOME_UNKNOWN)
+  if (signupsGone && loginsLeft.length > 0) {
+    console.warn('[privacy-erasure] logins left', {
+      orgId,
+      workosIds: loginsLeft,
+    })
+    lines.set(
+      LOGIN,
+      (lines.get(LOGIN) ?? '').replace(
+        'Run the preview again.',
+        LOGIN_BY_OPERATOR,
+      ),
+    )
   }
 }
 
@@ -768,6 +820,7 @@ export async function runOrgErasure(
     }
     run.clean = false
   }
+  describeLeft(run, plan, orgId)
   const { clean, counts } = run
   // Ids and counts only, like the speaker-erasure audit line: no address.
   console.info('[privacy-erasure] finished', {
@@ -897,6 +950,7 @@ async function runPlannedErasure(
     (await foreignSignupCount({ email, orgId }, plan.workosIds)) === 0
   if (plan.deleteLogin && !deleteLogin) {
     lines.set(LOGIN, 'kept (now in use at another conference)')
+    run.loginsLeft = []
   }
   if (deleteLogin) {
     for (const id of plan.workosIds) {
@@ -913,6 +967,7 @@ async function runPlannedErasure(
         }
       }
       counts.logins++
+      run.loginsLeft = run.loginsLeft.filter((left) => left !== id)
     }
     lines.set(LOGIN, notVerified(counts.logins))
   }
@@ -920,7 +975,7 @@ async function runPlannedErasure(
   const after = await orgRecords({ email, orgId }, plan.workosIds)
   residual(RECORDS, after.invitations.length + after.signups.length)
   if (plan.workosError) {
-    lines.set(LOGIN, 'NOT CHECKED (WorkOS could not be reached)')
+    lines.set(LOGIN, WORKOS_DOWN)
     run.clean = false
   } else if (deleteLogin) {
     residual(LOGIN, (await workosUserIds(email)).length)

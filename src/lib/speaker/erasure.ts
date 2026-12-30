@@ -109,7 +109,7 @@ import {
   type OrphanedAssetDeletion,
 } from '@/lib/sanity/orphaned-asset'
 import { commitWasRejected } from '@/lib/sanity/status'
-import { normalizeEmail } from './email'
+import { maskedError, normalizeEmail } from './email'
 import {
   fetchSpeakerAssetInputs,
   planSpeakerAssetErasure,
@@ -1954,7 +1954,10 @@ export async function eraseSpeakerInPlace(
     // failed, since the address no longer finds the speaker for a retry.
     const first = await verify(inputs.mentions.identity).catch(
       (error: unknown) => {
-        console.error('[speaker-erasure] verification failed', error)
+        console.error(
+          '[speaker-erasure] verification failed',
+          maskedError(error),
+        )
         return null
       },
     )
@@ -1977,7 +1980,10 @@ export async function eraseSpeakerInPlace(
         inputs.speaker?.links,
         first.identity,
       ).catch((error: unknown) => {
-        console.error('[speaker-erasure] post-variant repair failed', error)
+        console.error(
+          '[speaker-erasure] post-variant repair failed',
+          maskedError(error),
+        )
         return null
       })
       if (repaired) {
@@ -1986,7 +1992,10 @@ export async function eraseSpeakerInPlace(
         // are the only record of a variant the repair had to leave.
         last =
           (await verify(repaired.identity).catch((error: unknown) => {
-            console.error('[speaker-erasure] re-verification failed', error)
+            console.error(
+              '[speaker-erasure] re-verification failed',
+              maskedError(error),
+            )
             return null
           })) ?? first
       }
@@ -2050,7 +2059,7 @@ export async function eraseSpeakerInPlace(
     }
   } catch (error) {
     if (!(error instanceof ErasureValidationError)) {
-      console.error('Error erasing speaker:', error)
+      console.error('Error erasing speaker:', maskedError(error))
     }
     return {
       ...empty,
@@ -2220,7 +2229,7 @@ async function settleAndFoldFeedback(
       } catch (error) {
         console.error(
           '[speaker-erasure] unsetting a Feedback Code that came back failed or lost its reply; looking again',
-          error,
+          maskedError(error),
         )
       }
     }
@@ -2451,7 +2460,10 @@ async function dropMergedIds({
       .commit()
     return true
   } catch (error) {
-    console.error('[speaker-erasure] dropping the merged ids failed', error)
+    console.error(
+      '[speaker-erasure] dropping the merged ids failed',
+      maskedError(error),
+    )
     return false
   }
 }

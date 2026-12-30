@@ -29,7 +29,7 @@ import { getSigningProvider } from '@/lib/contract-signing'
 import { logSignatureStatusChange } from '@/lib/sponsor-crm/activity'
 import { COUNT_API_VERSION } from '@/lib/sanity/orphaned-asset'
 import { commitWasRejected } from '@/lib/sanity/status'
-import { canonicalEmail } from '@/lib/speaker/email'
+import { canonicalEmail, maskAddresses, maskedError } from '@/lib/speaker/email'
 import type { ErasureDocumentPatch } from '@/lib/speaker/erasure'
 import {
   fetchSponsorRecipientDocs,
@@ -336,6 +336,9 @@ export async function eraseSponsorContactSendRecords(
   } catch (error) {
     return {
       ...(written === 'committed' ? result : base),
+      // Thrown between the commit and the check: from the list removal.
+      audienceFailures:
+        written === 'committed' ? ['*: the removal did not finish'] : [],
       committed: written === 'committed',
       outcomeUnknown: written === 'unknown',
       err: error instanceof Error ? error : new Error(String(error)),
@@ -359,7 +362,12 @@ async function revokeAgreements(
       'rejected',
       organizer,
     )
-    if (error) console.error('[contact-erasure] activity log failed:', error)
+    if (error) {
+      console.error(
+        '[contact-erasure] activity log failed:',
+        maskedError(error),
+      )
+    }
   }
 }
 
@@ -399,7 +407,10 @@ async function removeFromSponsorAudiences(
         { ids: ids ?? [] },
       )) ?? []
   } catch (error) {
-    console.warn('[contact-erasure] listing conferences failed:', error)
+    console.warn(
+      '[contact-erasure] listing conferences failed:',
+      maskedError(error),
+    )
     return ['*: could not list conferences']
   }
   return removeFromAudiences(conferences, emails, failures)
@@ -431,7 +442,7 @@ async function removeFromAudiences(
       const reason = error instanceof Error ? error.message : String(error)
       console.warn('[contact-erasure] sponsor audience removal failed:', {
         conferenceId: conference._id,
-        reason,
+        reason: maskAddresses(reason),
       })
       failures.push(`${conference._id}: ${reason}`)
     }
