@@ -219,9 +219,9 @@ export function SpeakerManagementModal({
         <div className="pb-6">
           {profileLocked && (
             <p className="mb-6 text-sm text-gray-600 dark:text-gray-400">
-              This speaker also belongs to another organization. Only an
-              organization that holds a speaker alone can edit the profile. You
-              can still record photo and social tagging opt-outs.
+              This speaker is also connected to another organization, so only
+              the speaker can edit the profile. You can still record photo and
+              social tagging opt-outs.
             </p>
           )}
           <fieldset
