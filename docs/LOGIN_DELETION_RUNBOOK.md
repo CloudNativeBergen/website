@@ -88,7 +88,8 @@ If `onlyOwner` is true, another owner must take over first.
 
 - **The organization has someone to take over:** an owner makes them owner in
   Kontroll. An operator can also run `operatorChangeMemberRole` (role `owner`)
-  for a member, or `operatorInviteMember` for someone who is not a member.
+  for a member, or `operatorInviteMember` for someone who is not a member. The
+  invited person must accept before they are an owner.
 - **There is nobody to hand over to:** a platform operator becomes owner first.
   Run `operatorInviteMember` with your own address and role `owner`, then accept
   the invitation. If you are already a member, run `operatorChangeMemberRole`.
@@ -96,6 +97,9 @@ If `onlyOwner` is true, another owner must take over first.
   that is left** (closing it, billing). File an issue with that name before you
   delete. Do not put anything about the requester in the issue. The requester
   does not wait for that work.
+
+Before you delete, run the lookup again and check that `onlyOwner` is false for
+every organization. A pending invitation does not count.
 
 If they are the only admin but not the only owner, or the only member, tell the
 organization before you delete.
@@ -107,8 +111,10 @@ address is verified**. If `emailVerified` is false, they stay.
 
 1. Require an answer from the address itself. Without it, leave the invitations.
 2. Ask the person which organizations invited them.
-3. Ask an owner or admin of each to cancel the invitation, or run
-   `operatorCancelInvitation` if you have its id.
+3. Ask an owner of each to cancel the invitation in Kontroll. An admin can also
+   do it, except for an invitation to become owner. With the invitation id, you
+   can run `operatorCancelInvitation` yourself (`orgId` and `invitationId`).
+4. Ask them to confirm that it is cancelled.
 
 The API cannot search invitations by address. Tell the person that invitations
 you could not find, and old records of them, can remain.
