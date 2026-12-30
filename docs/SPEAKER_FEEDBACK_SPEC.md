@@ -930,8 +930,9 @@ pure plan step in `buildErasurePlan`):
   erased, as for minting (§5). A version locked in a release that is not
   `active` is never patched, since it would fail the whole erasure on every
   run: the reachable versions still lose the code, the talk is reported as
-  held and its fold waits, and the operator re-runs once the release is
-  published or archived (`docs/SPEAKER_ERASURE_RUNBOOK.md`, step 3d). The
+  held and its fold waits, and the operator unschedules the release, re-runs,
+  then schedules or archives it again, never archiving first
+  (`docs/SPEAKER_ERASURE_RUNBOOK.md`, step 3d). The
   erasure's verification counts a code left on such a talk, responses not
   folded yet (of any conference) and held talks, so it is not `CLEAN` until
   all three are gone. Submit and a code mint (§5) bound themselves, not

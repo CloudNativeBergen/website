@@ -142,6 +142,14 @@ describe('planOrgErasure talk profile snapshots that stay', () => {
           { id: 'versions.rel.talk-1', reason: 'locked' },
           { id: 'talk-elsewhere', reason: 'unclear' },
         ],
+        feedbackHeld: [
+          { talkId: 'talk-1', versionIds: [], reason: 'unlisted' },
+          {
+            talkId: 'talk-foreign',
+            versionIds: ['versions.rel.talk-foreign'],
+            reason: 'scheduled',
+          },
+        ],
       },
     } as unknown as Awaited<ReturnType<typeof eraseSpeakerInPlace>>)
 
@@ -157,5 +165,15 @@ describe('planOrgErasure talk profile snapshots that stay', () => {
       ],
     })
     expect(JSON.stringify(preview)).not.toContain('talk-elsewhere')
+    expect(preview.groups.find((g) => g.kind === 'heldFeedback')).toMatchObject(
+      {
+        action: 'keep',
+        items: [
+          { id: 'talk-1', label: 'Our talk: unlisted' },
+          { id: '', label: expect.stringMatching(/^1 on talks/) },
+        ],
+      },
+    )
+    expect(JSON.stringify(preview)).not.toContain('talk-foreign')
   })
 })

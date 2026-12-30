@@ -18,6 +18,7 @@
  * pretending to revalidate them; the runbook has the manual step.
  */
 
+import { UNSCHEDULE_ADVICE } from '@/lib/speaker/erasure-feedback'
 import { acceptedSharedHandleLines } from '@/lib/speaker/erasure-mentions'
 import {
   ERASED_NOT_VERIFIED,
@@ -229,7 +230,7 @@ async function main(): Promise<number> {
         ? `, ${unfinished.length} talk(s) NOT finished — re-run with --commit (see the runbook, step 3d)`
         : '') +
       (heldFolds.length > 0
-        ? `, ${heldFolds.length} talk(s) HELD (a version in a release that is not active, or releases that could not be listed) — re-run once the release is published or archived, or the releases list again (step 3d)`
+        ? `, ${heldFolds.length} talk(s) HELD (a version in a release that is not active, or releases that could not be listed) — ${UNSCHEDULE_ADVICE}; if the releases could not be listed, re-run once they list again (step 3d)`
         : ''),
   )
   const gained = result.feedbackFolds.filter((f) => f.status === 'ineligible')

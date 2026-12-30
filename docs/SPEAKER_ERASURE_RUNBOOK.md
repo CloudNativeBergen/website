@@ -65,7 +65,8 @@ exactly as below. Then:
    signups and the workshop login, and other references. It shows nothing about
    other organizations: "What remains" is always the one line "Data held by
    other organizations is neither shown nor touched here". A talk profile
-   snapshot the run cannot clear (step 3e) is listed as kept, with the reason.
+   snapshot the run cannot clear (step 3e), and Session Feedback it cannot
+   finish (step 3d), are listed as kept, with the reason.
 2. Type the email address to confirm, and erase. The server plans again from the
    address; it never uses the plan the page showed.
 3. File the verification it prints (`CLEAN`, or `NOT CLEAN` with what was found or
@@ -437,8 +438,13 @@ Read the `Session Feedback:` lines:
   patched), or a run that could not list releases, whether the dry run saw it
   or the run found it only after its pause. The reachable versions
   still lose the code, but the locked copy keeps it and **the fold waits**.
-  Re-run `--commit` once the release is published or archived; publishing it
-  first brings the code back, and the re-run unsets it again;
+  Unschedule the release, which makes it active again, re-run `--commit`, then
+  schedule or archive it again. **Do not archive or publish it first.**
+  Archiving deletes the release's documents from the dataset, so the re-run
+  would not see the copy and could say `CLEAN`, while unarchiving brings it and
+  its code back. Publishing it first brings the code back to the public talk
+  (a re-run unsets it again). If the releases could not be listed, re-run
+  `--commit` once they list again;
 - `NOT finished` after the commit names a talk whose fold stopped part-way (a
   lost connection, an edit racing a chunk). The chunks before it stay folded;
   re-run `--commit` and it folds the rest, counting nothing twice.
@@ -527,8 +533,9 @@ lists `mergedWith`, and the next `--commit` looks again.
 
 Cases nothing finds. Check the talks by hand when they apply:
 
-- **An archived release.** Its documents are not in the dataset, so a snapshot in
-  one is not seen, cleared or counted, and unarchiving the release restores it.
+- **An archived release.** Its documents are not in the dataset, so a snapshot or
+  a Feedback Code in one is not seen, cleared or counted, and unarchiving the
+  release restores it.
   If a release that held one of the person's talks was archived earlier,
   unarchive it **before the first `--commit`** (an erasure from the admin page
   counts as one). If the person is already erased, unarchive it and re-run
@@ -894,7 +901,7 @@ no erasure-time scan.
 | Notification titles naming the person as the actor                          | Hard-deleted at **90 days** by the notification purge. The reference now resolves to "Deleted speaker"; the free text does not change.                                                             |
 | Session Feedback comments on a talk they gave **with another live speaker** | Kept: the talk is theirs too. Folded into totals and deleted **24 months** after the conference, or earlier by an organizer's Remove. A comment may name the person.                               |
 | Session Feedback a talk got **under an earlier conference** (it was moved)  | Not folded or deleted by the erasure (nor by the 24-month fold), and not shown in any `/admin/feedback`; verification counts them, so it is not `CLEAN`. Delete them with the commands in step 3d. |
-| Session Feedback on a talk the run reported **HELD** (step 3d)              | A code on a release copy that is locked, or that the run could not list, and the talk's responses stay until a re-run after the release is published or archived, or the releases list again.      |
+| Session Feedback on a talk the run reported **HELD** (step 3d)              | A code on a release copy that is locked, or that the run could not list, and the talk's responses stay until a re-run after the release is unscheduled (step 3d), or the releases list again.      |
 
 So: **a mention can survive up to two years, and indefinitely in an abstract.**
 Say so.

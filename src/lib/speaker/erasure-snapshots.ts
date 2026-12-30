@@ -33,6 +33,7 @@ import {
   requestCap,
   type TalkDoc,
 } from '@/lib/feedback/talk-versions'
+import { UNSCHEDULE_ADVICE } from './erasure-feedback'
 import type { ErasureDocumentPatch } from './erasure'
 
 /** One stored snapshot that is, or may be, the subject's. */
@@ -209,8 +210,7 @@ export function planSpeakerSnapshotErasure(inputs: SpeakerSnapshotInputs): {
         .filter((c) => c.attributed && c.locked)
         .map((c) => ({
           id: c.id,
-          reason:
-            'the copy waits in a release that is not active (Sanity locks it): unschedule the release, re-run, then schedule or archive it again. Do not archive it first: that only hides the copy, and unarchiving brings it back',
+          reason: `the copy waits in a release that is not active (Sanity locks it): ${UNSCHEDULE_ADVICE}`,
         })),
       ...inputs.unlistedTalkIds.map((id) => ({
         id,

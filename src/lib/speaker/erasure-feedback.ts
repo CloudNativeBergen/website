@@ -19,9 +19,10 @@
  * every run. So such a version is never patched: the plan reports the talk as
  * held, the reachable versions still lose the code, and the fold waits (the
  * fold holds a talk with a locked version for the same reason). The same when
- * the releases cannot be listed. The operator re-runs once the release is
- * published or archived; publishing it first would bring the code back, and
- * the re-run unsets it again.
+ * the releases cannot be listed. For a locked version the operator follows
+ * {@link UNSCHEDULE_ADVICE}. Archiving a release deletes its documents from the
+ * dataset and unarchiving restores them, so a re-run after archiving would not
+ * see the copy and its code.
  *
  * Every revision comes from the doc endpoint through the release-aware client
  * (`readTalkVersions`), which is also the API version the erasure transaction
@@ -75,8 +76,12 @@ export interface SpeakerFeedbackPlan {
   /** Talks whose responses are folded after the transaction. */
   foldTalkIds: string[]
   /** Talks the erasure cannot finish: a locked version, or unlisted releases. */
-  held: { talkId: string; reason: string }[]
+  held: { talkId: string; reason: string; versionIds: string[] }[]
 }
+
+/** What to do about a copy in a release that is not `active`. */
+export const UNSCHEDULE_ADVICE =
+  'unschedule the release, re-run, then schedule or archive it again. Do not archive it first: that only hides the copy, and unarchiving brings it back'
 
 /** Each request of the gather ends after this long. */
 const REQUEST_TIMEOUT_MS = 10_000
@@ -233,17 +238,19 @@ export function planSpeakerFeedbackErasure(
     }
     const lockedCode = t.locked.some((d) => d.feedbackCode !== undefined)
     const foldable = t.releasesListed && t.locked.length === 0
+    const versionIds = t.locked.map((d) => d._id)
     if (!t.releasesListed) {
       plan.held.push({
         talkId: t.talk._id,
+        versionIds,
         reason:
           'the releases could not be listed: a release version may still hold the code, and the fold waits; re-run',
       })
     } else if (lockedCode || (t.responses > 0 && !foldable)) {
       plan.held.push({
         talkId: t.talk._id,
-        reason:
-          'a version waits in a release that is not active (Sanity locks it): it keeps the code and the fold waits; re-run once the release is published or archived',
+        versionIds,
+        reason: `a version waits in a release that is not active (Sanity locks it): it keeps the code and the fold waits; ${UNSCHEDULE_ADVICE}`,
       })
     }
     if (t.responses > 0 && foldable) plan.foldTalkIds.push(t.talk._id)

@@ -130,6 +130,7 @@ import {
   stillSubjectsAlone,
   residualSpeakerFeedback,
   type SpeakerFeedbackInputs,
+  type SpeakerFeedbackPlan,
 } from './erasure-feedback'
 import {
   fetchSpeakerSnapshotInputs,
@@ -532,7 +533,7 @@ export interface ErasurePlan {
    * in a release keeps its code, or the releases could not be listed. Never
    * patched (a locked version would fail the whole transaction); re-run.
    */
-  feedbackHeld: { talkId: string; reason: string }[]
+  feedbackHeld: SpeakerFeedbackPlan['held']
   /**
    * Talk documents whose profile snapshot this run cannot clear, and why: a
    * locked release copy, a snapshot that names nobody on a co-spoken talk, or
@@ -1566,8 +1567,8 @@ export interface ErasureVerification {
     /**
      * Such talks the erasure could not finish: a version locked in a release,
      * or releases that could not be listed (a release copy may then still
-     * hold the code unseen). Re-run once the release is published or
-     * archived, or the releases list again.
+     * hold the code unseen). Unschedule the release, re-run, then
+     * schedule or archive it again; or re-run once the releases list again.
      */
     feedbackHeld: number
     /**
