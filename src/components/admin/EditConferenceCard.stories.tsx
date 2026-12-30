@@ -517,7 +517,7 @@ export const TicketingFieldsetPartlySaved: Story = {
     await expect(await screen.findByRole('alert')).toHaveTextContent(
       'Only partly saved',
     )
-    await expect(event).toHaveValue('888888')
+    await expect(event).toHaveValue(888888)
   },
 }
 
