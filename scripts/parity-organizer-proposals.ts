@@ -320,6 +320,8 @@ async function compareConference(conferenceId: string, orgId: string) {
 }
 
 async function main() {
+  // The shared reads log whole errors, and a message can quote a document.
+  console.warn = console.error = () => {}
   // groq-global: an operator's parity run covers every conference.
   const conferences = await clientReadUncached.fetch<
     { _id: string; orgId: string | null }[]
@@ -347,6 +349,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(`FAILED: ${(e as Error).name}`)
+  console.log(`FAILED: ${(e as Error).name}`)
   process.exit(2)
 })

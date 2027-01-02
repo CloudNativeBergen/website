@@ -27,6 +27,7 @@ const api: ApiOrganizerProposal = {
   audiences: [],
   description: null,
   outline: null,
+  prerequisites: null,
   topics: [],
   coSpeakerInvitations: [],
   attachments: [{ key: 'a1', kind: 'file' }],
@@ -57,9 +58,37 @@ const detail: ApiOrganizerProposalDetail = {
 describe('organizer proposals from the API', () => {
   it('leaves out what the API has no value for', () => {
     const p = fromApiProposal(api, conference)
-    for (const field of ['format', 'level', 'language', 'outline'])
+    for (const field of [
+      'format',
+      'level',
+      'language',
+      'outline',
+      'prerequisites',
+    ])
       expect(p).not.toHaveProperty(field)
     expect(p.speakers?.[0]).not.toHaveProperty('email')
+  })
+
+  it('carries the prerequisites', () => {
+    const p = fromApiProposal({ ...api, prerequisites: 'Git' }, conference)
+    expect(p.prerequisites).toBe('Git')
+  })
+
+  it('answers a blank title or name as an empty string', () => {
+    const p = fromApiProposal(
+      {
+        ...api,
+        title: null,
+        topics: [{ id: 't1', title: null, description: null, color: null }],
+        speakers: [{ ...speaker, name: null }],
+      },
+      conference,
+    )
+    expect([p.title, p.topics?.[0].title, p.speakers?.[0].name]).toEqual([
+      '',
+      '',
+      '',
+    ])
   })
 
   it('keeps every speaker and whether each has spoken before', () => {

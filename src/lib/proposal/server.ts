@@ -119,9 +119,10 @@ async function organizerProposalsFromApi(
       ? await fetchOrganizerProposals(host, conferenceId, jwt)
       : null
   } catch (err) {
-    // A JSON parse error quotes the answer, which holds personal data.
-    const reason =
-      err instanceof SyntaxError ? 'not JSON' : (err as Error).message
+    // Only the konf-api client throws a plain Error, with a text safe to log.
+    // Another error's message can quote the answer, which holds personal data.
+    const e = err as Error
+    const reason = e.constructor === Error ? e.message : e.name
     console.warn(
       `[konf-api] proposals falling back to Sanity for ${conferenceId}: ${reason}`,
     )

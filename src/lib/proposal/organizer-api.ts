@@ -5,7 +5,8 @@
  * `scripts/parity-organizer-proposals.ts` can run it on either.
  *
  * What the API has no value for stays absent: an empty string would reach the
- * edit form and be saved over a talk that has none.
+ * edit form and be saved over a talk that has none. Titles and speaker names
+ * are the exception, because their readers call string methods on them.
  */
 import type { Attachment } from '@/lib/attachment/types'
 import type { CoSpeakerInvitationMinimal } from '@/lib/cospeaker/types'
@@ -102,7 +103,7 @@ const row = <T>({ id, ...rest }: { id: string }, extra: object = {}): T =>
   ) as T
 
 // The edit form keeps only topics with a `title` key and speakers with a `name`
-// key, and saves that list back: those two are never left out.
+// key, and saves that list back, so those two keys are always there.
 const topic = (t: ApiTopic) =>
   row<OrganizerProposalTopic>({ ...t, title: t.title ?? '' })
 
