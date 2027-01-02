@@ -2573,6 +2573,7 @@ describe('schema', () => {
       'status',
       'title',
       'topicIds',
+      'topics',
       'tos',
       'updatedAt',
       'withdrawnReason',
