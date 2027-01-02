@@ -26,6 +26,7 @@ import {
   isObjectType,
   buildSchema,
   parse,
+  print,
   Kind,
   type OperationDefinitionNode,
   type GraphQLArgument,
@@ -2781,14 +2782,23 @@ describe('operator lane: an admitted user without an organization', () => {
     const seen: Record<string, unknown> = {}
     let envelopes = 0
     for (const { query, roots } of queries(TENANTS)) {
-      const { data } = JSON.parse(await run(query, as())) as Body
-      envelopes += await expectUserEnvelopes()
-      for (const [alias, field] of Object.entries(roots))
-        if (data?.[alias] != null) seen[field] = data[alias]
+      const op = parse(query).definitions[0] as OperationDefinitionNode
+      // One root per document: a refused non-null field nulls the whole
+      // response and would hide what its neighbours answered.
+      for (const root of op.selectionSet.selections) {
+        const body = await run(`{ ${print(root)} }`, as())
+        // Seeded row values carry these tags; the probe ids do not.
+        expect(body, print(root)).not.toMatch(/TENANT_[AB]/)
+        envelopes += await expectUserEnvelopes()
+        for (const [key, v] of Object.entries(
+          (JSON.parse(body) as Body).data ?? {},
+        ))
+          if (v != null) seen[roots[key]] = v
+      }
     }
     expect(envelopes).toBeGreaterThan(0)
     // Everything that answers at all. A new field here needs a decision.
-    expect(seen).toEqual({})
+    expect(seen).toEqual({ myOrganizations: [] })
   })
 
   it("is refused on every organization's host, before any subgraph read", async () => {
