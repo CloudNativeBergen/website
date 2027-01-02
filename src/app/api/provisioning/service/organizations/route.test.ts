@@ -24,7 +24,7 @@ vi.mock('@/lib/provisioning/rateLimit', () => ({
 }))
 
 const { SignJWT, exportSPKI, generateKeyPair } = await import('jose')
-const { POST } = await import('./route')
+const { POST, maxDuration } = await import('./route')
 const { bodyHash } = await import('@/lib/provisioning/service')
 
 const BODY = JSON.stringify({
@@ -135,6 +135,63 @@ describe('POST /api/provisioning/service/organizations', () => {
     const res = await post(await sign())
     expect(res.status).toBe(409)
     expect(await res.json()).toEqual({ error: 'conflict', code: 'slug_taken' })
+  })
+
+  it('answers 409 when no address can be made, and 500 only when unsure', async () => {
+    provisionOrganization.mockResolvedValue({
+      ok: false,
+      rejection: { code: 'no_host_available', slug: 'nova' },
+    })
+    const refused = await post(await sign())
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toEqual({
+      error: 'conflict',
+      code: 'no_host_available',
+    })
+
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {})
+    provisionOrganization.mockResolvedValue({
+      ok: false,
+      rejection: { code: 'commit_failed', cause: new Error('x') },
+    })
+    const unsure = await post(await sign())
+    expect(unsure.status).toBe(500)
+    expect(await unsure.json()).toEqual({ error: 'internal_error' })
+  })
+
+  const withInput = (extra: object) => {
+    const parsed = JSON.parse(BODY)
+    return JSON.stringify({ ...parsed, input: { ...parsed.input, ...extra } })
+  }
+  const provisioned = async (body: string) => {
+    provisionOrganization.mockClear()
+    expect((await post(await sign({ body }), body)).status).toBe(200)
+    return provisionOrganization.mock.calls[0][0]
+  }
+
+  it('passes on a proven owner address only when told so', async () => {
+    const proven = await provisioned(withInput({ ownerVerified: true }))
+    expect(proven.organizer.emailVerified).toBe(true)
+    // No key at all otherwise: it would change the hash an older receipt holds.
+    for (const body of [BODY, withInput({ ownerVerified: false })]) {
+      expect(Object.keys((await provisioned(body)).organizer)).toEqual([
+        'name',
+        'email',
+      ])
+    }
+  })
+
+  it('uses contactEmail for the organization, else the owner address', async () => {
+    const own = await provisioned(withInput({ contactEmail: 'hi@nova.org' }))
+    expect(own.organization.contactEmail).toBe('hi@nova.org')
+    expect(own.organizer.email).toBe('owner@nova.org')
+    expect((await provisioned(BODY)).organization.contactEmail).toBe(
+      'owner@nova.org',
+    )
+  })
+
+  it('bounds one attempt to 60 seconds', () => {
+    expect(maxDuration).toBe(60)
   })
 
   it('rejects input the wizard schema rejects, before provisioning', async () => {

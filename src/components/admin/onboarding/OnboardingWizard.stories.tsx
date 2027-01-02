@@ -34,7 +34,11 @@ const handlers = [
         data: {
           slugTaken: false,
           takenDomains: [],
-          organizer: { matchCount: 1, match: { name: 'Kari Nordmann' } },
+          organizer: {
+            matchCount: 1,
+            ambiguous: false,
+            match: { name: 'Kari Nordmann' },
+          },
         },
       },
     }),
@@ -224,9 +228,9 @@ export const OrganizationValidation: Story = {
 }
 
 /**
- * Ambiguity gate — an organizer email matching SEVERAL speaker accounts is a
- * deterministic server rejection, so the step blocks (not just warns) until
- * the duplicates are merged.
+ * Ambiguity gate — an organizer email that does not name one speaker account is
+ * a deterministic server rejection, so the step blocks (not just warns), also
+ * when a single account matched.
  */
 export const OrganizationAmbiguousOrganizer: Story = {
   args: {
@@ -243,7 +247,7 @@ export const OrganizationAmbiguousOrganizer: Story = {
               data: {
                 slugTaken: false,
                 takenDomains: [],
-                organizer: { matchCount: 2, match: null },
+                organizer: { matchCount: 1, ambiguous: true, match: null },
               },
             },
           }),
@@ -253,9 +257,13 @@ export const OrganizationAmbiguousOrganizer: Story = {
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await canvas.findByText(/matches several speaker accounts/i, undefined, {
-      timeout: 5000,
-    })
+    await canvas.findByText(
+      /does not identify one speaker account/i,
+      undefined,
+      {
+        timeout: 5000,
+      },
+    )
     await expect(
       await canvas.findByRole('button', { name: /next/i }),
     ).toBeDisabled()

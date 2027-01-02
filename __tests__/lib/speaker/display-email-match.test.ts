@@ -26,7 +26,11 @@ vi.mock('@/lib/sanity/client', () => ({
   clientWrite: { fetch: fetchMock, create: createMock, patch: patchMock },
   speakerImageUrl: vi.fn(),
 }))
-vi.mock('next/cache', () => ({ cacheLife: vi.fn(), cacheTag: vi.fn() }))
+vi.mock('next/cache', () => ({
+  cacheLife: vi.fn(),
+  cacheTag: vi.fn(),
+  revalidateTag: vi.fn(),
+}))
 vi.mock('@/lib/profile/github', () => ({ verifiedEmails: verifiedEmailsMock }))
 vi.mock('@/lib/organization/sanity', () => ({
   getOrganizationRefForCurrentConference: async () => null,
@@ -163,10 +167,10 @@ describe('display email as a match key (#807)', () => {
 describe('provisioning organizer lookup follows the same rule', () => {
   it('matches an invitee and a knownEmails entry, not a display email alone', async () => {
     expect(await findSpeakersByEmail('invitee@example.com')).toEqual([
-      { _id: 'sp-invitee', name: 'Invitee' },
+      { _id: 'sp-invitee', name: 'Invitee', displayOnlyWithLogin: false },
     ])
     expect(await findSpeakersByEmail('owner@example.com')).toEqual([
-      { _id: 'sp-signed-in', name: 'Signed In' },
+      { _id: 'sp-signed-in', name: 'Signed In', displayOnlyWithLogin: false },
     ])
     expect(await findSpeakersByEmail('unverified@example.com')).toEqual([])
   })

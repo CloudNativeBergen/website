@@ -11,6 +11,7 @@ import {
   wildcardFormForHost,
   domainEntriesOverlap,
 } from '@/lib/conference/domains'
+import { expireEditionHosts } from '@/lib/conference/platformEditionHosts'
 import {
   derivePlatformHosts,
   getDomainVerification,
@@ -53,9 +54,10 @@ import { buildOnboardingDocuments, type OnboardingInput } from './create'
  *     semantics — exact OR single-label wildcard, in both directions
  *     ({@link findConflictingDomains}) — an overlap would silently steal
  *     another tenant's routing;
- *   - the organizer email must resolve to AT MOST one existing speaker; on
- *     several matches the duplicate accounts must be merged first — silently
- *     picking one risks binding the tenant to the wrong person.
+ *   - the organizer email must resolve to AT MOST one existing speaker, and not
+ *     to a signed-in account by its display address alone
+ *     ({@link isAmbiguousOrganizer}) — silently picking one risks binding the
+ *     tenant to the wrong person.
  *
  * MEMBERSHIP MECHANICS: an existing speaker is PATCHED (org membership
  * appended) in the same transaction; a brand-new speaker document is created
@@ -302,20 +304,30 @@ export async function isOrgSlugTaken(slug: string): Promise<boolean> {
 export interface SpeakerMatch {
   _id: string
   name?: string
+  /** Matched on the display `email` alone, and the speaker has a login. */
+  displayOnlyWithLogin?: boolean
 }
+
+/**
+ * Whether the matches fail to name ONE person: several speakers, or a single
+ * one that already has a login but never confirmed this address.
+ */
+export const isAmbiguousOrganizer = (matches: SpeakerMatch[]): boolean =>
+  matches.length > 1 || matches[0]?.displayOnlyWithLogin === true
 
 /**
  * Speakers whose login match-set contains the given normalized email: their
  * `knownEmails`, or the display `email` only for a speaker with no
- * `knownEmails` yet (#807), the same rule as `getOrCreateSpeaker`. Oldest-first, bounded, so the
- * caller can deterministically pick a single match and detect duplicates.
+ * `knownEmails` yet (#807), and never a ticket-granted address (#1914): the
+ * same rule as `getOrCreateSpeaker`. Oldest-first, bounded, so the caller can
+ * deterministically pick a single match and detect duplicates.
  */
 export async function findSpeakersByEmail(
   email: string,
 ): Promise<SpeakerMatch[]> {
   const speakers = await clientReadUncached.fetch<SpeakerMatch[] | null>(
     // groq-global: identity is a global person — the named organizer may already exist as a speaker of any tenant's conference (#615).
-    `*[_type == "speaker" && (${DISPLAY_EMAIL_MATCHABLE} && lower(email) == $email || count((knownEmails[])[lower(@) == $email]) > 0)] | order(_createdAt asc) [0...5] { _id, name }`,
+    `*[_type == "speaker" && (${DISPLAY_EMAIL_MATCHABLE} && lower(email) == $email || count((knownEmails[])[lower(@) == $email && !(lower(@) in coalesce(^.ticketEmailGrants[].email, []))]) > 0)] | order(_createdAt asc) [0...5] { _id, name, "displayOnlyWithLogin": ${DISPLAY_EMAIL_MATCHABLE} && count(coalesce(providers, [])) > 0 }`,
     { email },
   )
   return speakers ?? []
@@ -459,6 +471,16 @@ async function mintChallenges(
 }
 
 /**
+ * Make the new conference visible. Its own hosts are EXPIRED, because "no
+ * conference on this host" may be cached for them; every tenant shares the
+ * other tag, so that one is only marked stale.
+ */
+function refreshTenant(conferenceId: string, domains: string[]): void {
+  revalidateTag('content:conferences', 'default')
+  expireEditionHosts([{ _id: conferenceId, domains }])
+}
+
+/**
  * Create a NEW TENANT: organization + first conference + organizer membership
  * for the named user — ALL-OR-NOTHING in one Sanity transaction (a failure
  * writes NOTHING; the caller simply re-runs).
@@ -475,6 +497,12 @@ async function mintChallenges(
  * The receipt is what makes the retry SAFE rather than merely refused — a
  * timed-out caller that retries gets the original ids back, so a lost response
  * never strands a tenant the control panel does not know about.
+ *
+ * A REJECTION other than `commit_failed` is DEFINITE: the receipt was read
+ * again after the check that refused, so nothing was committed under this key.
+ * The exception is `idempotency_conflict`: the key HAS committed, with another
+ * input, so a caller must never treat it as free to undo.
+ * When that read fails the call throws, and the caller must retry.
  */
 export async function provisionOrganization(
   input: OnboardingInput,
@@ -486,23 +514,34 @@ export async function provisionOrganization(
     : null
   const inputHash = inputHashOf(input, options.createdBy)
 
-  if (receiptId) {
-    const existing = await readReceipt(receiptId)
-    if (existing?.organizationId) {
-      if (!sameInput(existing, inputHash))
-        return { ok: false, rejection: { code: 'idempotency_conflict' } }
-      return {
-        ok: true,
-        ...existing,
-        organizerMatchedName: null,
-        challenges: await mintChallenges(
-          existing.conferenceId,
-          existing.domains ?? [],
-        ),
-        replayed: true,
-      }
+  /** The answer this key already has, or null. Throws if it cannot be read. */
+  const replay = async (): Promise<ProvisionOutcome | null> => {
+    const receipt = receiptId ? await readReceipt(receiptId) : null
+    if (!receipt?.organizationId) return null
+    if (!sameInput(receipt, inputHash))
+      return { ok: false, rejection: { code: 'idempotency_conflict' } }
+    const challenges = await mintChallenges(
+      receipt.conferenceId,
+      receipt.domains ?? [],
+    )
+    // Again on a replay: the first attempt may have died before its refresh.
+    refreshTenant(receipt.conferenceId, receipt.domains ?? [])
+    return {
+      ok: true,
+      ...receipt,
+      organizerMatchedName: null,
+      challenges,
+      replayed: true,
     }
   }
+  // AFTER the check that refuses, never before it: this key's own commit can
+  // land in between, and the check then finds what this key created.
+  const refuse = async (
+    rejection: ProvisionRejection,
+  ): Promise<ProvisionOutcome> => (await replay()) ?? { ok: false, rejection }
+
+  const replayed = await replay()
+  if (replayed) return replayed
 
   // The tenant's ADDRESSES, decided before anything is read or written: the
   // minted `<slug>.<suffix>` + `<slug>-<year>.<suffix>` pair, plus whatever the
@@ -516,19 +555,13 @@ export async function provisionOrganization(
   // the point is not that this tenant lacks an address, it is that this slug
   // must never be allowed to take one of the platform's own hostnames.
   if (refusal === 'reserved') {
-    return {
-      ok: false,
-      rejection: { code: 'reserved_slug', slug: input.organization.slug },
-    }
+    return refuse({ code: 'reserved_slug', slug: input.organization.slug })
   }
   if (domains.length === 0) {
     // Refuse LOUDLY. Committing here is what produced the ghost tenants: an
     // organization and a conference that no host serves and no organizer can
     // reach, indistinguishable from a successful provision to the caller.
-    return {
-      ok: false,
-      rejection: { code: 'no_host_available', slug: input.organization.slug },
-    }
+    return refuse({ code: 'no_host_available', slug: input.organization.slug })
   }
 
   const [slugTaken, taken, speakerMatches] = await Promise.all([
@@ -541,19 +574,16 @@ export async function provisionOrganization(
   ])
 
   if (slugTaken) {
-    return {
-      ok: false,
-      rejection: { code: 'slug_taken', slug: input.organization.slug },
-    }
+    return refuse({ code: 'slug_taken', slug: input.organization.slug })
   }
   const domainRejection = rejectTakenDomains(
     taken,
     platformHosts,
     input.organization.slug,
   )
-  if (domainRejection) return { ok: false, rejection: domainRejection }
-  if (speakerMatches.length > 1) {
-    return { ok: false, rejection: { code: 'ambiguous_organizer' } }
+  if (domainRejection) return refuse(domainRejection)
+  if (isAmbiguousOrganizer(speakerMatches)) {
+    return refuse({ code: 'ambiguous_organizer' })
   }
   const existingSpeaker = speakerMatches[0] ?? null
 
@@ -607,35 +637,14 @@ export async function provisionOrganization(
     }
     await tx.commit()
   } catch (error) {
-    // A LOST RACE looks exactly like a failure here: the concurrent twin
-    // committed the receipt first, so this transaction was rejected in full and
-    // wrote nothing. Re-read the receipt — if it now exists, the tenant was
-    // created once and this caller gets those ids, not a second organization.
-    if (receiptId) {
-      const winner = await readReceipt(receiptId).catch(() => null)
-      if (winner?.organizationId) {
-        if (!sameInput(winner, inputHash))
-          return { ok: false, rejection: { code: 'idempotency_conflict' } }
-        return {
-          ok: true,
-          ...winner,
-          organizerMatchedName: null,
-          challenges: await mintChallenges(
-            winner.conferenceId,
-            winner.domains ?? [],
-          ),
-          replayed: true,
-        }
-      }
-    }
+    // A LOST RACE, or a commit whose reply was lost, looks exactly like a
+    // failure here. Every answer below goes through `refuse`, so a receipt
+    // that exists by then replays the tenant that was created once.
     // A concurrent provision under a different key took the same slug first:
     // its organization now holds the slug, or the id this transaction tried
     // to create.
     if (await isOrgSlugTaken(input.organization.slug).catch(() => false)) {
-      return {
-        ok: false,
-        rejection: { code: 'slug_taken', slug: input.organization.slug },
-      }
+      return refuse({ code: 'slug_taken', slug: input.organization.slug })
     }
     // Or one under a different slug took one of our domains: its lock beat
     // ours, and its conference (same transaction) now claims the domain.
@@ -644,7 +653,7 @@ export async function provisionOrganization(
       platformHosts,
       input.organization.slug,
     )
-    if (lost) return { ok: false, rejection: lost }
+    if (lost) return refuse(lost)
     // A live lock with no conference behind it: the holder's conference was
     // deleted inside the lock window. Still a claim, not a server failure.
     const locked = await clientReadUncached
@@ -659,15 +668,18 @@ export async function provisionOrganization(
       platformHosts,
       input.organization.slug,
     )
-    if (lockRejection) return { ok: false, rejection: lockRejection }
-    return { ok: false, rejection: { code: 'commit_failed', cause: error } }
+    if (lockRejection) return refuse(lockRejection)
+    return refuse({ code: 'commit_failed', cause: error }).catch(
+      (readError) => {
+        // The read error is what the caller sees; keep the reason for the failure.
+        console.error('[provisioning] tenant commit failed', error)
+        throw readError
+      },
+    )
   }
 
   const challenges = await mintChallenges(conference._id, domains)
-
-  // A new conference document exists; bust the shared conferences tag so domain
-  // resolution can see it once its domain actually routes here.
-  revalidateTag('content:conferences', 'default')
+  refreshTenant(conference._id, domains)
 
   return {
     ok: true,

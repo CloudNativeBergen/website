@@ -8,6 +8,7 @@ import { DOMAIN_ALREADY_CLAIMED } from '@/lib/conference/domains'
 import {
   findConflictingDomains,
   findSpeakersByEmail,
+  isAmbiguousOrganizer,
   isOrgSlugTaken,
   provisionOrganization,
   type ProvisionRejection,
@@ -20,9 +21,9 @@ import {
 /** Message prefix when the organization slug is already taken. */
 export const ORG_SLUG_ALREADY_TAKEN = 'Already used by another organization'
 
-/** Message when the organizer email matches SEVERAL speaker accounts. */
+/** Message when the organizer email does not name ONE speaker account. */
 export const AMBIGUOUS_ORGANIZER_EMAIL =
-  'That email matches multiple speaker accounts — resolve the duplicates before onboarding this organizer'
+  'That email does not identify one speaker account. Merge duplicate accounts, or ask the person to sign in with this email first'
 
 /** Prefix when the address minted from the org slug is already claimed. The
  * slug itself is free, so the wizard must point at the ADDRESS, not the slug. */
@@ -125,7 +126,7 @@ export const onboardingRouter = router({
   /**
    * Preflight probe for the wizard's inline feedback: org-slug availability,
    * globally-claimed domains among the typed ones, and whether the organizer
-   * email resolves to an existing speaker account (or ambiguously to several).
+   * email resolves to an existing speaker account (or to none for certain).
    * Read-only.
    */
   validateSetup: platformProcedure
@@ -141,15 +142,20 @@ export const onboardingRouter = router({
               [] as Awaited<ReturnType<typeof findSpeakersByEmail>>,
             ),
       ])
+      const ambiguous = isAmbiguousOrganizer(matches)
 
       return {
         slugTaken,
         takenDomains: taken,
         organizer: {
           matchCount: matches.length,
+          // The rule createOrganization refuses by.
+          ambiguous,
           // Only the unambiguous single match is surfaced by name.
           match:
-            matches.length === 1 ? { name: matches[0].name ?? null } : null,
+            matches.length === 1 && !ambiguous
+              ? { name: matches[0].name ?? null }
+              : null,
         },
       }
     }),

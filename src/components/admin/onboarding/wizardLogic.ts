@@ -181,9 +181,9 @@ export function organizerComplete(o: OrganizerState): boolean {
  * Whether the wizard may advance FROM `step`. Review has no "next".
  *
  * `organizerAmbiguous` mirrors the server's AMBIGUOUS_ORGANIZER_EMAIL rule
- * (the probe's `matchCount > 1`): createOrganization deterministically rejects
+ * (the probe's `ambiguous`): createOrganization deterministically rejects
  * such an email, so the Organization step must not let the operator walk into
- * a guaranteed failure — the duplicates have to be merged first.
+ * a guaranteed failure — the duplicates have to be resolved first.
  */
 export function canProceed(
   step: WizardStepId,

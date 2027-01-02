@@ -112,6 +112,9 @@ export interface OnboardingOrganizerInput {
   name: string
   /** Normalized (lowercased/trimmed) by the caller. */
   email: string
+  /** Set only by a caller that knows the person proved this address. No form
+   * or API schema carries it. Absent, never false: it is part of the input hash. */
+  emailVerified?: true
 }
 
 export interface OnboardingInput {
@@ -184,6 +187,11 @@ export function buildOnboardingDocuments(
         // sign-in via verified-email intersection (`lower(email) in $emails`,
         // see getOrCreateSpeaker) and backfills the slug then.
         email: input.organizer.email,
+        // The login match-set holds proven addresses only; a typed one stays a
+        // display email.
+        ...(input.organizer.emailVerified
+          ? { knownEmails: [input.organizer.email] }
+          : {}),
         organizations: [
           { _type: 'reference', _ref: organizationId, _key: organizationId },
         ],
