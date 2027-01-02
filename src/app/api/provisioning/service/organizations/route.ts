@@ -23,13 +23,18 @@ import { CreateOrganizationSchema } from '@/server/schemas/onboarding'
  * gateway and tenant-directory (`requirePlatform`). Unset keys refuse everyone.
  *
  *   body: { idempotencyKey, input: { name, slug, conferenceTitle, startDate,
- *           endDate, domain?, ownerEmail } }
+ *           endDate, domain?, ownerEmail, ownerVerified?, contactEmail? } }
+ *     ownerVerified: the person proved `ownerEmail`; omit when it was typed.
+ *     contactEmail: the public contact address; defaults to `ownerEmail`.
  *   200 { organizationId, conferenceId, replayed }
  *   400 { error: "invalid_request", code }
  *   401 { error: "unauthorized" }
- *   409 { error: "conflict", code }
- *   500 { error: "internal_error" }
+ *   409 { error: "conflict", code }      nothing was created under this key
+ *   500 { error: "internal_error" }      unknown; retry with the same key
  */
+
+/** Bounds how long an attempt can keep writing after its caller gave up. */
+export const maxDuration = 60
 
 const Body = z.object({
   idempotencyKey: z
@@ -45,6 +50,8 @@ const Body = z.object({
     endDate: z.string(),
     domain: z.string().nullish(),
     ownerEmail: z.string(),
+    ownerVerified: z.boolean().nullish(),
+    contactEmail: z.string().nullish(),
   }),
 })
 
@@ -81,7 +88,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       organization: {
         name: input.name,
         slug: input.slug,
-        contactEmail: input.ownerEmail,
+        contactEmail: input.contactEmail ?? input.ownerEmail,
       },
       conference: {
         title: input.conferenceTitle,
@@ -100,10 +107,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return NextResponse.json({ error: 'rate_limited' }, { status: 429 })
     }
 
-    const outcome = await provisionOrganization(parsed.data, {
-      idempotencyKey,
-      createdBy: operatorId,
-    })
+    const { organizer } = parsed.data
+    const outcome = await provisionOrganization(
+      input.ownerVerified
+        ? { ...parsed.data, organizer: { ...organizer, emailVerified: true } }
+        : parsed.data,
+      { idempotencyKey, createdBy: operatorId },
+    )
     if (!outcome.ok) {
       const { rejection } = outcome
       if (rejection.code === 'commit_failed') {
@@ -111,8 +121,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       } else {
         console.warn(`[provisioning/service] refused (${rejection.code})`)
       }
-      return rejection.code === 'commit_failed' ||
-        rejection.code === 'no_host_available'
+      return rejection.code === 'commit_failed'
         ? NextResponse.json({ error: 'internal_error' }, { status: 500 })
         : NextResponse.json(
             { error: 'conflict', code: rejection.code },

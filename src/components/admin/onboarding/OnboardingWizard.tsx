@@ -208,9 +208,9 @@ export function OnboardingWizard({
     probe.organizerEmail === organizerEmail && EMAIL_RE.test(organizerEmail)
       ? availability.data?.organizer
       : undefined
-  // An ambiguous email (several speaker accounts) is a DETERMINISTIC server
-  // rejection — gate progression/creation on it, don't just warn.
-  const organizerAmbiguous = (organizerProbe?.matchCount ?? 0) > 1
+  // An ambiguous email is a DETERMINISTIC server rejection — gate
+  // progression/creation on it, don't just warn.
+  const organizerAmbiguous = organizerProbe?.ambiguous ?? false
 
   const createMutation = api.onboarding.createOrganization.useMutation({
     onSuccess: (data) => {
@@ -398,7 +398,7 @@ export function OnboardingWizard({
                   />
                 </Field>
               </div>
-              {organizerProbe && organizerProbe.matchCount === 1 && (
+              {organizerProbe?.matchCount === 1 && !organizerAmbiguous && (
                 <p className="mt-2 text-xs text-green-700 dark:text-green-400">
                   Matches the existing account{' '}
                   <span className="font-semibold">
@@ -413,10 +413,11 @@ export function OnboardingWizard({
                   first sign in with this email.
                 </p>
               )}
-              {organizerProbe && organizerProbe.matchCount > 1 && (
+              {organizerAmbiguous && (
                 <p className="mt-2 text-xs text-red-600 dark:text-red-400">
-                  This email matches several speaker accounts. Merge the
-                  duplicates before onboarding this organizer.
+                  This email does not identify one speaker account. Merge
+                  duplicate accounts, or ask the person to sign in with this
+                  email first.
                 </p>
               )}
             </div>
