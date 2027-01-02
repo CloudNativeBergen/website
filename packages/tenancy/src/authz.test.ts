@@ -219,7 +219,7 @@ describe('cross-reader: old predicates vs can()', () => {
       !!e.userId &&
       (e.scopes.includes(OP) ||
         lowerRoles(e).some((r) => r === 'owner' || r === 'admin')),
-    // identity isOrganizer (speakerDirectory), tenant lane
+    // identity mayReadDirectory (speakerDirectory), its role half, tenant lane
     I6: (e: E) =>
       !!e.userId &&
       (e.scopes.includes(OP) ||

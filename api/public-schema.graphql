@@ -775,7 +775,7 @@ type Query {
   operatorFindLogin(email: String, userId: ID): [OperatorLogin!]
 
   """
-  Network and public speaker profiles, for organizers only; null for anyone else. Never private profiles, user ids or emails.
+  Network and public speaker profiles, for owners and admins of an organization on the Basic or Pro plan, and platform operators; null for anyone else. Never private profiles, user ids or emails.
   """
   speakerDirectory(after: String, first: Int = 50, query: String): SpeakerDirectoryPage
   program: Program

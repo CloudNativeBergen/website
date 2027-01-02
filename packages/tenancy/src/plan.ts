@@ -74,6 +74,8 @@ export const PLAN_GATES = {
   'api_client.create': 'basic',
   /** A personal access token with any write scope. */
   'pat.create_write': 'basic',
+  /** Searching the shared speaker directory (owner decision 2026-12-30). */
+  'speaker_directory.read': 'basic',
 } as const satisfies Record<string, Exclude<Plan, 'free'>>
 
 export type PlanGate = keyof typeof PLAN_GATES

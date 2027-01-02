@@ -130,7 +130,7 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
     )
   }
 
-  const lastUpdated = 'December 30, 2026'
+  const lastUpdated = 'January 2, 2027'
   const legal = await resolveLegalConfig(conference)
   const contactEmail = legal.contactEmail
   // EMPTY when no legal entity could be resolved. `legal.controllerResolved`
@@ -386,11 +386,11 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
                               • Visibility can be &apos;network&apos; (the
                               default for new profiles), meaning organizers
                               (owners and admins) of any organization on the
-                              konf platform, and platform operators, can see the
-                              profile in a speaker directory, or
-                              &apos;private&apos; (which opts out, so only
-                              conferences you submit to see it). You can change
-                              it at any time
+                              konf platform&apos;s Basic or Pro plan, and
+                              platform operators, can see the profile in a
+                              speaker directory, or &apos;private&apos; (which
+                              opts out, so only conferences you submit to see
+                              it). You can change it at any time
                             </li>
                             <li>
                               • Profiles imported from earlier speaker records
@@ -1803,12 +1803,13 @@ async function CachedPrivacyContent({ domain }: { domain: string }) {
                               : When your global speaker profile visibility is
                               set to &apos;network&apos; (the default for new
                               profiles), organizers (owners and admins) of any
-                              organization on the konf platform, and platform
-                              operators, can see your profile in a speaker
-                              directory. The directory never shares email or
-                              account/identity data. You can opt out by changing
-                              visibility to &apos;private&apos; at any time, so
-                              only conferences you submit to see it.
+                              organization on the konf platform&apos;s Basic or
+                              Pro plan, and platform operators, can see your
+                              profile in a speaker directory. The directory
+                              never shares email or account/identity data. You
+                              can opt out by changing visibility to
+                              &apos;private&apos; at any time, so only
+                              conferences you submit to see it.
                             </p>
                           </div>
                           <div className="rounded-lg bg-yellow-50 p-3 dark:bg-yellow-900/20">

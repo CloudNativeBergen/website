@@ -444,14 +444,16 @@ These are the only gated paths:
 | `domain.connect_custom`       | basic | Gateway `provisionConference` with a `domain`, tenant lane                                                                                                       |
 | `api_client.create`           | basic | Policy row only: API client creation (#2115, resolver not built yet)                                                                                             |
 | `pat.create_write`            | basic | Policy row only: a PAT with any write scope (#2115, resolver not built yet)                                                                                      |
+| `speaker_directory.read`      | basic | Gateway `speakerDirectory` for an owner or admin (owner decision 2026-12-30). Returns `null`, not `PLAN_REQUIRED`                                                |
 
 Not gated: unlisting, an already live edition, free-to-attend editions, keeping or
 removing domains, cancelling or archiving, drafts created by `provisionConference`, and
 the operator lane (`createOrganization`, `provisionConference` naming `orgId`, the
-internal `addCustomDomain`). Staff grant a plan with `setComplimentaryPlan` instead. The
+internal `addCustomDomain`, and `speakerDirectory`). A person's own profile (`myProfile`,
+`updateMyProfile`) is not gated either. Staff grant a plan with `setComplimentaryPlan` instead. The
 live-event count limit waits for the owner's Pro decision.
 
-On the gateway a refusal is `BAD_USER_INPUT` with `extensions.reason = PLAN_REQUIRED`
+On the gateway a refusal, except `speakerDirectory`'s `null`, is `BAD_USER_INPUT` with `extensions.reason = PLAN_REQUIRED`
 and `extensions.requiredPlan`, and the gateway passes both. On the site it is tRPC
 `FORBIDDEN`, with the same `reason` and `requiredPlan` in `error.data`. The site reads the
 plan from the gateway (`organization { effectivePlan }`) as the signed-in organizer. If
@@ -846,6 +848,7 @@ Decided by the owner, 2026-11-08 (PR #2102), all as recommended:
    name and photo unless the speaker consented. Refines #2022's archive rule.
 9. **Speaker edits:** accepted speakers edit title and abstract until the program is
    published, then through the organizer.
-10. **Speaker directory:** owner, admin and operator only.
+10. **Speaker directory:** owner, admin and operator only. Since 2026-12-30 an owner or
+    admin also needs the org on Basic or Pro (§4.1).
 11. **Session revocation:** up to 300 s accepted; `revokeAll` and key rotation for
     emergencies.

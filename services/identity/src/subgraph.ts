@@ -2,7 +2,7 @@
 // on the envelope's org only; the operator fields (@tag(operator)) take an
 // org argument and need a PlatformContext.
 import { createGraphQLError } from 'graphql-yoga'
-import { OPERATOR_SCOPE, can, principalOf } from '@runkonf/tenancy'
+import { OPERATOR_SCOPE, can, planAllows, principalOf } from '@runkonf/tenancy'
 import { builder } from './builder'
 import './job-status'
 import './api-clients'
@@ -463,9 +463,17 @@ const SpeakerProfileInput = builder.inputType('SpeakerProfileInput', {
  * Organizers (#2093, owner decision), decided from the envelope before any
  * lookup: an owner or admin of the tenant org, an operator acting for the
  * tenant, or a PlatformContext operator. Plain members are not organizers.
+ * An owner or admin also needs the org on Basic or Pro (owner decision
+ * 2026-12-30); operators are exempt.
  */
-const isOrganizer = (ctx: ResolverContext) =>
-  can(principalOf(ctx.envelope), 'speaker_directory.read')
+const mayReadDirectory = ({ envelope: e }: ResolverContext) => {
+  const p = principalOf(e)
+  if (!can(p, 'speaker_directory.read')) return false
+  return (
+    p.has('Op') ||
+    (e?.typ === 'tenant' && planAllows(e.plan, 'speaker_directory.read'))
+  )
+}
 
 builder.queryFields((t) => ({
   myProfile: t.field({
@@ -482,14 +490,14 @@ builder.queryFields((t) => ({
     type: SpeakerDirectoryPage,
     nullable: true,
     description:
-      'Network and public speaker profiles, for organizers only; null for anyone else. Never private profiles, user ids or emails.',
+      'Network and public speaker profiles, for owners and admins of an organization on the Basic or Pro plan, and platform operators; null for anyone else. Never private profiles, user ids or emails.',
     args: {
       first: t.arg.int({ defaultValue: 50 }),
       after: t.arg.string(),
       query: t.arg.string(),
     },
     resolve: (_, a, ctx) =>
-      isOrganizer(ctx)
+      mayReadDirectory(ctx)
         ? ctx.data.speakerProfiles().directory(
             a.first ?? 50,
             a.after,
