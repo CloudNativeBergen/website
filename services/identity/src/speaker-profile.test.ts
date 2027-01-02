@@ -7,7 +7,9 @@ import {
   ENVELOPE_HEADER,
   createSigner,
   generateEnvelopeKeyPair,
+  OPERATOR_SCOPE,
   type Envelope,
+  type Plan,
 } from '@runkonf/tenancy'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { DataEnv } from './data'
@@ -74,6 +76,7 @@ async function newUser() {
 const tenant = (
   userId: string | null,
   orgRole: string | null = null,
+  plan: unknown = 'pro',
 ): Envelope => ({
   typ: 'tenant',
   orgId: 'org-x',
@@ -81,6 +84,8 @@ const tenant = (
   userId,
   orgRole,
   scopes: [],
+  // unknown, so a test can sign a value outside the vocabulary.
+  plan: plan as Plan,
 })
 const platform = (userId: string): Envelope => ({
   typ: 'platform',
@@ -259,6 +264,60 @@ describe('speakerDirectory', () => {
       expect(r.errors).toBeUndefined()
       expect(r.data.speakerDirectory).toBeNull()
     }
+  })
+
+  // The profile exists and the role is right, so only the plan can refuse.
+  describe('plan gate', () => {
+    const search = async (who: Envelope) => {
+      const tag = `t${crypto.randomUUID().slice(0, 8)}`
+      await update(tenant(await newUser()), {
+        name: tag,
+        visibility: 'network',
+      })
+      const r = await gql(who, DIR, { q: tag })
+      expect(r.errors).toBeUndefined()
+      return r.data.speakerDirectory?.nodes.length ?? null
+    }
+
+    it.each(['free', 'enterprise', '', null, 42])(
+      'refuses an owner and an admin on plan %j',
+      async (plan) => {
+        const u = await newUser()
+        expect(await search(tenant(u, 'owner', plan))).toBeNull()
+        expect(await search(tenant(u, 'admin', plan))).toBeNull()
+      },
+    )
+
+    it('refuses an envelope with no plan claim', async () => {
+      const e = { ...tenant(await newUser(), 'owner') } as Partial<
+        Extract<Envelope, { typ: 'tenant' }>
+      >
+      delete e.plan
+      expect(await search(e as Envelope)).toBeNull()
+    })
+
+    it.each(['basic', 'pro'])(
+      'allows an owner and an admin on %s, never a member',
+      async (plan) => {
+        const u = await newUser()
+        expect(await search(tenant(u, 'owner', plan))).toBe(1)
+        expect(await search(tenant(u, 'admin', plan))).toBe(1)
+        expect(await search(tenant(u, 'member', plan))).toBeNull()
+      },
+    )
+
+    it('leaves operators and own-profile access alone on free', async () => {
+      const u = await newUser()
+      const acting = {
+        ...tenant(u, null, 'free'),
+        scopes: [OPERATOR_SCOPE],
+      } as Envelope
+      expect(await search(acting)).toBe(1)
+      expect(await search(platform(u))).toBe(1)
+      const own = tenant(u, null, 'free')
+      await update(own, { name: 'Mine' })
+      expect((await gql(own, MINE)).data.myProfile.name).toBe('Mine')
+    })
   })
 
   it('returns network and public profiles to organizers, never private', async () => {

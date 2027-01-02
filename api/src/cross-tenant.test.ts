@@ -167,8 +167,9 @@ function value(
   }
   if (n === 'role') return 'admin'
   // tenant-directory 0008 holds organizations.plan to free|basic|pro by
-  // trigger (the column predates any CHECK), so no marker fits it.
-  if (table === 'organizations' && n === 'plan') return 'free'
+  // trigger (the column predates any CHECK), so no marker fits it. Paid, or
+  // the speaker directory answers null and the walk cannot catch a leak in it.
+  if (table === 'organizations' && n === 'plan') return 'pro'
   // Likewise 0010 for organizations.kind (#2150).
   if (table === 'organizations' && n === 'kind') return 'customer'
   // 0011: a signup code needs at least one use (CHECK max_uses > 0).
@@ -980,6 +981,58 @@ it('resolves each origin over DIRECTORY and forwards its envelope to CONTENT', a
   }
 })
 
+it('serves the speaker directory by the plan the real tenant-directory holds', async () => {
+  let db!: D1Database
+  for (const d of dbs)
+    if (
+      await d
+        .prepare(
+          "SELECT 1 FROM pragma_table_info('organizations') WHERE name = 'plan_source'",
+        )
+        .first()
+    )
+      db = d
+  const before = await db
+    .prepare(
+      'SELECT plan, plan_source, comp_until FROM organizations WHERE id = ?',
+    )
+    .bind(ORG.a)
+    .first<Record<string, string | null>>()
+  const setPlan = (...v: (string | null)[]) =>
+    db
+      .prepare(
+        'UPDATE organizations SET plan = ?, plan_source = ?, comp_until = ? WHERE id = ?',
+      )
+      .bind(...v, ORG.a)
+      .run()
+  const directory = async () => {
+    const body = JSON.parse(
+      await run('{ speakerDirectory { nodes { name } } }', {
+        origin: ORIGIN,
+        authorization: `Bearer ${memberJwt}`,
+      }),
+    )
+    expect(body.errors).toBeUndefined()
+    return body.data.speakerDirectory
+  }
+  const page = { nodes: [{ name: 'TENANT_A speaker_profile.name' }] }
+  try {
+    // The seeded paid org: the walk above reads rows here, not a null.
+    expect(await directory()).toEqual(page)
+    // An operator-granted plan counts, with and without an end date.
+    await setPlan('pro', 'comp', null)
+    expect(await directory()).toEqual(page)
+    await setPlan('basic', 'comp', '2999-01-01T00:00:00Z')
+    expect(await directory()).toEqual(page)
+    await setPlan('pro', 'comp', '2000-01-01T00:00:00Z')
+    expect(await directory()).toBeNull()
+    await setPlan('free', 'default', null)
+    expect(await directory()).toBeNull()
+  } finally {
+    await setPlan(before!.plan, before!.plan_source, before!.comp_until)
+  }
+})
+
 describe('cross-tenant mutation walk', () => {
   /** Every row of every table, serialised. */
   const snapshot = async () => {
@@ -1598,8 +1651,8 @@ describe('operator lane: Kontroll members (#1956)', () => {
       userId: USER.a,
       orgRole: 'admin',
       scopes: [],
-      // The real directory's effective plan (#2129): a default-source org.
-      plan: 'free',
+      // The real directory's effective plan (#2129): an active paid org.
+      plan: 'pro',
       orgKind: 'customer',
     })
   })
@@ -2210,7 +2263,7 @@ describe('organization: session org, plan and domains (#1968, #1969)', () => {
   const own = {
     id: ORG.a,
     name: 'TENANT_A organizations.name',
-    plan: 'free',
+    plan: 'pro',
     slug: 'TENANT_A organizations.slug',
     status: 'active',
     domains: [
