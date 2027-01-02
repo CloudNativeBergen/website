@@ -1043,7 +1043,7 @@ export function EditConferenceCard({
   }
 
   // The fields a partial save changed: D1 has them, Sanity and the page do not.
-  // Null until a save answers with a warning.
+  // After an error D1 may have them too. Null until a save ends in either.
   const [partlySaved, setPartlySaved] = useState<string[] | null>(null)
   // Taken at Save: the inputs can still be edited while the answer is pending.
   const sentChanges = useRef<string[]>([])
@@ -1082,6 +1082,10 @@ export function EditConferenceCard({
       if (!data?.warning) setIsOpen(false)
     },
     onError: (error) => {
+      // D1 can have stored a write that timed out. Not for a refused unchanged
+      // save: the next click would write an old event ID to both databases.
+      if (sentChanges.current.length > 0)
+        setPartlySaved((before) => [...(before ?? []), ...sentChanges.current])
       setSubmitError(error.message || 'Failed to save. Please try again.')
       showNotification({
         type: 'error',

@@ -32,6 +32,8 @@ const probeState = vi.hoisted(() => ({ taken: [] as string[] }))
 // What the server answers a save with; null leaves the save unanswered.
 const answer = vi.hoisted(() => ({
   data: null as { warning?: string } | null,
+  // Fails the save with this message instead.
+  error: null as string | null,
   refresh: vi.fn(),
   // Answers the last save late.
   later: null as ((data: unknown) => void) | null,
@@ -39,13 +41,17 @@ const answer = vi.hoisted(() => ({
 
 vi.mock('@/lib/trpc/client', () => {
   const make = (mutate: (input: unknown) => void) => ({
-    useMutation: (opts: { onSuccess: (data: unknown) => void }) => {
+    useMutation: (opts: {
+      onSuccess: (data: unknown) => void
+      onError: (error: { message: string }) => void
+    }) => {
       // As React Query does: a late answer gets the latest render's callback.
       answer.later = opts.onSuccess
       return {
         mutate: (input: unknown) => {
           mutate(input)
-          if (answer.data) opts.onSuccess(answer.data)
+          if (answer.error) opts.onError({ message: answer.error })
+          else if (answer.data) opts.onSuccess(answer.data)
         },
         isPending: false,
       }
@@ -90,6 +96,7 @@ beforeEach(() => {
   Object.values(mutateMocks).forEach((m) => m.mockReset())
   probeState.taken = []
   answer.data = null
+  answer.error = null
   answer.refresh.mockReset()
 })
 afterEach(() => cleanup())
@@ -308,6 +315,27 @@ describe('EditConferenceCard', () => {
       act(() => answer.later!({ warning: 'Only partly saved: save again.' }))
       click('Save')
       expect(sent()).toMatchObject({ partlySaved: ['checkinEventId'] })
+    })
+
+    // The write can have timed out after D1 stored it.
+    it('names what was sent when the save failed', () => {
+      answer.error = 'Timed out'
+      open()
+      type(/Checkin Event ID/, '88')
+      click('Save')
+      type(/Checkin Event ID/, '77')
+      click('Save')
+      expect(sent()).toMatchObject({ partlySaved: ['checkinEventId'] })
+      expect(sent()).not.toHaveProperty('resave')
+    })
+
+    it('keeps a refused unchanged save a resave', () => {
+      answer.error = 'The ticketing settings have changed'
+      open()
+      click('Save')
+      click('Save')
+      expect(sent()).toMatchObject({ resave: true })
+      expect(sent()).not.toHaveProperty('partlySaved')
     })
 
     it('lets an organizer save the old value back', () => {
