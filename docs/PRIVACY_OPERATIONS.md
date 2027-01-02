@@ -153,6 +153,7 @@ Adjust as needed; document exceptions.
 - Content judgements: with their content; orphans deleted daily by `/api/cron/content-judgement-sweep`
 - Agreement tally: indefinitely (counts only)
 - Identity audit log (`audit_event` in the identity service; ids, never names or email addresses): two years after the event, then deleted by the hourly member sync (#2330). Deleting the login does not delete them earlier
+- Speaker copy in the identity service (`speaker_person`, `speaker_record`, #2022; name, title, bio, photo address, contact email, links and flags per organization): as long as the speaker document has them. The hourly copy clears the text when the speaker is erased or the document is gone, and deletes a record when the person no longer has a talk or role in that organization, unless an organizer added them. What stays of an erased person is the ids, dates and opt-outs. The copy only counts today (`SPEAKER_COPY` is `count`), so no speaker is stored. The public privacy page must name it before that changes in production
 
 ---
 

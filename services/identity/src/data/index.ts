@@ -18,7 +18,8 @@ import type { AuthEnv } from './auth'
 import { purgeAuditEvents } from './audit-retention'
 import { createMembers } from './members'
 export { MemberError, type MemberRole } from './members'
-import { syncMembers, type SyncEnv } from './member-sync'
+import { syncMembers } from './member-sync'
+import { syncSpeakers, type SpeakerSyncEnv } from './speaker-sync'
 import {
   identityRoleSource,
   isIdentitySource,
@@ -37,7 +38,7 @@ export interface Principal {
   platformOperator: boolean
 }
 
-export interface DataEnv extends SyncEnv, AuthEnv {
+export interface DataEnv extends SpeakerSyncEnv, AuthEnv {
   DB: D1Database
   /** konf-tenant-directory over a service binding: verified origins (#688). */
   DIRECTORY: Fetcher
@@ -110,6 +111,8 @@ export function createData(env: DataEnv) {
      * retention (#2330) rides the same hourly run, whether or not the sync fails.
      */
     syncMembers: () => syncMembers(env).finally(() => purgeAuditEvents(env.DB)),
+    /** The scheduled speaker copy (#2022). Nothing reads what it writes yet. */
+    syncSpeakers: () => syncSpeakers(env),
     /** Membership writes for the subgraph (#1923): member and operator paths. */
     members: () => createMembers(env),
     /** Web push subscriptions (kontroll#61). */

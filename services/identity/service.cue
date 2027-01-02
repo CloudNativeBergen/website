@@ -18,11 +18,11 @@ service: #PlatformService & {
 	// Sanity ids as in services/content; preview reads development only.
 	vars: {
 		// LOGIN_TEST_PAGE serves the manual login test page at /test (preview only).
-		preview: {IDENTITY_UPGRADE_UNTIL: "2026-12-03T00:00:00Z", LOGIN_TEST_PAGE: "1", SANITY_PROJECT_ID: "mvzwvw14", SANITY_DATASET: "development", MEMBER_SOURCE_ORGS: "", VAPID_SUBJECT: "mailto:hei@konf.app", INVITE_FROM: "Konf <no-reply@konf.app>"}
+		preview: {IDENTITY_UPGRADE_UNTIL: "2026-12-03T00:00:00Z", LOGIN_TEST_PAGE: "1", SANITY_PROJECT_ID: "mvzwvw14", SANITY_DATASET: "development", MEMBER_SOURCE_ORGS: "", SPEAKER_COPY: "count", VAPID_SUBJECT: "mailto:hei@konf.app", INVITE_FROM: "Konf <no-reply@konf.app>"}
 		// OPERATOR_ORIGINS: non-tenant origins whose token only platform
 		// operators and organization members get (#1922, #1956). None in preview: kontroll has no stable
 		// preview origin.
-		production: {OPERATOR_ORIGINS: "https://my.konf.app", IDENTITY_UPGRADE_UNTIL: "2026-12-03T00:00:00Z", SANITY_PROJECT_ID: "mvzwvw14", SANITY_DATASET: "production", MEMBER_SOURCE_ORGS: "", VAPID_SUBJECT: "mailto:hei@konf.app", INVITE_FROM: "Konf <no-reply@konf.app>"}
+		production: {OPERATOR_ORIGINS: "https://my.konf.app", IDENTITY_UPGRADE_UNTIL: "2026-12-03T00:00:00Z", SANITY_PROJECT_ID: "mvzwvw14", SANITY_DATASET: "production", MEMBER_SOURCE_ORGS: "", SPEAKER_COPY: "count", VAPID_SUBJECT: "mailto:hei@konf.app", INVITE_FROM: "Konf <no-reply@konf.app>"}
 	}
 	// Organizer membership sync (#1907, src/data/member-sync.ts) has no cron
 	// here: the account allows 5. tenant-directory's cron calls
@@ -33,6 +33,12 @@ service: #PlatformService & {
 	// every org grants, as before. Optional secret per env:
 	// SLACK_MEMBER_DRIFT_WEBHOOK_URL (Slack incoming webhook for drift
 	// alerts); unset, drift is logged only.
+	// SPEAKER_COPY (#2022, src/data/speaker-sync.ts): off, count or write.
+	// count compares and reports, write also copies; anything else is off. The
+	// same cron calls Organizations.syncSpeakers() at minute 30. Before write in
+	// production, /privacy must name the copy. To go back from write, set off and
+	// then delete every speaker_person row (docs/OBSERVABILITY.md): off alone
+	// leaves the rows with nothing to update or clear them.
 	// Web push (kontroll#61, src/push): identity sends it. Secrets per env:
 	// VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY; unset, nothing is sent.
 	// conference reaches it over the `Push` entrypoint.

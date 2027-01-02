@@ -61,6 +61,8 @@ export interface DataEnv extends CloudflareEnv {
     ensure(orgId: string, slug: string, name?: string): Promise<unknown>
     /** Organizer membership sync (#1907); identity has no cron of its own. */
     syncMembers(): Promise<unknown>
+    /** The speaker copy (#2022), on the same terms. */
+    syncSpeakers(): Promise<unknown>
     /** The orgs a user is a member of, with the role there (#2036). */
     memberships(userId: string): Promise<{ orgId: string; role: string }[]>
     /** An operator write as an audit_event row (docs/AUTHORIZATION.md §3.6). */
@@ -642,6 +644,7 @@ export function createData(
 
   const api = {
     syncMembers: () => env.IDENTITY.syncMembers(),
+    syncSpeakers: async () => env.IDENTITY.syncSpeakers(),
 
     /** {@link primaryHost} of one edition; the caller decided it may see it. */
     primaryHostOf: async (orgId: string, conferenceId: string) =>
@@ -2312,7 +2315,20 @@ export async function scheduled(
   // Gate on the scheduled minute, not the clock: a late or retried run keeps
   // its scheduledTime, so it neither skips nor repeats an hour. The sync is
   // insert-only, so a rare double run is harmless anyway.
-  if (new Date(scheduledTime).getUTCMinutes() !== 0) return
+  const minute = new Date(scheduledTime).getUTCMinutes()
+  // The speaker copy (#2022) has its own run: identity gets one job at a time,
+  // and each has its own CPU limit. A double run is safe: its writes are guarded.
+  if (minute === 30)
+    await data.syncSpeakers().catch((e) =>
+      console.error(
+        JSON.stringify({
+          event: 'identity.speaker_copy.failed',
+          reason: 'rpc',
+          error: e instanceof Error ? e.name : 'unknown',
+        }),
+      ),
+    )
+  if (minute !== 0) return
   // Invite request retention (#2161) rides the 03:00 UTC run, once a day.
   if (new Date(scheduledTime).getUTCHours() === 3)
     await data.purgeInviteRequests(new Date(scheduledTime)).catch((e) =>

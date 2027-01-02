@@ -17,13 +17,13 @@ Workers Observability is configured per `wrangler.jsonc`:
 
 Triggered via Cloudflare Cron Triggers in `wrangler.jsonc`:
 
-| Worker                  | Schedule      | Description                                                                                                                                                                                                           |
-| ----------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `konf-conference`       | `17 4 * * *`  | Daily at 04:17 UTC. Runs D1 vs Sanity parity sweep (`scheduled(env)` in `services/conference/src/data/parity.ts`).                                                                                                    |
-| `konf-tenant-directory` | `*/5 * * * *` | Every 5 minutes. Checks custom domain status against Cloudflare (`refreshCustomDomain`). Hourly at minute 0, triggers `syncMembers()` on `konf-identity` via RPC (`services/tenant-directory/src/data/index.ts:536`). |
-| `konf-identity`         | _None_        | No cron trigger. Membership sync rides `konf-tenant-directory`'s cron due to Cloudflare account limits on crons. Audit log retention (two years) runs after each sync.                                                |
-| `konf-content`          | _None_        | No cron trigger.                                                                                                                                                                                                      |
-| `konf-api`              | _None_        | No cron trigger.                                                                                                                                                                                                      |
+| Worker                  | Schedule      | Description                                                                                                                                                                                                                                                                              |
+| ----------------------- | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `konf-conference`       | `17 4 * * *`  | Daily at 04:17 UTC. Runs D1 vs Sanity parity sweep (`scheduled(env)` in `services/conference/src/data/parity.ts`).                                                                                                                                                                       |
+| `konf-tenant-directory` | `*/5 * * * *` | Every 5 minutes. Checks custom domain status against Cloudflare (`refreshCustomDomain`). Hourly at minute 0, triggers `syncMembers()` on `konf-identity` via RPC, and at minute 30 `syncSpeakers()` (#2022) the same way (`scheduled` in `services/tenant-directory/src/data/index.ts`). |
+| `konf-identity`         | _None_        | No cron trigger. Membership sync and the speaker copy (#2022) ride `konf-tenant-directory`'s cron due to Cloudflare account limits on crons. Audit log retention (two years) runs after each sync.                                                                                       |
+| `konf-content`          | _None_        | No cron trigger.                                                                                                                                                                                                                                                                         |
+| `konf-api`              | _None_        | No cron trigger.                                                                                                                                                                                                                                                                         |
 
 ## Optional Slack Webhook Secrets
 
@@ -185,6 +185,39 @@ Workers check for optional incoming webhook secrets in code. If unset, events ar
 - **When it fires:** When that deletion failed. The member sync is unaffected and the next hourly run tries again; while it keeps failing, rows stay past the two years the privacy documents promise.
 - **Fields:** `event`, `error` (the error name only)
 - **Suggested alert:** Warning (condition: `count > 0`).
+
+#### `identity.speaker_copy.done`
+
+- **Emitting Worker:** `konf-identity` (`services/identity/src/data/speaker-sync.ts`, #2022)
+- **When it fires:** Hourly, when the speaker copy (#2022) has read everything. `SPEAKER_COPY` in the Worker config sets the mode: `count` compares and reports, `write` also copies to `speaker_person` and `speaker_record`, anything else is off. Nothing reads the two tables yet.
+- **Fields:** `event`, `checked` (speakers read), `mode`, `basis` (records per reason), `added`, `shared` (people with a record in several organizations), `withoutRecord` (people who have only signed in; not copied), `erased`, `removed`, `changed` and `ended` (records written and deleted, or that would be in `count`), `unreadable`, `missingOrgs` (organization ids), `duplicateSlugs`.
+- **Status row:** Each run also replaces `job_status` row `identity.speaker_copy` in identity D1: `ok`, `drift` (a document could not be read or an organization is missing) or `failed`. The report is in `detail`. No row, or an old `ran_at`, means the job is off or did not finish.
+- **Suggested alert:** none.
+
+#### `identity.speaker_copy.failed`
+
+- **Emitting Worker:** `konf-identity` (`services/identity/src/data/speaker-sync.ts`, #2022), and `konf-tenant-directory` when its RPC call fails (`reason: 'rpc'`)
+- **When it fires:** When a run stopped. It wrote nothing, and the next hourly run starts again.
+- **Fields:** `event`, `error` (name only) and `reason`: `missing_config`, `sanity_read` (error or more than 15 seconds), `empty_read` (no speakers, talks or conferences), `incomplete_read` (a list does not match its count), `too_many_removals` (more than five people, and more than 5% of those stored, are gone), `error` (anything else, such as the database).
+- **Suggested alert:** Warning (condition: `count > 0`). `too_many_removals` repeats until someone looks. Erasures wait too, so check it the same day. If the removals are right, see [turning the copy off](#turning-the-speaker-copy-off).
+
+#### `identity.speaker_copy.unreadable`
+
+- **Emitting Worker:** `konf-identity` (`services/identity/src/data/speaker-sync.ts`, #2022)
+- **When it fires:** When one speaker document cannot be mapped or is too large. The run goes on, and what is stored for that person stays as it is.
+- **Fields:** `event`, `speakerId`, `error` (name only).
+- **Suggested alert:** none; the status row says `drift`.
+
+#### `identity.speaker_copy.unknown_mode`
+
+- **Emitting Worker:** `konf-identity` (`services/identity/src/data/speaker-sync.ts`, #2022)
+- **When it fires:** When `SPEAKER_COPY` is set to something other than `off`, `count` or `write`. The job is off.
+- **Fields:** `event`
+- **Suggested alert:** none.
+
+#### Turning the speaker copy off
+
+`off` and `count` leave the stored rows as they are, so later erasures no longer reach them. To go back from `write`: set `off` and deploy, then run `DELETE FROM speaker_person` in identity D1 (records go with it). After that, `write` fills the tables from the start. This loses `added` for people who have signed in since an organizer added them, because Sanity does not show it.
 
 ---
 
