@@ -29,7 +29,8 @@ import { CreateOrganizationSchema } from '@/server/schemas/onboarding'
  *   200 { organizationId, conferenceId, replayed }
  *   400 { error: "invalid_request", code }
  *   401 { error: "unauthorized" }
- *   409 { error: "conflict", code }      nothing was created under this key
+ *   409 { error: "conflict", code }      nothing was created under this key,
+ *       except `idempotency_conflict`: the key already created another input
  *   500 { error: "internal_error" }      unknown; retry with the same key
  */
 

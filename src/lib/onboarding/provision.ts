@@ -500,6 +500,8 @@ function refreshTenant(conferenceId: string, domains: string[]): void {
  *
  * A REJECTION other than `commit_failed` is DEFINITE: the receipt was read
  * again after the check that refused, so nothing was committed under this key.
+ * The exception is `idempotency_conflict`: the key HAS committed, with another
+ * input, so a caller must never treat it as free to undo.
  * When that read fails the call throws, and the caller must retry.
  */
 export async function provisionOrganization(
