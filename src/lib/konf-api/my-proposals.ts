@@ -229,7 +229,8 @@ function toProposalDetail(t: ApiProposalDetail): ProposalExisting {
   return p
 }
 
-async function userRead<T>(
+/** One uncached gateway read as the user. Throws on HTTP errors and timeout. */
+export async function userRead<T>(
   host: string,
   query: string,
   variables: Record<string, unknown> | undefined,

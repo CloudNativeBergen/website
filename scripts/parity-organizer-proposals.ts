@@ -3,7 +3,8 @@
  * Organizer proposals, Sanity path vs konf API path, on one dataset (#2079).
  * READ-ONLY. The API side is the cfp data layer plus the site mapping, run here
  * without the gateway, so it needs no session and records no audit row.
- * Prints counts, document ids and field names. NEVER a value.
+ * Prints counts, document ids and field names. NEVER a value, so of an
+ * error only its name: a message can quote a document.
  *
  *   NEXT_PUBLIC_SANITY_PROJECT_ID=… NEXT_PUBLIC_SANITY_DATASET=production \
  *     SANITY_API_TOKEN_READ=… \
@@ -36,7 +37,6 @@ import { getProposal, listProposals } from '../services/cfp/src/data/organizer'
 
 /** Sanity-only fields. A count says how many proposals hold a value there. */
 const NOT_IN_API = [
-  'prerequisites',
   'topics[].slug',
   'speakers[].slug',
   'speakers[].providers',
@@ -337,7 +337,7 @@ async function main() {
       await compareConference(_id, orgId)
     } catch (e) {
       failed++
-      console.log(`${_id}: FAILED: ${(e as Error).message}`)
+      console.log(`${_id}: FAILED: ${(e as Error).name}`)
     }
   }
   console.log('\nTotals')
@@ -347,6 +347,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error((e as Error).message)
+  console.error(`FAILED: ${(e as Error).name}`)
   process.exit(2)
 })

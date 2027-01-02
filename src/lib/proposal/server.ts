@@ -18,6 +18,8 @@ import {
   apiHostForConference,
   fetchApiSpeakerTalks,
 } from '@/lib/konf-api/program'
+import { fetchOrganizerProposals } from '@/lib/konf-api/organizer-proposals'
+import { identityJwtForSpeaker } from '@/lib/auth/identity-speaker'
 import type { ProposalExisting, ProposalInput, Status } from './types'
 import * as store from './data/sanity'
 import { toPublicTalk, type PublicTalk } from './public'
@@ -99,17 +101,55 @@ export function getProposals(
 // --- Organizer reads ------------------------------------------------------
 
 /**
+ * The list from the konf API (#2079), or null for "read Sanity". Off unless
+ * KONF_API_ORGANIZER_PROPOSALS=1, because `apiRead` is already on for live
+ * organizations. Also null without `apiRead`, without an identity session of
+ * `speakerId` (bearer callers), and on any failed, late or incomplete answer.
+ */
+async function organizerProposalsFromApi(
+  conferenceId: string,
+  speakerId: string | undefined,
+): Promise<OrganizerProposal[] | null> {
+  if (process.env.KONF_API_ORGANIZER_PROPOSALS !== '1' || !speakerId)
+    return null
+  try {
+    const host = await apiHostForConference(conferenceId)
+    const jwt = host ? await identityJwtForSpeaker(speakerId) : null
+    return host && jwt
+      ? await fetchOrganizerProposals(host, conferenceId, jwt)
+      : null
+  } catch (err) {
+    // A JSON parse error quotes the answer, which holds personal data.
+    const reason =
+      err instanceof SyntaxError ? 'not JSON' : (err as Error).message
+    console.warn(
+      `[konf-api] proposals falling back to Sanity for ${conferenceId}: ${reason}`,
+    )
+    return null
+  }
+}
+
+/**
  * Every non-draft proposal in `conferenceId`, as {@link OrganizerProposal},
  * with reviews. `conferenceId` must come from the server
  * (`resolveConferenceId()`), never from the client. With `filters`, the list
- * is filtered and sorted server-side; `reviewerId` backs the review-status
- * filter.
+ * is filtered and sorted server-side. `reviewerId` is the signed-in speaker: it
+ * backs the review-status filter, and the API is asked only as that person.
  */
 export async function listOrganizerProposals(
   conferenceId: string,
   filters?: ProposalFilters,
   reviewerId?: string,
 ): Promise<{ proposals: OrganizerProposal[]; proposalsError: Error | null }> {
+  const fromApi = await organizerProposalsFromApi(conferenceId, reviewerId)
+  if (fromApi) {
+    return {
+      proposals: filters
+        ? filterProposals(fromApi, filters, reviewerId)
+        : fromApi,
+      proposalsError: null,
+    }
+  }
   const { proposals, proposalsError } = await store.getProposals({
     conferenceId,
     returnAll: true,

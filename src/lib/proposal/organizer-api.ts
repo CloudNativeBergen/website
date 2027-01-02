@@ -62,6 +62,7 @@ interface ApiBase {
   audiences: string[]
   description: unknown
   outline: Text
+  prerequisites: Text
   topics: ApiTopic[]
   coSpeakerInvitations: { id: string }[]
   attachments: { key: string; kind: string }[]
@@ -100,7 +101,10 @@ const row = <T>({ id, ...rest }: { id: string }, extra: object = {}): T =>
     Object.entries({ _id: id, ...rest, ...extra }).filter(([, v]) => v != null),
   ) as T
 
-const topic = (t: ApiTopic) => row<OrganizerProposalTopic>({ ...t })
+// The edit form keeps only topics with a `title` key and speakers with a `name`
+// key, and saves that list back: those two are never left out.
+const topic = (t: ApiTopic) =>
+  row<OrganizerProposalTopic>({ ...t, title: t.title ?? '' })
 
 // `summarizeReviews` counts a summary only when `foldedAt` is set. Here it says
 // "these reviews are not in the row"; the date itself is never shown.
@@ -112,6 +116,7 @@ const summary = (stats: Stats, foldedAt: string): ReviewSummary => ({
 const speaker = (s: ApiSpeaker) => {
   const { hasPreviousAcceptedTalk, ...rest } = s
   return row<OrganizerProposalSpeaker>(rest, {
+    name: s.name ?? '',
     // The list only asks whether there is one.
     previousAcceptedTalks: hasPreviousAcceptedTalk
       ? [{} as OrganizerPreviousTalk]
@@ -152,13 +157,15 @@ function base(
   return row<OrganizerProposal>(
     { id: p.id },
     {
-      title: p.title,
+      // Filters and sorts read it as a string.
+      title: p.title ?? '',
       description: p.description,
       language: p.language,
       format: p.format,
       level: p.level,
       audiences: p.audiences,
       outline: p.outline,
+      prerequisites: p.prerequisites,
       status: p.status,
       _createdAt: p.createdAt,
       conference,

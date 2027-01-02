@@ -27,6 +27,8 @@ export default async function AdminProposals() {
 
   const { proposals, proposalsError } = await listOrganizerProposals(
     conference._id,
+    undefined,
+    session?.speaker?._id,
   )
 
   if (proposalsError) {
