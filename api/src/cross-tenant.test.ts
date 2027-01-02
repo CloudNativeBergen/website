@@ -351,6 +351,8 @@ function programDocs(t: T) {
       bio: `${tag(t)} bio`,
       links: [`https://${tag(t)}.example`],
       email: `${tag(t)} email`,
+      // No seeded account matches: a test that signs in as this speaker adds one.
+      providers: [`test:${t}`],
     },
     {
       _id: `talk-${t}`,
@@ -2371,6 +2373,131 @@ describe('organization: session org, plan and domains (#1968, #1969)', () => {
     const domain = buildSchema(sdl).getType('Domain') as GraphQLObjectType
     expect(domain.getFields().flags).toBeUndefined()
   })
+})
+
+// The site reads the conference through this join instead of from Sanity.
+describe("myProposal: the conference behind a speaker's own proposal (#2181)", () => {
+  const Q =
+    '{ myProposal(id: "talk-a") { id conference { id title startDate endDate } } }'
+  const speaker = () => ({
+    origin: ORIGIN,
+    authorization: `Bearer ${memberJwt}`,
+  })
+  // Title and dates come from Sanity (content) until d1_override moves them to
+  // the conference D1; each side has its own draft check.
+  const setDraft = async (draft: boolean) => {
+    rewriteGroq = draft
+      ? (q) => q.replace('lifecycleStatus', '"lifecycleStatus": "archived"')
+      : (q) => q
+    await (
+      await conferenceDb()
+    )
+      .prepare('UPDATE conferences SET published = ? WHERE conference_id = ?')
+      .bind(draft ? 0 : 1, CONF.a)
+      .run()
+  }
+  let members: Record<string, unknown>[]
+
+  beforeEach(async () => {
+    await setLifecycle(CONF.a, 'live')
+    const db = dbs[0]
+    await db
+      .prepare(
+        "INSERT INTO account (id, providerId, accountId, userId, createdAt, updatedAt) VALUES ('account-2181', 'test', 'a', ?, 0, 0)",
+      )
+      .bind(USER.a)
+      .run()
+    // A speaker is normally no member of the organization.
+    members = (
+      await db
+        .prepare('SELECT * FROM member WHERE userId = ?')
+        .bind(USER.a)
+        .all()
+    ).results
+    await db.prepare('DELETE FROM member WHERE userId = ?').bind(USER.a).run()
+  })
+  const restoreMembers = async () => {
+    for (const m of members)
+      await dbs[0]
+        .prepare(
+          `INSERT OR REPLACE INTO member (${Object.keys(m).map((k) => `"${k}"`)}) VALUES (${Object.keys(m).map(() => '?')})`,
+        )
+        .bind(...Object.values(m))
+        .run()
+  }
+  afterEach(async () => {
+    await restoreMembers()
+    await setDraft(false)
+    await overrideForA(false)
+    await dbs[0].prepare("DELETE FROM account WHERE id = 'account-2181'").run()
+  })
+
+  describe.each([
+    ['Sanity', false],
+    ['D1', true],
+  ])('title and dates from %s', (_, override) => {
+    beforeEach(() => overrideForA(override))
+
+    it('joins them for the published edition', async () => {
+      const { conference } = JSON.parse(await run(Q, speaker())).data.myProposal
+      expect(conference).toEqual({
+        id: CONF.a,
+        title: expect.stringMatching(/^TENANT_A/),
+        startDate: expect.stringMatching(/^TENANT_A/),
+        endDate: expect.stringMatching(/^TENANT_A/),
+      })
+    })
+
+    it('keeps an unpublished edition to its id for a speaker who is no member', async () => {
+      await setDraft(true)
+      const draft = JSON.parse(await run(Q, speaker()))
+      expect(draft.data.myProposal).toEqual({
+        id: 'talk-a',
+        conference: { id: CONF.a, title: null, startDate: null, endDate: null },
+      })
+      await restoreMembers()
+      const member = JSON.parse(await run(Q, speaker()))
+      expect(member.data.myProposal.conference.title).toMatch(/^TENANT_A/)
+    })
+  })
+
+  it('serves no proposal on the host of an edition the directory has as draft', async () => {
+    await setLifecycle(CONF.a, 'draft')
+    try {
+      const body = JSON.parse(await run(Q, speaker()))
+      expect(body.errors).toHaveLength(1)
+      expect(body.data?.myProposal ?? null).toBeNull()
+    } finally {
+      await setLifecycle(CONF.a, 'live')
+    }
+  })
+
+  it.each([
+    ['content', 'CONTENT'],
+    ['conference', 'CONFERENCE'],
+  ] as const)(
+    "%s serves no other organization's conference",
+    async (_, name) => {
+      const entity = async (id: string) => {
+        const res = await env[name].fetch('https://subgraph.internal/graphql', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            [ENVELOPE_HEADER]: lastEnvelope.cfp!,
+          },
+          body: JSON.stringify({
+            query:
+              'query($r: [_Any!]!) { _entities(representations: $r) { ... on Conference { id } } }',
+            variables: { r: [{ __typename: 'Conference', id }] },
+          }),
+        })
+        return (await res.json()) as { data: { _entities: unknown[] } }
+      }
+      await run(Q, speaker())
+      expect((await entity(CONF.a)).data._entities).toEqual([{ id: CONF.a }])
+      expect((await entity(CONF.b)).data._entities).toEqual([null])
+    },
+  )
 })
 
 describe('negative control: the Sanity fixture follows the GROQ', () => {

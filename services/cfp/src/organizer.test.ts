@@ -684,6 +684,36 @@ describe('what leaves', () => {
     expect(all).not.toMatch(/PRIVATE|REVIEWER-EMAIL/)
   })
 
+  it("never returns the asset id of a speaker's file (#2181)", async () => {
+    dataset.push({
+      _id: 'file-asset',
+      _type: 'sanity.fileAsset',
+      url: 'https://cdn.example/f.pdf',
+    })
+    dataset.find((d) => d._id === 't_1')!.attachments = [
+      {
+        _type: 'fileAttachment',
+        _key: 'f1',
+        file: { asset: ref('file-asset') },
+      },
+    ]
+    const A = 'attachments { key url assetRef }'
+    const want = [
+      { key: 'f1', url: 'https://cdn.example/f.pdf', assetRef: null },
+    ]
+    const one = await gql(
+      `query($id: ID!) { proposal(id: $id) { ${A} } }`,
+      organizer(),
+      { id: 't_1' },
+    )
+    expect(one.data.proposal.attachments).toEqual(want)
+    const list = await gql(`{ proposals { id ${A} } }`, organizer())
+    expect(
+      list.data.proposals.find((p: { id: string }) => p.id === 't_1')
+        .attachments,
+    ).toEqual(want)
+  })
+
   const fields = (t: string) =>
     Object.keys((schema.getType(t) as GraphQLObjectType).getFields()).sort()
 

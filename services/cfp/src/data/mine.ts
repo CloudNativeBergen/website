@@ -26,7 +26,7 @@ import {
   toText,
 } from './rich-text'
 import { lateLinkAllows } from './late-link'
-import { OPTIONS, type Tenant } from './source'
+import { OPTIONS, type CfpTopic, type Tenant } from './source'
 
 /** A committed change the site must act on (site-effects.ts). */
 export interface SiteEffect {
@@ -109,6 +109,8 @@ export interface Attachment {
   filename: string | null
   url: string | null
   uploadedAt: string | null
+  /** A file's Sanity asset id. The organizer queries never project it. */
+  assetRef: string | null
 }
 export interface Invitation {
   id: string
@@ -140,6 +142,8 @@ export interface MyProposal {
   language: string | null
   audiences: string[]
   topicIds: string[]
+  /** The ones of `topicIds` that exist and are not another organization's. */
+  topics: CfpTopic[]
   outline: string | null
   prerequisites: string | null
   capacity: number | null
@@ -544,9 +548,10 @@ const SCHEDULE_INFO = `"scheduleInfo": select(
       )`
 const FIELDS = `_id, _rev, _createdAt, _updatedAt, status, title, description, format, level, language, audiences,
       "topicIds": topics[]._ref, outline, prerequisites, capacity,
+      "topics": topics[!defined(@->organization) || @->organization._ref == $orgId]->{ _id, title, description, color },
       tos, withdrawnReason, "conferenceId": conference._ref,
       "speakers": speakers[]->{ _id, name, email, title, bio, links, consent, "slug": slug.current, "image": ${SPEAKER_IMAGE_URL} },
-      "attachments": attachments[]{ _key, _type, attachmentType, title, description, filename, url, uploadedAt, "fileUrl": file.asset->url },
+      "attachments": attachments[]{ _key, _type, attachmentType, title, description, filename, url, uploadedAt, "fileUrl": file.asset->url, "assetRef": file.asset->_id },
       ${INVITATIONS},
       ${SCHEDULE_INFO}`
 // Every root filter carries the tenant AND the speaker predicate literally.
@@ -614,6 +619,14 @@ export const toAttachments = (v: unknown): Attachment[] =>
     filename: s(a.filename),
     url: s(a.url) ?? s(a.fileUrl),
     uploadedAt: s(a.uploadedAt),
+    assetRef: s(a.assetRef),
+  }))
+export const toTopics = (v: unknown): CfpTopic[] =>
+  rows(v).map((t) => ({
+    id: String(t._id),
+    title: s(t.title),
+    description: s(t.description),
+    color: s(t.color),
   }))
 export const toInvitations = (v: unknown, now: Date): Invitation[] =>
   rows(v).map((i) => ({
@@ -647,6 +660,7 @@ const toProposal = (r: Row, speakerId: string, now: Date): Stored => {
     language: s(r.language),
     audiences: strs(r.audiences),
     topicIds: strs(r.topicIds),
+    topics: toTopics(r.topics),
     outline: s(r.outline),
     prerequisites: s(r.prerequisites),
     capacity: typeof r.capacity === 'number' ? r.capacity : null,
