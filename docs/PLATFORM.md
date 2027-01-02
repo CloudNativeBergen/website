@@ -88,6 +88,8 @@ Workshop reminders are refused for every edition while the switch is on: whether
 
 `src/lib/conference/konf-api.ts` merges the API's conference fields over the Sanity conference. The result is cached with the same tags as the Sanity read. Any error, a timeout, a `null` answer or a conference id that does not match makes the site use the Sanity data for that request.
 
+The organizers' proposal list (#2079) also needs `KONF_API_ORGANIZER_PROPOSALS=1` on Vercel, which is off by default. Without it, every organization's list is read from Sanity. With it, organizations with `api_read` on are read from the API, as the signed-in organizer. An error, an answer after 5 seconds, an incomplete answer, an answer for another conference or a caller without an identity session means Sanity for that request. Before turning it on, run `scripts/parity-organizer-proposals.ts`. To go back, remove the variable and redeploy.
+
 <a id="the-write-path-flag"></a>
 
 ### Write path (`d1_write`)

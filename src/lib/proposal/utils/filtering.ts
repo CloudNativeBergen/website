@@ -142,10 +142,18 @@ export function filterProposals(
         return reviewerId === currentUserId
       })
 
-      if (filters.reviewStatus === ReviewStatus.reviewed && !hasUserReview) {
+      // Null is unknown: such a row is neither reviewed nor unreviewed.
+      const reviewed =
+        proposal.reviewedByMe === undefined
+          ? Boolean(hasUserReview)
+          : proposal.reviewedByMe
+      if (filters.reviewStatus === ReviewStatus.reviewed && reviewed !== true) {
         return false
       }
-      if (filters.reviewStatus === ReviewStatus.unreviewed && hasUserReview) {
+      if (
+        filters.reviewStatus === ReviewStatus.unreviewed &&
+        reviewed !== false
+      ) {
         return false
       }
     }

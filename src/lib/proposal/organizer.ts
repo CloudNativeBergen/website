@@ -77,6 +77,11 @@ export interface OrganizerProposal {
   conference: OrganizerProposalConference
   reviews?: OrganizerReview[]
   reviewSummary?: ReviewSummary | null
+  /**
+   * Set on rows from the konf API, which carry no `reviews`: whether the caller
+   * has a review here. Null is unknown, not "no".
+   */
+  reviewedByMe?: boolean | null
   coSpeakerInvitations?: CoSpeakerInvitationMinimal[]
   attachments?: Attachment[]
 }
