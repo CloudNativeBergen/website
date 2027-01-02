@@ -20,7 +20,7 @@
     "tldts": "^7.4.19"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261101.1",
-    "wrangler": "^4.156.0"
+    "@cloudflare/workers-types": "^5.20261229.1",
+    "wrangler": "^4.177.0"
   }
 }
