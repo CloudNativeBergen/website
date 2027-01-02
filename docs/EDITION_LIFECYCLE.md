@@ -36,7 +36,7 @@ reopen  │             │            ▼
 ```
 
 - **States:**
-  - `draft`: In preparation. The edition's own host does not resolve in the API, for signed-in org members either (#2308). The website reads this state in two places: to skip drafts in the weekly Slack update (#2332), where an edition without a directory row still gets one, and to refuse the workshop reminder (#2325). The reminder mails attendees, so it is refused when the state cannot be read too, and for an edition without a directory row. A live edition is read from the hosts on its domain list, or from its own `<org>-<year>` or `<org>` address when the directory's row for that address names it; an edition with neither a verified domain nor such an address is refused. With [`KONF_API_DISABLED=1`](./PLATFORM.md) nothing is read: every reminder is refused and the weekly update is sent. A new organization's first edition is registered as a draft and cannot be taken live yet ([#2325](https://github.com/CloudNativeBergen/website/issues/2325), item 9), so it gets no weekly update, even when its visibility is public. Anyone with the `<org>-<year>` address can open the pages, but they are `unlisted` (noindex, no sitemap). Registration closed; CFP closed until its dates are set.
+  - `draft`: In preparation. The edition's own host does not resolve in the API, except on the operator lane, where platform operators and members of the organization can name it (#2325, see [AUTHORIZATION.md](AUTHORIZATION.md#4-role--action-matrix)). The website reads this state in two places: to skip drafts in the weekly Slack update (#2332), where an edition without a directory row still gets one, and to refuse the workshop reminder (#2325). The reminder mails attendees, so it is refused when the state cannot be read too, and for an edition without a directory row. A live edition is read from the hosts on its domain list, or from its own `<org>-<year>` or `<org>` address when the directory's row for that address names it; an edition with neither a verified domain nor such an address is refused. With [`KONF_API_DISABLED=1`](./PLATFORM.md) nothing is read: every reminder is refused and the weekly update is sent. A new organization's first edition is registered as a draft, so until it is taken live it gets no weekly update, even when its visibility is public. Anyone with the `<org>-<year>` address can open the pages, but they are `unlisted` (noindex, no sitemap). Registration closed; CFP closed until its dates are set.
   - `live`: Active edition. Publicly routed. Exactly one edition holds the bare `<org>.konf.run` alias unless extra concurrent live editions are licensed.
   - `archived`: Ended edition. Permanent historical record at `<org>-<year>.konf.run` and `<year>.<customDomain>`. Admin is read-only; programme and content frozen. That is the design: today Archive changes only the status, and `/admin` stays editable. Stores `archived_by` and `archived_at`.
   - `cancelled`: Explicit abort before or during event. Public homepage shows cancellation notice.
@@ -56,7 +56,7 @@ reopen  │             │            ▼
 
 ### An edition D1 does not know (#2312)
 
-An edition can be in Sanity without a row in D1, for example when the wizard made it. The tenant-directory backfill registers it as a `draft`, unless Sanity says it is cancelled or archived: Sanity cannot tell a live edition from a new one. Until it is live, its hosts do not resolve in the API and it gets no weekly Slack update. Both also apply to an edition that was in use before the backfill.
+An edition can be in Sanity without a row in D1, for example when the wizard made it. The tenant-directory backfill registers it as a `draft`, unless Sanity says it is cancelled or archived: Sanity cannot tell a live edition from a new one. Until it is live, its hosts resolve in the API only on the operator lane, and it gets no weekly Slack update. Both also apply to an edition that was in use before the backfill.
 
 To take it live:
 
@@ -66,16 +66,16 @@ To take it live:
    - The file has one `INSERT` for every edition of every organization, and `--only settings-phase3` still overwrites the ticketing and workshop settings of the ones that have a row. Keep only the statement for this edition.
    - Never use `--all-columns`. It overwrites every setting of the existing rows with old Sanity values.
    - Apply the file, check and delete it as in [DATA_OWNERSHIP.md](DATA_OWNERSHIP.md#running-the-conference-backfill), steps 3 to 5.
-3. Call `setConferenceLifecycle(status: live, conferenceId: "...")` from another host of the organization that resolves, as described below.
+3. Call `setConferenceLifecycle(status: live, conferenceId: "...")` from a host of the organization that resolves, as described below.
 4. If the organization has no short address in D1, run the tenant-directory backfill again. It adds the address now that the edition is live.
 
-If the organization has no other host that resolves, because this is its only edition, step 3 is not possible and there is no supported way to take it live. Do not apply the backfill to such an organization if its edition is live today.
+If the organization has no other host that resolves, because this is its only edition, make the call on the operator lane from the draft's own host (#2325). Do not apply the backfill to such an organization if its edition is live today.
 
 ### Taking a draft live (#2308)
 
 To do it, follow [EDITION_GO_LIVE_RUNBOOK.md](EDITION_GO_LIVE_RUNBOOK.md). This section explains how it works.
 
-An owner or admin of the organization, or a platform operator, calls `setConferenceLifecycle(status: live, conferenceId: "...")` from a host of the organization that resolves, such as the previous edition's. The draft's own host does not resolve until the edition is live. `conferenceId` works only with `status: live`, for a draft or an edition that is already live. An id outside the organization answers `NOT_FOUND`, like an id that does not exist.
+An owner or admin of the organization, or a platform operator, calls `setConferenceLifecycle(status: live, conferenceId: "...")` from a host of the organization that resolves. On the operator lane that can be the draft's own host (#2325); elsewhere it must be another edition's, such as the previous one's, because the draft's host does not resolve until the edition is live. `conferenceId` works only with `status: live`, for a draft or an edition that is already live. An id outside the organization answers `NOT_FOUND`, like an id that does not exist.
 
 While the edition is a draft, Sanity holds its settings. Once it is live, D1 holds them. The steps, in order:
 
@@ -111,7 +111,7 @@ Refusals are `BAD_USER_INPUT` with a `reason`:
 | `D1_WRITE_ON`               | `draft` on an edition with `d1_write` on.                                                                                                                                                       |
 | `HOLDS_SHORT_ADDRESS`       | `draft` on the edition that holds the short address.                                                                                                                                            |
 | `ONLY_LIVE_EDITION`         | `draft` on the organization's only live edition.                                                                                                                                                |
-| `EDITION_IS_DRAFT`          | An operator calls `updateConference` on a draft: going live would replace the edit with Sanity's value. Also the workshop reminder's lock and `repointAlias` on a draft.                        |
+| `EDITION_IS_DRAFT`          | An operator, owner or admin calls `updateConference` on a draft: going live would replace the edit with Sanity's value. Also the workshop reminder's lock and `repointAlias` on a draft.        |
 | `EDITION_NOT_REGISTERED`    | The edition has no row in the conference D1, so it cannot be published, and a draft cannot be cancelled or archived. Nothing was changed. Add the row first, see "An edition D1 does not know". |
 | `EDITION_NOT_PUBLISHED`     | `null` on a live edition whose settings are not published. Set `live` or `draft`.                                                                                                               |
 

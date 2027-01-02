@@ -2279,6 +2279,7 @@ describe('operator lane (#1892 phase 4)', () => {
   })
 
   // #2308: conference refuses settings on a draft; unknown counts as one.
+  // A member's envelope gets the same mark and no operator scope (#2325).
   it.each([
     ['live', []],
     ['cancelled', []],
@@ -2288,17 +2289,72 @@ describe('operator lane (#1892 phase 4)', () => {
     [undefined, ['conference:draft']],
     ['paused', ['conference:draft']],
   ])('marks a %s edition with %j', async (lifecycle, marks) => {
-    const { env, envelopes } = opsEnv()
-    env.DIRECTORY.fetch = async () =>
-      Response.json({ data: { tenantByHost: { ...TENANT, lifecycle } } })
-    await call(env, {
+    for (const operator of [true, false]) {
+      const { env, envelopes } = opsEnv(operator)
+      env.DIRECTORY.fetch = async () =>
+        Response.json({ data: { tenantByHost: { ...TENANT, lifecycle } } })
+      await call(env, {
+        origin: OPS,
+        authorization: `Bearer ${await opsJwt()}`,
+        [OPERATOR_TENANT_HEADER]: 'conf.example',
+      })
+      expect(
+        await verifyEnvelope(envelopes[0]!, envelopeKeys.publicPem),
+      ).toMatchObject({
+        scopes: [...(operator ? [OPERATOR_SCOPE] : []), ...marks],
+      })
+    }
+  })
+
+  // #2325: rolling tenant-directory back alone may only fail this lane.
+  it('only this lane asks for drafts; the others work against a directory without includeDraft', async () => {
+    const { env, envelopes } = opsEnv(false)
+    const asked: string[] = []
+    env.DIRECTORY.fetch = async (_url: string, init: RequestInit) => {
+      const { query } = JSON.parse(String(init.body))
+      asked.push(query)
+      return Response.json(
+        query.includes('includeDraft')
+          ? { errors: [{ message: 'Unknown argument "includeDraft"' }] }
+          : { data: { tenantByHost: { ...TENANT, lifecycle: 'live' } } },
+      )
+    }
+    const assertion = await new SignJWT({ host: 'conf.example' })
+      .setProtectedHeader({ alg: 'EdDSA', kid: 's1' })
+      .setIssuer('konf-site')
+      .setAudience('konf-gateway')
+      .setIssuedAt()
+      .setExpirationTime('60s')
+      .setJti(crypto.randomUUID())
+      .sign(siteKeys.s1)
+    const lanes: Record<string, string>[] = [
+      { origin: VERIFIED },
+      { origin: VERIFIED, authorization: `Bearer ${await jwt()}` },
+      { [SITE_ASSERTION_HEADER]: assertion },
+    ]
+    for (const headers of lanes) {
+      const res = await call(env, headers)
+      expect(res.status).toBe(200)
+      expect(
+        await verifyEnvelope(envelopes.at(-1)!, envelopeKeys.publicPem),
+      ).toMatchObject(TENANT)
+    }
+    expect(envelopes).toHaveLength(3)
+    const OLD =
+      'query($host: String!, $conferenceId: ID) { tenantByHost(host: $host, conferenceId: $conferenceId) { orgId conferenceId flags { apiRead identityLogin d1Write d1Override } plan orgKind lifecycle } }'
+    expect(asked).toEqual([OLD, OLD, OLD])
+    expect(
+      await verifyEnvelope(envelopes[2]!, envelopeKeys.publicPem),
+    ).toMatchObject({ scopes: ['site:server'] })
+
+    const ops = await call(env, {
       origin: OPS,
       authorization: `Bearer ${await opsJwt()}`,
       [OPERATOR_TENANT_HEADER]: 'conf.example',
     })
-    expect(
-      await verifyEnvelope(envelopes[0]!, envelopeKeys.publicPem),
-    ).toMatchObject({ scopes: [OPERATOR_SCOPE, ...marks] })
+    expect(ops.status).toBe(503)
+    expect(asked[3]).toContain('includeDraft: true')
+    expect(envelopes).toHaveLength(3)
   })
 
   // #2168: identity's CLI token is the same JWT plus `cli: true` and a jti.

@@ -47,15 +47,18 @@ beforeAll(async () => {
   STATE = await sha256hex(NONCE)
   env = {
     DB,
-    // Fake tenant-directory: only conf.example is verified.
+    // Fake tenant-directory: conf.example is verified; draft.example belongs
+    // to a draft, which the real one returns only with includeDraft (#2325).
     DIRECTORY: {
       fetch: async (_url: string, init: RequestInit) => {
-        const { variables } = JSON.parse(String(init.body))
+        const { query, variables } = JSON.parse(String(init.body))
+        const { host } = variables
         return Response.json({
           data: {
             tenantByHost:
-              variables.host === 'conf.example'
-                ? { hostname: 'conf.example' }
+              host === 'conf.example' ||
+              (host === 'draft.example' && query.includes('includeDraft'))
+                ? { hostname: host }
                 : null,
           },
         })
@@ -145,6 +148,7 @@ async function tokenFor(email: string) {
 describe('handoff start', () => {
   it.each([
     'https://evil.example',
+    'https://draft.example',
     'http://conf.example',
     'https://conf.example:8443',
     'https://conf.example/path',

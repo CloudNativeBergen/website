@@ -351,6 +351,8 @@ function programDocs(t: T) {
       bio: `${tag(t)} bio`,
       links: [`https://${tag(t)}.example`],
       email: `${tag(t)} email`,
+      // Only a test that overrides IDENTITY.link signs in as this speaker.
+      providers: [`test:${t}`],
     },
     {
       _id: `talk-${t}`,
@@ -628,6 +630,8 @@ const d1Sql: Record<string, string[]> = {}
 const currentRoots: Record<string, string> = {}
 /** The envelope each subgraph binding last received. */
 const lastEnvelope: Record<string, string | null> = {}
+/** Bindings a test swaps in for every subgraph; it must remove them again. */
+const workerOverrides: Record<string, unknown> = {}
 const gateway = createGateway(compose())
 
 beforeAll(async () => {
@@ -751,7 +755,10 @@ beforeAll(async () => {
           calls.add(name)
         lastEnvelope[name] = new Headers(init?.headers).get(ENVELOPE_HEADER)
         currentRoots[name] = roots.join(',')
-        return worker.default.fetch(new Request(url, init), workerEnv)
+        return worker.default.fetch(new Request(url, init), {
+          ...workerEnv,
+          ...workerOverrides,
+        })
       },
     } as unknown as Fetcher
   }
@@ -1669,6 +1676,188 @@ describe('operator lane: Kontroll members (#1956)', () => {
     } finally {
       await setRole('admin')
     }
+  })
+
+  describe('a draft edition (#2325)', () => {
+    // As a real draft: the directory's lifecycle and an unpublished row.
+    const setDraft = async (t: T, draft: boolean) => {
+      await setLifecycle(CONF[t], draft ? 'draft' : 'live')
+      await (
+        await conferenceDb()
+      )
+        .prepare('UPDATE conferences SET published = ? WHERE conference_id = ?')
+        .bind(draft ? 0 : 1, CONF[t])
+        .run()
+    }
+    beforeEach(async () => {
+      await setDraft('a', true)
+      await setDraft('b', true)
+    })
+    afterEach(async () => {
+      await setDraft('a', false)
+      await setDraft('b', false)
+    })
+
+    it.each(['owner', 'admin', 'member'])(
+      'opens for a member with role %s, marked and without the operator scope',
+      async (role) => {
+        await setRole(role)
+        const body = JSON.parse(await run('{ conference { id } }', ops(HOST.a)))
+        expect(body).toEqual({ data: { conference: { id: CONF.a } } })
+        expect(
+          await verifyEnvelope(lastEnvelope.content!, envelopePublicKey),
+        ).toMatchObject({
+          orgId: ORG.a,
+          conferenceId: CONF.a,
+          orgRole: role,
+          scopes: ['conference:draft'],
+        })
+      },
+    )
+
+    it('stays closed on its own origin, for its member too', async () => {
+      const Q = '{ conference { id } }'
+      const anonymous = await run(Q, { origin: ORIGIN })
+      expect(anonymous).toBe(
+        await run(Q, { origin: 'https://nowhere.example' }),
+      )
+      const member = await run(Q, {
+        origin: ORIGIN,
+        authorization: `Bearer ${memberJwt}`,
+      })
+      expect(member).toBe(anonymous)
+      expect(JSON.parse(member).data).toEqual({ conference: null })
+      expect(Object.values(lastEnvelope).filter(Boolean)).toEqual([])
+    })
+
+    it('a foreign draft and an unknown host get the same status, body and upstream calls', async () => {
+      const real = env as unknown as Record<string, Record<string, unknown>>
+      const ask = async (host: string) => {
+        const upstream: string[] = []
+        const counted = Object.fromEntries(
+          Object.entries(real).map(([name, binding]) => {
+            const fn = ['fetch', 'principal'].find(
+              (k) => typeof binding === 'object' && k in binding,
+            )
+            if (!fn) return [name, binding]
+            return [
+              name,
+              {
+                [fn]: (...a: unknown[]) => {
+                  upstream.push(`${name}.${fn}`)
+                  return (binding[fn] as (...a: unknown[]) => unknown)(...a)
+                },
+              },
+            ]
+          }),
+        )
+        counted.MEMBERSHIP = {
+          principal: (userId: string, orgId: string) => {
+            upstream.push('MEMBERSHIP.principal')
+            return env.MEMBERSHIP.principal(userId, orgId)
+          },
+        }
+        const res = await gateway.fetch(
+          new Request('http://api.test/graphql', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...ops(host) },
+            body: JSON.stringify({ query: '{ conference { id } }' }),
+          }),
+          counted as unknown as Env,
+        )
+        return { status: res.status, body: await res.text(), upstream }
+      }
+      // The first request of the file may fetch the JWKS.
+      await ask('warm-up.example')
+      const missing = await ask('nowhere.example')
+      const foreign = await ask(HOST.b)
+      expect(missing.status).toBe(403)
+      expect(missing.upstream).toEqual([
+        'DIRECTORY.fetch',
+        'MEMBERSHIP.principal',
+      ])
+      expect(foreign).toEqual(missing)
+      // Not the same because the draft was hidden: its own member gets in.
+      expect((await ask(HOST.a)).status).toBe(200)
+    })
+
+    it.each(['owner', 'admin'])(
+      "refuses a %s's updateConference and changes no row",
+      async (role) => {
+        await setRole(role)
+        const before = await tenantRows()
+        const body = JSON.parse(await write())
+        expect(body.errors[0].extensions).toMatchObject({
+          code: 'BAD_USER_INPUT',
+          reason: 'EDITION_IS_DRAFT',
+        })
+        expect(await tenantRows()).toEqual(before)
+      },
+    )
+
+    it.each(['owner', 'admin', 'member'])(
+      'refuses a %s the proposals',
+      async (role) => {
+        await setRole(role)
+        const body = JSON.parse(await run('{ proposals { id } }', ops(HOST.a)))
+        expect(body.data ?? null).toBeNull()
+        expect(body.errors[0].extensions.code).toBe('FORBIDDEN')
+      },
+    )
+
+    it("refuses every write of a member's own proposals", async () => {
+      const { ProgramDate } =
+        await import('../../services/conference/src/index')
+      Object.assign(workerOverrides, {
+        SANITY_API_TOKEN_WRITE: 't',
+        // A linked speaker, and conference's real answer about the edition.
+        IDENTITY: {
+          link: async () => ({
+            providers: ['test:a'],
+            emails: [],
+            profile: null,
+          }),
+        },
+        CONFERENCE: new ProgramDate(
+          {} as never,
+          { DB: await conferenceDb() } as never,
+        ),
+      })
+      const talk = 'id: "talk-a"'
+      const writes = [
+        'submitProposal(input: { title: "x", abstract: "x", format: "presentation_25", language: "english", level: "beginner", audiences: [], topicIds: [], tos: true })',
+        'createMyProposalDraft(input: { title: "x" })',
+        `submitMyProposalDraft(${talk})`,
+        `updateMyProposal(${talk}, input: { title: "x" })`,
+        `withdrawMyProposal(${talk}, reason: "x")`,
+      ]
+      // The gateway masks every FORBIDDEN alike, so ask cfp itself for the
+      // reason, with the envelope the gateway just minted for the member.
+      const refusal = async (w: string) => {
+        const query = `mutation { ${w} { id } }`
+        const { errors } = JSON.parse(await run(query, ops(HOST.a)))
+        expect(errors?.[0].extensions.code, w).toBe('FORBIDDEN')
+        const res = await env.CFP.fetch('https://cfp.internal/graphql', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            [ENVELOPE_HEADER]: lastEnvelope.cfp!,
+          },
+          body: JSON.stringify({ query }),
+        })
+        const direct = (await res.json()) as { errors?: { message: string }[] }
+        return direct.errors?.[0].message
+      }
+      try {
+        for (const w of writes)
+          expect(await refusal(w), w).toBe('This conference is not published')
+        // The draft is what refuses: live, the same call gets to the dates.
+        await setDraft('a', false)
+        expect(await refusal(writes[0])).toBe('The Call for Papers is closed')
+      } finally {
+        for (const k of Object.keys(workerOverrides)) delete workerOverrides[k]
+      }
+    })
   })
 
   const PROVISION =

@@ -93,6 +93,11 @@ The gateway reads `lifecycle` when it looks up a tenant (#2308). A
 tenant-directory from before that field fails every lookup, so never roll it
 back while the newer gateway runs.
 
+The gateway's operator lane also passes `includeDraft` (#2325). A
+tenant-directory from before that argument fails every lookup on that lane;
+the site and browser lanes do not send it and keep working. When you deploy, do
+it in the opposite order: tenant-directory first, then the gateway.
+
 ## Environments
 
 | Env          | Worker             | Host                           |
@@ -143,8 +148,10 @@ verifies (#1954). Membership is re-read on every request.
   too (#2325). Other
   writes still need owner/admin. An unknown host gets 400.
 - Member, naming a tenant host of an org they belong to: an ordinary tenant
-  envelope with their own `orgRole` and no scope. An org they do not belong
-  to, and an unknown host, both get the same 403 before any subgraph read.
+  envelope with their own `orgRole` and no scope. A draft edition's host works
+  here too, with scope `conference:draft` and nothing else (#2325). An org they
+  do not belong to, draft or not, and an unknown host all get the same 403
+  before any subgraph read.
 - Member, no header (user lane): a `UserContext` (`typ: 'user'`) carrying their
   `userId` and no org, which reads `myOrganizations`. Plain members can manage
   their own push subscriptions on the user lane.

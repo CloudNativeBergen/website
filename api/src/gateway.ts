@@ -110,6 +110,14 @@ const ENVELOPE_TTL_SECONDS = 60
 const TENANT_QUERY =
   'query($host: String!, $conferenceId: ID) { tenantByHost(host: $host, conferenceId: $conferenceId) { orgId conferenceId flags { apiRead identityLogin d1Write d1Override } plan orgKind lifecycle } }'
 
+/**
+ * The operator lane's own lookup (#2325): it also finds a draft's host. Kept
+ * apart from TENANT_QUERY, so a tenant-directory without `includeDraft`
+ * fails this lane only, and no other lane ever resolves a draft.
+ */
+const OPERATOR_TENANT_QUERY =
+  'query($host: String!, $conferenceId: ID) { tenantByHost(host: $host, conferenceId: $conferenceId, includeDraft: true) { orgId conferenceId flags { apiRead identityLogin d1Write d1Override } plan orgKind lifecycle } }'
+
 /** Operator lane: the host of the tenant the operator acts for. */
 export const OPERATOR_TENANT_HEADER = 'x-konf-operator-tenant'
 
@@ -375,13 +383,15 @@ function reject(
 
 /**
  * Asks tenant-directory without an envelope, so it answers as for an
- * anonymous caller: only a verified domain of an active org resolves.
+ * anonymous caller: only a verified domain of an active org resolves, and a
+ * draft's only with OPERATOR_TENANT_QUERY.
  */
 // TODO: cache lookups (KV or per-isolate memory).
 async function resolveTenant(
   host: string | null,
   env: Env,
   conferenceId: string | null = null,
+  query = TENANT_QUERY,
 ): Promise<Tenant | null> {
   if (!host) return null
   const res = await env.DIRECTORY.fetch(
@@ -390,7 +400,7 @@ async function resolveTenant(
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        query: TENANT_QUERY,
+        query,
         variables: { host, conferenceId },
       }),
     },
@@ -734,6 +744,7 @@ export function createGateway(supergraph: string) {
             operatorLane
               ? request.headers.get(OPERATOR_CONFERENCE_HEADER)
               : null,
+            operatorLane ? OPERATOR_TENANT_QUERY : TENANT_QUERY,
           )
           return true
         } catch {
@@ -806,8 +817,8 @@ export function createGateway(supergraph: string) {
         )
         const operator = !!principal?.platformOperator
         // A non-operator gets one refusal for an unknown host and for an org
-        // they are not a member of: no existence oracle, and the envelope that
-        // would let a subgraph read the tenant is never minted.
+        // they are not a member of, draft or not: no existence oracle, and the
+        // envelope that would let a subgraph read the tenant is never minted.
         const notAuthorized = () =>
           reject(403, 'FORBIDDEN', 'not authorized for this tenant')
         // Naming a conference by id is for platform operators only.
@@ -822,7 +833,7 @@ export function createGateway(supergraph: string) {
         // caller's own live orgRole there. Only an operator's carries
         // OPERATOR_SCOPE, which lets conference settings be written without a
         // role (audited as operator.write, #1921); a member still needs
-        // owner/admin. Without a tenant: a
+        // owner/admin. DRAFT_SCOPE marks a draft for both. Without a tenant: a
         // PlatformContext for an operator, which no Scoped repository accepts;
         // a UserContext (#2036) for anyone else identity knows: their userId
         // and no org, which only myOrganizations reads.
@@ -833,14 +844,15 @@ export function createGateway(supergraph: string) {
               conferenceId: tenant.conferenceId,
               userId,
               orgRole: principal!.orgRole,
-              // Anything but a known other lifecycle counts as a draft.
-              scopes: !operator
-                ? []
-                : ['live', 'cancelled', 'archived'].includes(
-                      tenant.lifecycle ?? '',
-                    )
-                  ? [OPERATOR_SCOPE]
-                  : [OPERATOR_SCOPE, DRAFT_SCOPE],
+              scopes: [
+                ...(operator ? [OPERATOR_SCOPE] : []),
+                // Anything but a known other lifecycle counts as a draft.
+                ...(['live', 'cancelled', 'archived'].includes(
+                  tenant.lifecycle ?? '',
+                )
+                  ? []
+                  : [DRAFT_SCOPE]),
+              ],
               plan: isPlan(tenant.plan) ? tenant.plan : 'free',
               orgKind: toOrgKind(tenant.orgKind),
             }

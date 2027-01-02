@@ -936,12 +936,17 @@ builder.queryType({
           description:
             "Another Conference of the host's org (#2150, operator lane): it replaces the host's conferenceId and flags. Null when the org has no such Conference.",
         }),
+        includeDraft: t.arg.boolean({
+          description:
+            "Also resolves the host of a draft Conference (#2325). Only the gateway's operator lane passes it, and it refuses anyone but a platform operator or a member of the Organization.",
+        }),
       },
-      resolve: (_, { host, conferenceId }, ctx) =>
+      resolve: (_, { host, conferenceId, includeDraft }, ctx) =>
         ctx.data.resolveHost(
           host,
           isPlatform(ctx),
           conferenceId ? String(conferenceId) : undefined,
+          includeDraft === true,
         ),
     }),
     hostOrg: t.id({

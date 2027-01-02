@@ -349,6 +349,45 @@ describe('response cache through the gateway (#1789)', () => {
     expect(store.size).toBe(0)
   })
 
+  // #2325: a member reads a draft on the operator lane, and nobody else does.
+  it("never stores a member's read of a draft, nor serves it on the site lane", async () => {
+    const OPS = 'https://ops.example'
+    const env = makeEnv({
+      OPERATOR_ORIGIN: OPS,
+      // As tenant-directory: the draft's host resolves only with includeDraft.
+      DIRECTORY: {
+        fetch: async (_url: string, init: RequestInit) =>
+          Response.json({
+            data: {
+              tenantByHost: JSON.parse(String(init.body)).query.includes(
+                'includeDraft',
+              )
+                ? { ...TENANTS['conf.example'], lifecycle: 'draft' }
+                : null,
+            },
+          }),
+      },
+    })
+    const { ctx, store, seen } = workersCache(env)
+    const member = await gateway.fetch(
+      post(QUERY, {
+        origin: OPS,
+        authorization: `Bearer ${await session('ops.example')}`,
+        'x-konf-operator-tenant': 'conf.example',
+      }),
+      env,
+      ctx,
+    )
+    expect(await member.json()).toEqual({
+      data: { conference: { id: 'conf_a' } },
+    })
+    expect(member.headers.get('x-konf-cache')).toBeNull()
+    const visitor = await gateway.fetch(post(QUERY, await site()), env, ctx)
+    expect(await visitor.text()).not.toContain('conf_a')
+    expect(seen).toEqual([])
+    expect(store.size).toBe(0)
+  })
+
   it('reads through the cache only on /graphql', async () => {
     const env = makeEnv()
     const { ctx, seen } = workersCache(env)
