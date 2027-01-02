@@ -351,6 +351,8 @@ function programDocs(t: T) {
       bio: `${tag(t)} bio`,
       links: [`https://${tag(t)}.example`],
       email: `${tag(t)} email`,
+      // No seeded account matches: a test that signs in as this speaker adds one.
+      providers: [`test:${t}`],
     },
     {
       _id: `talk-${t}`,
@@ -2370,6 +2372,102 @@ describe('organization: session org, plan and domains (#1968, #1969)', () => {
     // operator-only `conferences` list (#1985).
     const domain = buildSchema(sdl).getType('Domain') as GraphQLObjectType
     expect(domain.getFields().flags).toBeUndefined()
+  })
+})
+
+// The site reads the conference through this join instead of from Sanity.
+describe("myProposal: the conference behind a speaker's own proposal (#2181)", () => {
+  const Q =
+    '{ myProposal(id: "talk-a") { id conference { id title startDate endDate } } }'
+  const speaker = () => ({
+    origin: ORIGIN,
+    authorization: `Bearer ${memberJwt}`,
+  })
+  const setPublished = async (published: boolean) =>
+    (await conferenceDb())
+      .prepare('UPDATE conferences SET published = ? WHERE conference_id = ?')
+      .bind(published ? 1 : 0, CONF.a)
+      .run()
+  let members: Record<string, unknown>[]
+
+  beforeEach(async () => {
+    await overrideForA(false)
+    await setLifecycle(CONF.a, 'live')
+    const db = dbs[0]
+    await db
+      .prepare(
+        "INSERT INTO account (id, providerId, accountId, userId, createdAt, updatedAt) VALUES ('account-2181', 'test', 'a', ?, 0, 0)",
+      )
+      .bind(USER.a)
+      .run()
+    // A speaker is normally no member of the organization.
+    members = (
+      await db
+        .prepare('SELECT * FROM member WHERE userId = ?')
+        .bind(USER.a)
+        .all()
+    ).results
+    await db.prepare('DELETE FROM member WHERE userId = ?').bind(USER.a).run()
+  })
+  const restoreMembers = async () => {
+    for (const m of members)
+      await dbs[0]
+        .prepare(
+          `INSERT OR REPLACE INTO member (${Object.keys(m).map((k) => `"${k}"`)}) VALUES (${Object.keys(m).map(() => '?')})`,
+        )
+        .bind(...Object.values(m))
+        .run()
+  }
+  afterEach(async () => {
+    await restoreMembers()
+    await setPublished(true)
+    await dbs[0].prepare("DELETE FROM account WHERE id = 'account-2181'").run()
+  })
+
+  it('joins the title and dates of the published edition', async () => {
+    const { conference } = JSON.parse(await run(Q, speaker())).data.myProposal
+    expect(conference).toEqual({
+      id: CONF.a,
+      title: expect.stringMatching(/^TENANT_A/),
+      startDate: expect.stringMatching(/^TENANT_A/),
+      endDate: expect.stringMatching(/^TENANT_A/),
+    })
+  })
+
+  it('keeps a draft edition to its id for a speaker who is no member', async () => {
+    await setPublished(false)
+    const draft = JSON.parse(await run(Q, speaker()))
+    expect(draft.data.myProposal).toEqual({
+      id: 'talk-a',
+      conference: { id: CONF.a, title: null, startDate: null, endDate: null },
+    })
+    await restoreMembers()
+    const member = JSON.parse(await run(Q, speaker()))
+    expect(member.data.myProposal.conference.title).toMatch(/^TENANT_A/)
+  })
+
+  it("serves no other organization's conference", async () => {
+    const entity = async (id: string) => {
+      const res = await env.CONFERENCE.fetch(
+        'https://conference.internal/graphql',
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            [ENVELOPE_HEADER]: lastEnvelope.cfp!,
+          },
+          body: JSON.stringify({
+            query:
+              'query($r: [_Any!]!) { _entities(representations: $r) { ... on Conference { id } } }',
+            variables: { r: [{ __typename: 'Conference', id }] },
+          }),
+        },
+      )
+      return (await res.json()) as { data: { _entities: unknown[] } }
+    }
+    await run(Q, speaker())
+    expect((await entity(CONF.a)).data._entities).toEqual([{ id: CONF.a }])
+    expect((await entity(CONF.b)).data._entities).toEqual([null])
   })
 })
 

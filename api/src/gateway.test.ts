@@ -492,19 +492,27 @@ describe('gateway', () => {
   })
 
   // #2079: @listSize is a static estimate, so the row count does not matter.
-  describe('query cost of the organizer reads', () => {
+  describe('query cost of the proposal reads', () => {
     const STATS = 'reviewStats { count content relevance speaker total }'
     const TALK = `{ id title status createdAt topics { id title description color } conferenceId ${STATS} }`
     const BASE = `id title status createdAt format level language audiences description outline prerequisites
       topics { id title description color }
       coSpeakerInvitations { id invitedEmail invitedName status expiresAt createdAt respondedAt declineReason lastRemindedAt }
-      attachments { key kind attachmentType title description filename url uploadedAt }
+      attachments { key kind attachmentType title description filename url uploadedAt assetRef }
       ${STATS} reviewedByMe`
     const SPEAKER = 'id name email image flags hasPreviousAcceptedTalk'
     const LIST = `proposals { ${BASE} speakers { ${SPEAKER} } }`
     const DETAIL = `proposal(id: "t") { ${BASE} updatedAt conferenceId withdrawnReason
       speakers { ${SPEAKER} title bio links submittedTalks ${TALK} previousAcceptedTalks ${TALK} }
       reviews { id createdAt updatedAt comment content relevance speaker reviewer { id name image } } }`
+    // A speaker's own (#2181), with the conference joined from its subgraph.
+    const MINE = `id status title abstract description tos withdrawnReason format level language audiences topicIds
+      topics { id title description color } outline prerequisites capacity createdAt updatedAt
+      speakers { id name title bio links image slug email }
+      conference { id title startDate endDate }
+      scheduleInfo { date trackTitle startTime endTime }
+      attachments { key kind attachmentType title description filename url uploadedAt assetRef }
+      coSpeakerInvitations { id invitedEmail invitedName status expiresAt createdAt respondedAt declineReason lastRemindedAt }`
     const ask = async (query: string) => {
       const { env } = makeEnv()
       const fetch = vi.fn(async () =>
@@ -522,6 +530,8 @@ describe('gateway', () => {
     it.each([
       ['proposals', `{ ${LIST} }`],
       ['proposal', `{ ${DETAIL} }`],
+      ['myProposals', `{ myProposals { ${MINE} } }`],
+      ['myProposal', `{ myProposal(id: "t") { ${MINE} } }`],
     ])('runs %s with every field', async (_, query) => {
       const { body, fetch } = await ask(query)
       expect(fetch, body).toHaveBeenCalledTimes(1)

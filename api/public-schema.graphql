@@ -455,6 +455,10 @@ type MyProposal {
   audiences: [String!]
   capacity: Int
   coSpeakerInvitations: [CoSpeakerInvitation!]
+
+  """
+  The request's conference. On an edition that is not published, every field but `id` is null, except to members of the organization.
+  """
   conference: Conference
   createdAt: String
 
@@ -478,7 +482,14 @@ type MyProposal {
   """
   status: String
   title: String
+
+  """As stored: may name a topic that `topics` leaves out."""
   topicIds: [ID!]
+
+  """
+  In stored order, without deleted topics and another organization's. To save a proposal unchanged, send back `topicIds`.
+  """
+  topics: [CfpTopic!]
 
   """Whether the Terms of Service were accepted."""
   tos: Boolean
@@ -489,6 +500,10 @@ type MyProposal {
 }
 
 type MyProposalAttachment {
+  """
+  The stored file's Sanity asset id. Only in your own proposals; null on a url, on a file that no longer exists, and in the organizer queries.
+  """
+  assetRef: String
   attachmentType: String
   description: String
   filename: String

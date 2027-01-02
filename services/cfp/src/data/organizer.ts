@@ -10,6 +10,7 @@ import {
   strs,
   toAttachments,
   toInvitations,
+  toTopics,
   type Attachment,
   type Invitation,
   type Row,
@@ -193,14 +194,6 @@ export function toReviewStats(reviews: Row[], summary: unknown): ReviewStats {
     total: avg(content + relevance + speaker),
   }
 }
-
-const toTopics = (v: unknown): CfpTopic[] =>
-  rows(v).map((t) => ({
-    id: String(t._id),
-    title: s(t.title),
-    description: s(t.description),
-    color: s(t.color),
-  }))
 
 const toTalk = (t: Row): SpeakerTalk => ({
   id: String(t._id),

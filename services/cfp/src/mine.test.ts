@@ -1250,6 +1250,109 @@ describe('the portal fields', () => {
     expect(JSON.stringify(r)).not.toContain('PRIVATE')
   })
 
+  describe('topics and asset refs (#2181)', () => {
+    const SEL =
+      'id topicIds topics { id title description color } attachments { key url assetRef }'
+    const READ = `query($id: ID!) { myProposal(id: $id) { ${SEL} } }`
+
+    it('returns topic objects and the asset id of a file, one by one and in the list', async () => {
+      Object.assign(doc('topic_conf_a'), {
+        organization: ref('org_a'),
+        description: 'About t',
+        color: '#fff',
+      })
+      const want = {
+        id: 't_sub',
+        topicIds: ['topic_conf_a'],
+        topics: [
+          {
+            id: 'topic_conf_a',
+            title: 't',
+            description: 'About t',
+            color: '#fff',
+          },
+        ],
+        attachments: [
+          { key: 'a1', url: 'https://slides.example/1', assetRef: null },
+          {
+            key: 'a2',
+            url: 'https://cdn.example/talk.mp4',
+            assetRef: 'file-asset',
+          },
+        ],
+      }
+      const one = await gql(READ, as('u_me'), { id: 't_sub' })
+      expect(one).toEqual({ data: { myProposal: want } })
+      const list = await gql(`{ myProposals { ${SEL} } }`, as('u_me'))
+      expect(
+        list.data.myProposals.find((p: { id: string }) => p.id === 't_sub'),
+      ).toEqual(want)
+    })
+
+    it("leaves out another organization's topic, and keeps one with no organization", async () => {
+      doc('topic_conf_b').organization = ref('org_b')
+      doc('t_sub').topics = [ref('topic_conf_b'), ref('topic_conf_a')]
+      const r = await gql(READ, as('u_me'), { id: 't_sub' })
+      const p = r.data.myProposal
+      expect(p.topics.map((t: { id: string }) => t.id)).toEqual([
+        'topic_conf_a',
+      ])
+      expect(p.topicIds).toEqual(['topic_conf_b', 'topic_conf_a'])
+    })
+
+    it('leaves out a deleted topic, and its id still shows in topicIds', async () => {
+      doc('t_sub').topics = [ref('topic_gone'), ref('topic_conf_a')]
+      const r = await gql(READ, as('u_me'), { id: 't_sub' })
+      expect(r.errors).toBeUndefined()
+      const p = r.data.myProposal
+      expect(p.topics.map((t: { id: string }) => t.id)).toEqual([
+        'topic_conf_a',
+      ])
+      expect(p.topicIds).toEqual(['topic_gone', 'topic_conf_a'])
+    })
+
+    it('gives no asset id for a deleted asset or a file without one', async () => {
+      dataset = dataset.filter((d) => d._id !== 'file-asset')
+      const files = doc('t_sub').attachments as object[]
+      files.push({ _type: 'fileAttachment', _key: 'a3' })
+      const r = await gql(READ, as('u_me'), { id: 't_sub' })
+      expect(r.errors).toBeUndefined()
+      expect(r.data.myProposal.attachments.slice(1)).toEqual([
+        { key: 'a2', url: null, assetRef: null },
+        { key: 'a3', url: null, assetRef: null },
+      ])
+    })
+
+    it("gives no asset id of another speaker's proposal", async () => {
+      doc('t_other').attachments = [
+        {
+          _type: 'fileAttachment',
+          _key: 'x1',
+          file: { asset: ref('file-asset') },
+        },
+      ]
+      delete doc('t_sub').attachments
+      const one = await gql(READ, as('u_me'), { id: 't_other' })
+      expect(errOf(one)?.[0].code).toBe('NOT_FOUND')
+      const list = await gql(`{ myProposals { ${SEL} } }`, as('u_me'))
+      expect(list.data.myProposals.length).toBeGreaterThan(0)
+      expect(JSON.stringify([one, list])).not.toContain('file-asset')
+    })
+
+    it('an update that sends topicIds back as read keeps a deleted topic', async () => {
+      doc('t_sub').topics = [ref('topic_gone'), ref('topic_conf_a')]
+      const read = await gql(READ, as('u_me'), { id: 't_sub' })
+      const r = await gql(UPDATE, as('u_me'), {
+        id: 't_sub',
+        input: { title: 'New', topicIds: read.data.myProposal.topicIds },
+      })
+      expect(r.errors).toBeUndefined()
+      expect(
+        (doc('t_sub').topics as { _ref: string }[]).map((t) => t._ref),
+      ).toEqual(['topic_gone', 'topic_conf_a'])
+    })
+  })
+
   it('schedules an accepted talk; a withdrawal records the reason', async () => {
     const r = await gql(FULL, as('u_me'), { id: 't_acc' })
     expect(r.data.myProposal.scheduleInfo).toEqual({

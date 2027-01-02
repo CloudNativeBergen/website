@@ -215,6 +215,11 @@ const AttachmentType = builder
       filename: t.exposeString('filename', str),
       url: t.exposeString('url', str),
       uploadedAt: t.exposeString('uploadedAt', str),
+      assetRef: t.exposeString('assetRef', {
+        nullable: true,
+        description:
+          "The stored file's Sanity asset id. Only in your own proposals; null on a url, on a file that no longer exists, and in the organizer queries.",
+      }),
     }),
   })
 
@@ -318,7 +323,16 @@ const MyProposalType = builder.objectRef<MyProposal>('MyProposal').implement({
     level: t.exposeString('level', str),
     language: t.exposeString('language', str),
     audiences: t.exposeStringList('audiences'),
-    topicIds: t.exposeIDList('topicIds'),
+    topicIds: t.exposeIDList('topicIds', {
+      description: 'As stored: may name a topic that `topics` leaves out.',
+    }),
+    topics: t.field({
+      type: [TopicType],
+      directives: size(3),
+      description:
+        "In stored order, without deleted topics and another organization's. To save a proposal unchanged, send back `topicIds`.",
+      resolve: (x) => x.topics,
+    }),
     outline: t.exposeString('outline', str),
     prerequisites: t.exposeString('prerequisites', str),
     capacity: t.exposeInt('capacity', str),
@@ -335,6 +349,8 @@ const MyProposalType = builder.objectRef<MyProposal>('MyProposal').implement({
     withdrawnReason: t.exposeString('withdrawnReason', str),
     conference: t.field({
       type: ConferenceRef,
+      description:
+        "The request's conference. On an edition that is not published, every field but `id` is null, except to members of the organization.",
       resolve: (x) => x.conference,
     }),
     scheduleInfo: t.field({
