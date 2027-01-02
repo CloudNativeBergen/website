@@ -26,6 +26,7 @@ import {
   isObjectType,
   buildSchema,
   parse,
+  print,
   Kind,
   type OperationDefinitionNode,
   type GraphQLArgument,
@@ -2682,6 +2683,180 @@ describe('session org members (#1972)', () => {
         await sql('UPDATE user SET platformOperator = 0 WHERE id = ?', USER.a)
       }
     })
+  })
+})
+
+/**
+ * A user Kontroll admits on a verified email alone: no organization, no
+ * invitation, no operator flag. Admission must not show them anything.
+ */
+describe('operator lane: an admitted user without an organization', () => {
+  const OPS = 'https://my.konf.app'
+  const GUEST = 'user-guest'
+  let jwt: string
+  const as = (tenant?: string): Record<string, string> => ({
+    origin: OPS,
+    authorization: `Bearer ${jwt}`,
+    ...(tenant ? { [OPERATOR_TENANT_HEADER]: tenant } : {}),
+  })
+  type Body = {
+    data?: Record<string, unknown> | null
+    errors?: { extensions?: { code?: string } }[]
+  }
+
+  beforeAll(async () => {
+    env.OPERATOR_ORIGIN = OPS
+    await dbs[0]
+      .prepare(
+        "INSERT INTO user (id, name, email, emailVerified) VALUES (?, 'Guest', 'guest@example.com', 1)",
+      )
+      .bind(GUEST)
+      .run()
+    // The real handoff lets this user in, then the real token endpoint signs.
+    const { createAuth } = await import('../../services/identity/src/data')
+    const { handoff, sha256hex } =
+      await import('../../services/identity/src/handoff')
+    const auth = createAuth(dbs[0], IDENTITY_ENV)
+    const ctx = await auth.$context
+    const ok = { limit: async () => ({ success: true }) }
+    const identityEnv = {
+      ...IDENTITY_ENV,
+      DB: dbs[0],
+      DIRECTORY: {} as Fetcher,
+      OPERATOR_ORIGINS: OPS,
+      IDENTITY_EXCHANGE_SECRET: 's',
+      IDENTITY_UPGRADE_SECRET: 'u',
+      HANDOFF_SITE_LIMIT: ok,
+      HANDOFF_IP_LIMIT: ok,
+    }
+    const own = await ctx.internalAdapter.createSession(GUEST, false)
+    const cookie = `${ctx.authCookies.sessionToken.name}=${own.token}.${await makeSignature(own.token, ctx.secret)}`
+    const to = await handoff(
+      new Request(
+        `${IDENTITY_ENV.BETTER_AUTH_URL}/handoff?origin=${encodeURIComponent(OPS)}&state=${await sha256hex('n')}`,
+        { headers: { cookie } },
+      ),
+      identityEnv,
+    )
+    const res = await handoff(
+      new Request(`${IDENTITY_ENV.BETTER_AUTH_URL}/handoff/exchange`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer s' },
+        body: JSON.stringify({
+          origin: OPS,
+          nonce: 'n',
+          token: new URL(to.headers.get('location')!).searchParams.get('token'),
+        }),
+      }),
+      identityEnv,
+    )
+    expect(res.status).toBe(200)
+    const { session } = (await res.json()) as { session: string }
+    const minted = await auth.handler(
+      new Request(`${IDENTITY_ENV.BETTER_AUTH_URL}/api/auth/token`, {
+        headers: { authorization: `Bearer ${session}` },
+      }),
+    )
+    jwt = ((await minted.json()) as { token: string }).token
+  })
+  afterAll(async () => {
+    delete (env as Partial<Env>).OPERATOR_ORIGIN
+    await dbs[0].prepare('DELETE FROM user WHERE id = ?').bind(GUEST).run()
+  })
+  beforeEach(() => {
+    for (const k of Object.keys(lastEnvelope)) lastEnvelope[k] = null
+    calls.clear()
+  })
+
+  const expectUserEnvelopes = async () => {
+    const sent = Object.values(lastEnvelope).filter(Boolean)
+    for (const token of sent)
+      expect(await verifyEnvelope(token!, envelopePublicKey)).toEqual({
+        typ: 'user',
+        userId: GUEST,
+      })
+    return sent.length
+  }
+
+  it('reads no organization data from any query', async () => {
+    const seen: Record<string, unknown> = {}
+    let envelopes = 0
+    for (const { query, roots } of queries(TENANTS)) {
+      const op = parse(query).definitions[0] as OperationDefinitionNode
+      // One root per document: a refused non-null field nulls the whole
+      // response and would hide what its neighbours answered.
+      for (const root of op.selectionSet.selections) {
+        const body = await run(`{ ${print(root)} }`, as())
+        // Seeded row values carry these tags; the probe ids do not.
+        expect(body, print(root)).not.toMatch(/TENANT_[AB]/)
+        envelopes += await expectUserEnvelopes()
+        for (const [key, v] of Object.entries(
+          (JSON.parse(body) as Body).data ?? {},
+        ))
+          if (v != null) seen[roots[key]] = v
+      }
+    }
+    expect(envelopes).toBeGreaterThan(0)
+    // Everything that answers at all. A new field here needs a decision.
+    expect(seen).toEqual({ myOrganizations: [] })
+  })
+
+  it("is refused on every organization's host, before any subgraph read", async () => {
+    const bodies = new Set<string>()
+    for (const host of [HOST.a, HOST.b, 'nowhere.example'])
+      for (const { query } of queries(TENANTS))
+        bodies.add(await run(query, as(host)))
+    expect(bodies.size).toBe(1)
+    const body = JSON.parse([...bodies][0]) as Body
+    expect(body.data ?? null).toBeNull()
+    expect(body.errors?.[0].extensions?.code).toBe('FORBIDDEN')
+    expect([...calls].sort()).toEqual([
+      'tenant-directory',
+      'tenant-directory:tenantByHost',
+    ])
+    expect(Object.values(lastEnvelope).filter(Boolean)).toEqual([])
+  })
+
+  it('has no operator rights', async () => {
+    const operatorOnly = [
+      ...queries(TENANTS)
+        .filter((q) =>
+          Object.values(q.roots).some(
+            (f) => OPERATOR_QUERIES.has(f) && f !== 'myOrganizations',
+          ),
+        )
+        .map((q) => q.query),
+      ...mutations()
+        .filter((m) => OPERATOR_MUTATIONS.has(m.field))
+        .map((m) => m.doc),
+    ]
+    expect(operatorOnly.length).toBeGreaterThan(OPERATOR_MUTATIONS.size)
+    for (const doc of operatorOnly) {
+      const body = JSON.parse(await run(doc, as())) as Body
+      expect(body.errors?.[0].extensions?.code, doc).toBe('FORBIDDEN')
+    }
+  })
+
+  it('changes no row with any mutation, with or without a host', async () => {
+    const rows = async () => {
+      const out: string[] = []
+      for (const db of dbs) {
+        const { results } = await db
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
+          )
+          .all<{ name: string }>()
+        for (const { name } of results)
+          for (const r of (await db.prepare(`SELECT * FROM "${name}"`).all())
+            .results)
+            out.push(`${name} ${JSON.stringify(r)}`)
+      }
+      return out.sort()
+    }
+    const before = await rows()
+    for (const host of [undefined, HOST.a, HOST.b])
+      for (const { doc } of mutations()) await run(doc, as(host))
+    expect(await rows()).toEqual(before)
   })
 })
 

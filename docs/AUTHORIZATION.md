@@ -253,10 +253,10 @@ speakers, sponsor contacts) are loaded by the owning subgraph in its own query. 
 never called at check time.
 
 **The gateway must admit role holders without a member row (phase 3 blocker).** Today the
-operator lane refuses anyone without `orgRole` (`gateway.ts:636`), and kontroll admission
-counts only member rows (`services/identity/src/data/index.ts:144-152`,
-`mayUseOperatorOrigin`). Phase 3 changes both: `principal()` and `mayUseOperatorOrigin`
-count `conference_role` rows, and `:636` becomes `orgRole || conferenceRoles.length`. A
+operator lane refuses anyone without `orgRole` (`gateway.ts:636`). Kontroll admission
+(`mayUseOperatorOrigin` in `services/identity/src/data/index.ts`) lets in operators, members
+and anyone with a verified email, and grants no role. Phase 3 changes both: `principal()` and
+`mayUseOperatorOrigin` count `conference_role` rows, and `:636` becomes `orgRole || conferenceRoles.length`. A
 gateway test proves a role holder with no member row gets a tenant envelope and a stranger
 still gets the single 403. The insider checks C2, C5, D2 (`!!e.orgRole`) become
 `can(e, 'conference.read_draft')` in the same PR, or a reviewer could not read the edition

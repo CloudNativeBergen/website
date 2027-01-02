@@ -107,11 +107,18 @@ export function createAuth(d1: D1Database, env: AuthEnv) {
         clientId: env.GITHUB_CLIENT_ID,
         clientSecret: env.GITHUB_CLIENT_SECRET,
       },
-      // Maps email_verified to emailVerified (false when absent), so an
+      // Only a true email_verified counts, as a boolean or as text, so an
       // unverified LinkedIn email never links (#807).
       linkedin: {
         clientId: env.LINKEDIN_CLIENT_ID,
         clientSecret: env.LINKEDIN_CLIENT_SECRET,
+        mapProfileToUser: ({
+          email_verified: v,
+        }: {
+          email_verified?: unknown
+        }) => ({
+          emailVerified: v === true || v === 'true',
+        }),
       },
     },
     account: {

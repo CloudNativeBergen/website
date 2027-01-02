@@ -26,8 +26,8 @@ export interface HandoffEnv extends AuthEnv, DataEnv {
   HANDOFF_IP_LIMIT: RateLimit
   /**
    * Comma-separated exact origins (e.g. https://my.konf.app) that are not
-   * tenants but get a token for platform operators only (#1922). Unset or
-   * empty: none.
+   * tenants but get a token for the users `mayUseOperatorOrigin` admits
+   * (#1922). Unset or empty: none.
    */
   OPERATOR_ORIGINS?: string
 }
@@ -91,8 +91,8 @@ export async function handoff(request: Request, env: HandoffEnv) {
   const auth = createAuth(env.DB, env)
   const data = createData(env)
   /**
-   * An operator origin is no tenant: only platform operators and organization
-   * members get its token (#1956). The gateway decides per request what for.
+   * An operator origin is no tenant: only the users `mayUseOperatorOrigin`
+   * admits get its token (#1956). The gateway decides per request what for.
    */
   const refused = async (userId: string, origin: string) =>
     isOperatorOrigin(env, origin) && !(await data.mayUseOperatorOrigin(userId))
