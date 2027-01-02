@@ -557,12 +557,14 @@ describe('operator origins (#1922)', () => {
       env.OPERATOR_ORIGINS = saved
     }
   }
+  /** `verified` is off by default, so each test states what lets a user in. */
   async function exchangeAt(
     origin: string,
     operator: boolean | 'member' | 'invited',
+    { verified = false, seed = false } = {},
   ) {
     const email = `op${Math.random()}@x.test`
-    const u = await newUser(email)
+    const u = await newUser(email, verified)
     if (operator === true) {
       await env.DB.prepare('UPDATE user SET platformOperator = 1 WHERE id = ?')
         .bind(u.id)
@@ -587,6 +589,12 @@ describe('operator origins (#1922)', () => {
     }
     const res = await start(origin, await cookieFor(u.id))
     if (res.status !== 302) return { user: u, res }
+    // Marked after sign-in: a seed user cannot hold a session at all (#2150).
+    if (seed) {
+      await env.DB.prepare('UPDATE user SET is_seed = 1 WHERE id = ?')
+        .bind(u.id)
+        .run()
+    }
     const token = new URL(res.headers.get('location')!).searchParams.get(
       'token',
     )!
@@ -612,16 +620,188 @@ describe('operator origins (#1922)', () => {
     })
   })
 
-  it('refuses a non-operator on an operator origin, without an audit row', async () => {
+  const exchanges = async (userId: string) =>
+    (
+      await env.DB.prepare(
+        "SELECT 1 FROM audit_event WHERE action = 'handoff.exchange' AND userId = ?",
+      )
+        .bind(userId)
+        .all()
+    ).results.length
+  const sessionsAt = async (userId: string, origin: string) =>
+    (
+      await env.DB.prepare(
+        'SELECT 1 FROM session WHERE userId = ? AND origin = ?',
+      )
+        .bind(userId, origin)
+        .all()
+    ).results.length
+
+  it('admits a user with a verified email and no organization, audited', async () => {
+    await withOps(OPS, async () => {
+      const { user, res } = await exchangeAt(OPS, false, { verified: true })
+      expect(res.status).toBe(200)
+      expect(await exchanges(user.id)).toBe(1)
+      expect(await sessionsAt(user.id, OPS)).toBe(1)
+    })
+  })
+
+  it('refuses an unverified user on an operator origin, without a session or an audit row', async () => {
     await withOps(OPS, async () => {
       const { user, res } = await exchangeAt(OPS, false)
       expect(res.status).toBe(403)
-      const { results } = await env.DB.prepare(
-        "SELECT 1 FROM audit_event WHERE action = 'handoff.exchange' AND userId = ?",
+      expect(await exchanges(user.id)).toBe(0)
+      expect(await sessionsAt(user.id, OPS)).toBe(0)
+    })
+  })
+
+  it.each([false, true, 'member'] as const)(
+    'refuses a demo seed user (operator or member: %s), verified or not',
+    async (role) => {
+      await withOps(OPS, async () => {
+        const { user, res } = await exchangeAt(OPS, role, {
+          verified: true,
+          seed: true,
+        })
+        expect(res.status).toBe(403)
+        expect(await exchanges(user.id)).toBe(0)
+      })
+    },
+  )
+
+  // What the provider says, through Better Auth's real callback.
+  const githubEmails = (emails: unknown) => ({
+    'https://github.com/login/oauth/access_token': {
+      access_token: 't',
+      token_type: 'bearer',
+    },
+    'https://api.github.com/user': { id: 0, login: 'x', email: null },
+    'https://api.github.com/user/emails': emails,
+  })
+  async function signInAt(replies: Record<string, unknown>) {
+    const first = await start(OPS)
+    const state = new URL(first.headers.get('location')!).searchParams.get(
+      'state',
+    )
+    const realFetch = globalThis.fetch
+    const spy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (input, init) => {
+        const u = String(input instanceof Request ? input.url : input)
+        if (!(u in replies)) return realFetch(input, init)
+        const body = replies[u]
+        return body === undefined
+          ? new Response(null, { status: 500 })
+          : Response.json(body)
+      })
+    const cb = await createAuth(env.DB, env).handler(
+      new Request(`${BASE}/api/auth/callback/github?state=${state}&code=c`, {
+        headers: { cookie: sessionCookie(first) },
+      }),
+    )
+    spy.mockRestore()
+    const back = await start(OPS, sessionCookie(cb))
+    const token = new URL(back.headers.get('location')!).searchParams.get(
+      'token',
+    )!
+    return post('/handoff/exchange', { token, origin: OPS, nonce: NONCE })
+  }
+  const mail = () => `gh${Math.random()}@x.test`
+  const asNewAccount = (emails: unknown) => {
+    const r = githubEmails(emails)
+    r['https://api.github.com/user'].id = Math.floor(Math.random() * 1e9)
+    return r
+  }
+
+  it.each([
+    [
+      'the primary address is verified',
+      200,
+      () => [{ email: mail(), primary: true, verified: true }],
+    ],
+    [
+      'the primary address is unverified and another is verified',
+      403,
+      () => [
+        { email: mail(), primary: false, verified: true },
+        { email: mail(), primary: true, verified: false },
+      ],
+    ],
+    [
+      'the verified field is missing',
+      403,
+      () => [{ email: mail(), primary: true }],
+    ],
+  ])('GitHub sign-in where %s gets %i', async (_, status, emails) => {
+    await withOps(OPS, async () => {
+      expect((await signInAt(asNewAccount(emails()))).status).toBe(status)
+    })
+  })
+
+  it('reads the verified flag when the token is exchanged, not when it was issued', async () => {
+    await withOps(OPS, async () => {
+      const u = await newUser(mail(), true)
+      const res = await start(OPS, await cookieFor(u.id))
+      const token = new URL(res.headers.get('location')!).searchParams.get(
+        'token',
       )
-        .bind(user.id)
-        .all()
-      expect(results).toEqual([])
+      await env.DB.prepare('UPDATE user SET emailVerified = 0 WHERE id = ?')
+        .bind(u.id)
+        .run()
+      expect(
+        (
+          await post('/handoff/exchange', {
+            token: token!,
+            origin: OPS,
+            nonce: NONCE,
+          })
+        ).status,
+      ).toBe(403)
+    })
+  })
+
+  it('limits operator-origin sign-in: refused, store down, or no client address', async () => {
+    await withOps(OPS, async () => {
+      const u = await newUser(mail(), true)
+      const cookie = await cookieFor(u.id)
+      const handoffs = async () =>
+        (await env.DB.prepare(
+          'SELECT COUNT(*) AS n FROM verification WHERE value LIKE ?',
+        )
+          .bind(`%${u.id}%`)
+          .first<{ n: number }>())!.n
+      try {
+        env.HANDOFF_IP_LIMIT.limit = vi.fn(async () => ({ success: false }))
+        expect((await start(OPS, cookie)).status).toBe(429)
+        // No address: one shared bucket, never an unlimited caller.
+        expect(env.HANDOFF_IP_LIMIT.limit).toHaveBeenCalledWith({
+          key: 'unknown',
+        })
+        env.HANDOFF_IP_LIMIT.limit = vi.fn(async () => {
+          throw new Error('limiter down')
+        })
+        await expect(start(OPS, cookie)).rejects.toThrow('limiter down')
+        expect(await handoffs()).toBe(0)
+
+        env.HANDOFF_IP_LIMIT = allow()
+        const res = await start(OPS, cookie)
+        const token = new URL(res.headers.get('location')!).searchParams.get(
+          'token',
+        )!
+        const body = { token, origin: OPS, nonce: NONCE }
+        env.HANDOFF_SITE_LIMIT.limit = vi.fn(async () => ({ success: false }))
+        expect((await post('/handoff/exchange', body)).status).toBe(429)
+        env.HANDOFF_SITE_LIMIT.limit = vi.fn(async () => {
+          throw new Error('limiter down')
+        })
+        await expect(post('/handoff/exchange', body)).rejects.toThrow(
+          'limiter down',
+        )
+        expect(await sessionsAt(u.id, OPS)).toBe(0)
+      } finally {
+        env.HANDOFF_IP_LIMIT = allow()
+        env.HANDOFF_SITE_LIMIT = allow()
+      }
     })
   })
 
@@ -631,18 +811,20 @@ describe('operator origins (#1922)', () => {
     })
   })
 
-  it('refuses a user with only a pending invitation (#1956)', async () => {
+  it('refuses an unverified user with only a pending invitation (#1956)', async () => {
     await withOps(OPS, async () => {
       expect((await exchangeAt(OPS, 'invited')).res.status).toBe(403)
     })
   })
 
-  it('refuses a non-operator upgrade on an operator origin that is also a tenant', async () => {
-    await newUser('opup@x.test', true)
+  it('refuses an unverified upgrade on an operator origin that is also a tenant', async () => {
+    const u = await newUser('opup@x.test', false)
+    const [account] = await (await ctx()).internalAdapter.findAccounts(u.id)
     await withOps(SITE, async () => {
       const res = await post('/handoff/upgrade', {
         origin: SITE,
-        verifiedEmail: 'opup@x.test',
+        providerId: 'github',
+        accountId: account.accountId,
       })
       expect(res.status).toBe(403)
     })
@@ -677,9 +859,13 @@ describe('operator origins (#1922)', () => {
     })
   })
 
-  it('leaves a tenant origin as before, for a non-operator', async () => {
-    await withOps(OPS, async () => {
-      expect((await exchangeAt(SITE, false)).res.status).toBe(200)
-    })
-  })
+  it.each([false, true])(
+    'leaves a tenant origin as before, for a non-operator (verified: %s)',
+    async (verified) => {
+      await withOps(OPS, async () => {
+        const { res } = await exchangeAt(SITE, false, { verified })
+        expect(res.status).toBe(200)
+      })
+    },
+  )
 })
