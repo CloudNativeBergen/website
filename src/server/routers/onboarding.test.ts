@@ -27,7 +27,11 @@ const PLATFORM_ORG_ID = 'org-platform'
 // organization query left is the slug-availability COUNT.
 let orgSlugCount = 0
 let claimedDomains: string[] = ['cloudnativebergen.no']
-let speakerMatches: Array<{ _id: string; name?: string }> = []
+let speakerMatches: Array<{
+  _id: string
+  name?: string
+  displayOnlyWithLogin?: boolean
+}> = []
 
 const fetchMock = vi.fn(async (query: string) => {
   if (query.includes('_type == "organization"') && query.includes('count('))
@@ -483,7 +487,7 @@ describe('validateSetup — preflight probe', () => {
     expect(result).toEqual({
       slugTaken: true,
       takenDomains: ['taken.example.com'],
-      organizer: { matchCount: 1, match: { name: 'Kari' } },
+      organizer: { matchCount: 1, ambiguous: false, match: { name: 'Kari' } },
     })
   })
 
@@ -513,6 +517,26 @@ describe('validateSetup — preflight probe', () => {
     const result = await makeCaller(operator).validateSetup({
       organizerEmail: 'kari@cno.no',
     })
-    expect(result.organizer).toEqual({ matchCount: 2, match: null })
+    expect(result.organizer).toEqual({
+      matchCount: 2,
+      ambiguous: true,
+      match: null,
+    })
+  })
+
+  it('reports the single match that createOrganization would refuse', async () => {
+    speakerMatches = [{ _id: 'sp-1', name: 'A', displayOnlyWithLogin: true }]
+    const result = await makeCaller(operator).validateSetup({
+      organizerEmail: 'kari@cno.no',
+    })
+    expect(result.organizer).toEqual({
+      matchCount: 1,
+      ambiguous: true,
+      match: null,
+    })
+    await expect(
+      makeCaller(operator).createOrganization(input()),
+    ).rejects.toMatchObject({ message: AMBIGUOUS_ORGANIZER_EMAIL })
+    expect(commitMock).not.toHaveBeenCalled()
   })
 })

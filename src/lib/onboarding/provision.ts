@@ -667,11 +667,13 @@ export async function provisionOrganization(
       input.organization.slug,
     )
     if (lockRejection) return refuse(lockRejection)
-    return refuse({ code: 'commit_failed', cause: error }).catch((readError) => {
-      // The read error is what the caller sees; keep the reason for the failure.
-      console.error('[provisioning] tenant commit failed', error)
-      throw readError
-    })
+    return refuse({ code: 'commit_failed', cause: error }).catch(
+      (readError) => {
+        // The read error is what the caller sees; keep the reason for the failure.
+        console.error('[provisioning] tenant commit failed', error)
+        throw readError
+      },
+    )
   }
 
   const challenges = await mintChallenges(conference._id, domains)

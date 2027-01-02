@@ -216,6 +216,18 @@ describe('buildOnboardingDocuments — organizer membership', () => {
     expect(organizers[0]._ref).toBe('speaker-1')
   })
 
+  it('records the address as proven on a new speaker only when it is', () => {
+    const organizer = { name: 'Kari Nordmann', email: 'kari@cno.no' }
+    const speakerFor = (emailVerified?: true) =>
+      buildOnboardingDocuments(
+        { ...input(), organizer: { ...organizer, emailVerified } },
+        ids(),
+        null,
+      ).speaker!
+    expect(speakerFor(true).knownEmails).toEqual(['kari@cno.no'])
+    expect(Object.keys(speakerFor())).not.toContain('knownEmails')
+  })
+
   it('references the EXISTING speaker and creates no new one when matched', () => {
     const { conference, speaker } = buildOnboardingDocuments(
       input(),

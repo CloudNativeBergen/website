@@ -94,21 +94,23 @@ entries in `challenges` with no TXT record to publish.
 
 ## Responses
 
-| Status | Body                                                                                              | Meaning                                                                                              |
-| ------ | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `201`  | `{ organizationId, conferenceId, speakerId, speakerCreated, replayed: false, challenges: [...] }` | Tenant created.                                                                                      |
-| `200`  | same shape, `replayed: true`                                                                      | This key already provisioned; the **original** ids are returned and nothing was written.             |
-| `400`  | `{ error: "invalid_request", code, issues? }`                                                     | `idempotency_key_required`, `invalid_json`, or `schema_validation_failed` (with per-field `issues`). |
-| `401`  | `{ error: "unauthorized" }`                                                                       | Any authentication failure. Uniform and detail-free.                                                 |
-| `409`  | `{ error: "conflict", code, slug? \| domains? \| host? }`                                         | `slug_taken`, `domain_claimed`, `ambiguous_organizer`, `platform_host_taken`, `reserved_slug`.       |
-| `429`  | `{ error: "rate_limited" }` + `Retry-After`                                                       | Over a cap, or the limiter could not persist a hit.                                                  |
-| `500`  | `{ error: "internal_error", code? }`                                                              | The transaction failed, or `platform_domain_unconfigured`; nothing was written.                      |
+| Status | Body                                                                                              | Meaning                                                                                                                |
+| ------ | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `201`  | `{ organizationId, conferenceId, speakerId, speakerCreated, replayed: false, challenges: [...] }` | Tenant created.                                                                                                        |
+| `200`  | same shape, `replayed: true`                                                                      | This key already provisioned; the **original** ids are returned and nothing was written.                               |
+| `400`  | `{ error: "invalid_request", code, issues? }`                                                     | `idempotency_key_required`, `invalid_json`, or `schema_validation_failed` (with per-field `issues`).                   |
+| `401`  | `{ error: "unauthorized" }`                                                                       | Any authentication failure. Uniform and detail-free.                                                                   |
+| `409`  | `{ error: "conflict", code, slug? \| domains? \| host? }`                                         | `slug_taken`, `domain_claimed`, `ambiguous_organizer`, `platform_host_taken`, `reserved_slug`, `idempotency_conflict`. |
+| `429`  | `{ error: "rate_limited" }` + `Retry-After`                                                       | Over a cap, or the limiter could not persist a hit.                                                                    |
+| `500`  | `{ error: "internal_error", code? }`                                                              | The outcome is unknown: retry with the same key. With `platform_domain_unconfigured`, nothing was written.             |
 
 `platform_host_taken` (with `host` and `slug`) means the slug is free but the address it mints is already claimed — the remedy is a different slug. `reserved_slug` means the slug would mint one of the platform's own hostnames. `platform_domain_unconfigured` is **not the caller's fault and not fixable by it**: no `PLATFORM_DOMAIN_SUFFIX` is set and no `domains` were sent, so the tenant would have no address; provisioning refuses rather than committing an unreachable one. Retrying will not help until the deployment is fixed.
 
 `challenges` is a `DomainVerificationView[]` — one per claimed domain, carrying the TXT record the caller must publish (#683). Domains are **claims, not proofs**: a new conference routes nothing until its records verify.
 
-`speakerCreated: false` means the organizer email matched a pre-existing speaker account, which was patched with the new org membership instead of duplicated.
+`speakerCreated: false` means the organizer email matched a pre-existing speaker account, which was patched with the new org membership instead of duplicated. The match follows the sign-in rule: an address the account has proven, or the display email of an account with no proven address. An address held only through a ticket does not match.
+
+`ambiguous_organizer` means the email does not name one account. Either several accounts match, or one account matches on its display email alone and already has a login. Merge the duplicates, or have the person sign in once with that address.
 
 ## Security model
 
@@ -142,13 +144,22 @@ The real caller is kontroll, which provisions a handful of tenants a day and inv
 
 The mechanism is a `provisioningRequest` receipt at a deterministic id, `sha256(key + AUTH_SECRET)`, **created inside the same transaction as the organization**. Sanity's `create` on an explicit id fails if the document exists, and the transaction is atomic, so a second request carrying the same key cannot commit an organization no matter how the two interleave.
 
-This is a genuine compare-and-swap, not a read-then-write check. The pre-flight receipt read is only a fast path; the atomic create is the guarantee. Losing the race is indistinguishable from a commit failure, so the handler re-reads the receipt on failure and, if it now exists, returns the winner's ids.
+This is a genuine compare-and-swap, not a read-then-write check. The pre-flight receipt read is only a fast path; the atomic create is the guarantee. Losing the race is indistinguishable from a commit failure, and so is a commit whose reply was lost. The handler therefore reads the receipt again before **every** refusal, after the check that refuses, and returns the original ids if the receipt now exists. If that read fails the answer is a `500`, never a conflict. A `409` means this key had created nothing when it was answered.
 
-The receipt also makes the retry **safe** rather than merely refused: a caller whose first response was lost gets the original ids back, so a timeout can never strand a tenant the control panel does not know about. The key, not the payload, is authoritative — replaying a used key with a different body returns the original tenant and writes nothing.
+The receipt also makes the retry **safe** rather than merely refused: a caller whose first response was lost gets the original ids back, so a timeout can never strand a tenant the control panel does not know about. Reusing a key with a different body writes nothing and answers `409 idempotency_conflict`. A replay also refreshes the cached answers for the tenant's hosts.
 
 Receipts are purged 30 days after creation by the daily cleanup cron (`/api/cron/cleanup-notifications`), so **retention is the replay window**: past it, the same key would provision again.
 
 Nothing about the caller's key is stored — only its salted hash, which is already the document id, so a reader of the content lake cannot confirm a guessed key and replay with it.
+
+## The service route
+
+`POST /api/provisioning/service/organizations` runs the same provisioning for tenant-directory. Its body is described in the route's header comment. Two optional input fields:
+
+- `ownerVerified: true` says the person has proven `ownerEmail`. A newly created speaker then gets it as a proven address. An existing speaker is not changed. Omit it when somebody else typed the address.
+- `contactEmail` is the organization's public contact address. Without it, `ownerEmail` is used.
+
+Every refusal is a `409` with its `code`, `no_host_available` included. Only an unknown outcome is a `500`; retry it with the same key. One attempt is limited to 60 seconds.
 
 ## Residual risk
 

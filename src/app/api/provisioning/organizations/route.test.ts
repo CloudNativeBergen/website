@@ -18,6 +18,7 @@
  *   - a transaction is ALL-OR-NOTHING (a failed commit rolls the store back).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { evaluate, parse } from 'groq-js'
 
 vi.mock('next/cache', () => ({
   unstable_noStore: () => {},
@@ -48,6 +49,12 @@ const RATE_LIMIT_TYPE = 'provisioningRateLimit'
 let failRateLimitReads = false
 let failRateLimitWrites = false
 
+const RECEIPT_TYPE = 'provisioningRequest'
+/** What the next receipt reads do, in order: miss a committed receipt, or fail. */
+let receiptReads: Array<'miss' | 'down'> = []
+/** Runs after the next tenant commit APPLIED; its caller then gets an error. */
+let loseCommitReply: (() => void) | null = null
+
 function insertDoc(doc: Doc): void {
   if (failRateLimitWrites && doc._type === RATE_LIMIT_TYPE) {
     throw new Error('rate-limit write unavailable')
@@ -64,6 +71,11 @@ const fetchMock = vi.fn(
     if (query.includes('_type == $type && _id == $id')) {
       if (failRateLimitReads && params.type === RATE_LIMIT_TYPE) {
         throw new Error('rate-limit read unavailable')
+      }
+      if (params.type === RECEIPT_TYPE) {
+        const fault = receiptReads.shift()
+        if (fault === 'down') throw new Error('receipt read unavailable')
+        if (fault === 'miss') return null
       }
       const doc = docs.get(params.id as string)
       return doc && doc._type === params.type ? { ...doc } : null
@@ -91,13 +103,9 @@ const fetchMock = vi.fn(
         .map((d) => d!.domain)
     }
     if (query.includes('_type == "speaker"')) {
-      return [...docs.values()]
-        .filter(
-          (d) =>
-            d._type === 'speaker' &&
-            String(d.email ?? '').toLowerCase() === params.email,
-        )
-        .map((d) => ({ _id: d._id, name: d.name }))
+      // The match rule IS the query, so it runs for real.
+      const dataset = [...docs.values()]
+      return (await evaluate(parse(query), { dataset, params })).get()
     }
     throw new Error(`Unexpected query: ${query}`)
   },
@@ -186,6 +194,12 @@ function makeTransaction() {
         for (const [id, doc] of snapshot) docs.set(id, doc)
         throw error
       }
+      if (loseCommitReply && docs.size > snapshot.size) {
+        const after = loseCommitReply
+        loseCommitReply = null
+        after()
+        throw new Error('commit reply lost')
+      }
       return {}
     },
   }
@@ -211,6 +225,7 @@ vi.mock('@/lib/sanity/client', () => ({
 
 const syncDomainVerificationsMock = vi.fn(async () => {})
 const getDomainVerificationMock = vi.fn(async () => null)
+const { deriveMock } = vi.hoisted(() => ({ deriveMock: vi.fn() }))
 // The record-writing half is faked (its own suite owns it), but the ADDRESS
 // DERIVATION is the real thing: what host this endpoint mints for a slug is a
 // property of the endpoint, and a stubbed derivation would prove nothing.
@@ -228,12 +243,16 @@ vi.mock('@/lib/domain-verification', async () => {
       status: 'pending',
     }),
     findUnallocatedPlatformDomains: async (): Promise<string[]> => [],
-    derivePlatformHosts: platform.derivePlatformHosts,
+    derivePlatformHosts: deriveMock.mockImplementation(
+      platform.derivePlatformHosts,
+    ),
     shouldTakeLatestHost: platform.shouldTakeLatestHost,
     PLATFORM_DOMAIN_NOT_ALLOCATED: platform.PLATFORM_DOMAIN_NOT_ALLOCATED,
   }
 })
 
+import { revalidateTag } from 'next/cache'
+import { conferenceTag, domainTag } from '@/lib/cache/tags'
 import { POST } from './route'
 
 const ENDPOINT = 'https://konf.app/api/provisioning/organizations'
@@ -303,6 +322,8 @@ beforeEach(() => {
   revCounter = 0
   failRateLimitReads = false
   failRateLimitWrites = false
+  receiptReads = []
+  loseCommitReply = null
   process.env.AUTH_SECRET = 'test-auth-secret'
   process.env.PROVISIONING_API_TOKEN = TOKEN
   warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -721,6 +742,187 @@ describe('provisioning API — a replayed request never creates a second tenant'
     const res = await POST(request({ key: 'short' }))
     expect(ofType('organization')).toHaveLength(0)
     expect(res.status).toBe(400)
+  })
+})
+
+// ───────────────────────────────────────────────────────────────────────────
+// 4b. A REFUSAL IS DEFINITE
+// ───────────────────────────────────────────────────────────────────────────
+
+describe('provisioning API — a committed key is never answered with a refusal', () => {
+  const remove = (...types: string[]) => {
+    for (const d of [...docs.values()])
+      if (types.includes(d._type)) docs.delete(d._id)
+  }
+  const expectReplay = async (res: Response) => {
+    expect(await res.json()).toMatchObject({
+      organizationId: 'organization.cloud-native-oslo',
+      replayed: true,
+    })
+    expect(res.status).toBe(200)
+  }
+
+  // The first read misses the receipt because the commit lands just after it.
+  // Each row leaves only the named check to refuse.
+  it.each<[string, () => void]>([
+    [
+      'reserved_slug',
+      () => deriveMock.mockReturnValueOnce({ ok: false, reason: 'reserved' }),
+    ],
+    ['no_host_available', () => vi.stubEnv('PLATFORM_DOMAIN_SUFFIX', '')],
+    ['slug_taken', () => {}],
+    ['platform_host_taken', () => remove('organization')],
+    [
+      'ambiguous_organizer',
+      () => {
+        remove('organization', 'conference')
+        docs.set('sp-b', {
+          _id: 'sp-b',
+          _type: 'speaker',
+          email: 'kari@cno.no',
+        })
+      },
+    ],
+  ])('replays instead of %s before the commit', async (_, arrange) => {
+    vi.stubEnv('PLATFORM_DOMAIN_SUFFIX', 'konf.run')
+    const payload = body({ domains: [] })
+    expect((await POST(request({ payload }))).status).toBe(201)
+    arrange()
+    receiptReads = ['miss']
+    await expectReplay(await POST(request({ payload })))
+  })
+
+  it.each<[string, string[]]>([
+    ['slug_taken', []],
+    ['domain_claimed', ['organization']],
+    ['domain_claimed from a lock', ['organization', 'conference']],
+    ['commit_failed', ['organization', 'conference', 'provisioningDomainLock']],
+  ])(
+    'replays instead of %s when the commit reply is lost',
+    async (_, removed) => {
+      loseCommitReply = () => remove(...removed)
+      await expectReplay(await POST(request()))
+    },
+  )
+
+  it('answers 500, not a conflict, when the receipt cannot be read again', async () => {
+    await POST(request())
+    receiptReads = ['miss', 'down']
+    expect((await POST(request())).status).toBe(500)
+  })
+
+  it('answers 500, not a conflict, when the commit reply and the receipt read are both lost', async () => {
+    loseCommitReply = () => {
+      receiptReads = ['down']
+    }
+    expect((await POST(request())).status).toBe(500)
+    // The same key still finds the one tenant.
+    await expectReplay(await POST(request()))
+    expect(ofType('organization')).toHaveLength(1)
+  })
+
+  it('logs why the commit failed when the receipt read fails as well', async () => {
+    loseCommitReply = () => {
+      remove('organization', 'conference', 'provisioningDomainLock')
+      receiptReads = ['down']
+    }
+    expect((await POST(request())).status).toBe(500)
+    expect(errorSpy.mock.calls.flat().map(String)).toContain(
+      'Error: commit reply lost',
+    )
+  })
+
+  it('still refuses a different key for the same slug', async () => {
+    await POST(request())
+    const res = await POST(request({ key: 'another-key-0123456789' }))
+    expect(res.status).toBe(409)
+    await expect(res.json()).resolves.toMatchObject({ code: 'slug_taken' })
+  })
+})
+
+describe('provisioning API — the new tenant is visible at once', () => {
+  const expired = () =>
+    vi
+      .mocked(revalidateTag)
+      .mock.calls.filter(
+        ([, profile]) =>
+          (profile as { expire?: number } | undefined)?.expire === 0,
+      )
+      .map(([tag]) => tag)
+      .sort()
+  const tags = () =>
+    [
+      domainTag('oslo.cloudnativedays.no'),
+      conferenceTag(ofType('conference')[0]._id),
+    ].sort()
+
+  it('expires its own hosts when it is created', async () => {
+    await POST(request())
+    expect(expired()).toEqual(tags())
+  })
+
+  it('expires them again on a replay, whose first attempt may have died', async () => {
+    await POST(request())
+    vi.mocked(revalidateTag).mockClear()
+    await POST(request())
+    expect(expired()).toEqual(tags())
+  })
+
+  it('replays a receipt written before receipts listed domains', async () => {
+    await POST(request())
+    const [receipt] = ofType(RECEIPT_TYPE)
+    docs.set(receipt._id, { ...receipt, domains: undefined })
+    const res = await POST(request())
+    expect(res.status).toBe(200)
+    await expect(res.json()).resolves.toMatchObject({ replayed: true })
+  })
+})
+
+describe('provisioning API — who the organizer email names', () => {
+  it('does not bind a speaker who holds the address by ticket grant only', async () => {
+    docs.set('sp-other', {
+      _id: 'sp-other',
+      _type: 'speaker',
+      name: 'Other',
+      email: 'other@example.com',
+      knownEmails: ['other@example.com', 'kari@cno.no'],
+      ticketEmailGrants: [{ email: 'kari@cno.no' }],
+    })
+    const res = await POST(request())
+    expect((await res.json()).speakerId).not.toBe('sp-other')
+    expect(docs.get('sp-other')?.organizations).toBeUndefined()
+    expect(res.status).toBe(201)
+  })
+
+  it('refuses a signed-in speaker matched on the display email alone', async () => {
+    docs.set('sp-legacy', {
+      _id: 'sp-legacy',
+      _type: 'speaker',
+      name: 'Legacy',
+      email: 'kari@cno.no',
+      providers: ['github:1'],
+    })
+    const res = await POST(request())
+    expect(ofType('organization')).toHaveLength(0)
+    await expect(res.json()).resolves.toMatchObject({
+      code: 'ambiguous_organizer',
+    })
+  })
+
+  it('never records the address as proven, whatever the body claims', async () => {
+    const res = await POST(
+      request({
+        payload: body({
+          organizer: {
+            name: 'Kari Nordmann',
+            email: 'kari@cno.no',
+            emailVerified: true,
+          },
+        }),
+      }),
+    )
+    expect(res.status).toBe(201)
+    expect(Object.keys(ofType('speaker')[0])).not.toContain('knownEmails')
   })
 })
 
