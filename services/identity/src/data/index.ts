@@ -269,17 +269,24 @@ export function createData(env: DataEnv) {
       return !!row
     },
     /**
-     * Kontroll (an operator origin) admits platform operators and members of
-     * at least one organization (#1956). A pending invitation is no member row.
+     * Kontroll (an operator origin) admits platform operators, members of at
+     * least one organization (#1956), and anyone whose email GitHub or LinkedIn
+     * verified; only a provider sign-in sets `emailVerified`. Admission grants
+     * no role: the gateway looks membership up per request. A demo seed user
+     * never gets in, whatever its rows say (#2150).
      */
     async mayUseOperatorOrigin(userId: string): Promise<boolean> {
       const [row] = await db
-        .select({ op: user.platformOperator, m: member.id })
+        .select({
+          op: user.platformOperator,
+          verified: user.emailVerified,
+          m: member.id,
+        })
         .from(user)
         .leftJoin(member, eq(member.userId, user.id))
-        .where(eq(user.id, userId))
+        .where(and(eq(user.id, userId), eq(user.isSeed, false)))
         .limit(1)
-      return !!row && (row.op || row.m !== null)
+      return !!row && (row.op || row.verified || row.m !== null)
     },
     /**
      * The orgs `userId` is a member of, with the role there (#2036). A pending
