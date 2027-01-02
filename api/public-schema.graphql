@@ -572,6 +572,7 @@ type OrganizerProposal {
   language: String
   level: String
   outline: String
+  prerequisites: String
   reviewStats: ReviewStats!
 
   """
@@ -601,6 +602,7 @@ type OrganizerProposalDetail {
   language: String
   level: String
   outline: String
+  prerequisites: String
   reviewStats: ReviewStats!
 
   """
