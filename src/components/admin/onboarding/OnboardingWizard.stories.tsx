@@ -228,9 +228,9 @@ export const OrganizationValidation: Story = {
 }
 
 /**
- * Ambiguity gate — an organizer email matching SEVERAL speaker accounts is a
- * deterministic server rejection, so the step blocks (not just warns) until
- * the duplicates are merged.
+ * Ambiguity gate — an organizer email that does not name one speaker account is
+ * a deterministic server rejection, so the step blocks (not just warns), also
+ * when a single account matched.
  */
 export const OrganizationAmbiguousOrganizer: Story = {
   args: {
@@ -247,7 +247,7 @@ export const OrganizationAmbiguousOrganizer: Story = {
               data: {
                 slugTaken: false,
                 takenDomains: [],
-                organizer: { matchCount: 2, ambiguous: true, match: null },
+                organizer: { matchCount: 1, ambiguous: true, match: null },
               },
             },
           }),
