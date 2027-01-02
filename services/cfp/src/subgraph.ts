@@ -511,6 +511,7 @@ const proposalFields = (t: Fields<Omit<OrganizerProposal, 'speakers'>>) => ({
     resolve: (x) => x.description as never,
   }),
   outline: t.exposeString('outline', str),
+  prerequisites: t.exposeString('prerequisites', str),
   topics: t.field({
     type: [TopicType],
     ...req,

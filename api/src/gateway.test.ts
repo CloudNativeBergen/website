@@ -495,7 +495,7 @@ describe('gateway', () => {
   describe('query cost of the organizer reads', () => {
     const STATS = 'reviewStats { count content relevance speaker total }'
     const TALK = `{ id title status createdAt topics { id title description color } conferenceId ${STATS} }`
-    const BASE = `id title status createdAt format level language audiences description outline
+    const BASE = `id title status createdAt format level language audiences description outline prerequisites
       topics { id title description color }
       coSpeakerInvitations { id invitedEmail invitedName status expiresAt createdAt respondedAt declineReason lastRemindedAt }
       attachments { key kind attachmentType title description filename url uploadedAt }

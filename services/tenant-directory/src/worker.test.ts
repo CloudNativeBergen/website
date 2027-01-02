@@ -40,6 +40,7 @@ const hostnames = {
 const identity = {
   ensure: vi.fn(async () => undefined),
   syncMembers: vi.fn(async (): Promise<unknown> => undefined),
+  syncSpeakers: vi.fn(async (): Promise<unknown> => undefined),
   memberships: vi.fn(
     async (): Promise<{ orgId: string; role: string }[]> => [],
   ),
@@ -477,6 +478,7 @@ beforeEach(() => {
   hostnames.delete.mockReset()
   identity.ensure.mockReset()
   identity.syncMembers.mockReset()
+  identity.syncSpeakers.mockReset()
   identity.audit.mockReset()
   identity.signupOwner.mockReset()
   identity.isOwner.mockReset()
@@ -1289,6 +1291,35 @@ describe('cron: identity membership sync (#1907)', () => {
       vi.useRealTimers()
     }
     expect(identity.syncMembers).toHaveBeenCalledTimes(1)
+  })
+
+  it('calls the speaker copy (#2022) only at minute 30, and never with the member sync', async () => {
+    for (const m of ['00', '05', '25', '35'])
+      await worker.scheduled!(at(`2026-11-04T10:${m}:00Z`), env)
+    expect(identity.syncSpeakers).toHaveBeenCalledTimes(0)
+    expect(identity.syncMembers).toHaveBeenCalledTimes(1)
+    await worker.scheduled!(at('2026-11-04T10:30:00Z'), env)
+    expect(identity.syncSpeakers).toHaveBeenCalledTimes(1)
+    expect(identity.syncMembers).toHaveBeenCalledTimes(1)
+  })
+
+  it('a throwing speaker copy is logged by error name only', async () => {
+    identity.syncSpeakers.mockRejectedValue(new TypeError('ann@example.org'))
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await worker.scheduled!(at('2026-11-04T12:30:00Z'), env)
+      expect(err.mock.calls).toEqual([
+        [
+          JSON.stringify({
+            event: 'identity.speaker_copy.failed',
+            reason: 'rpc',
+            error: 'TypeError',
+          }),
+        ],
+      ])
+    } finally {
+      err.mockRestore()
+    }
   })
 
   it('a throwing sync is logged without emails and the directory work still ran', async () => {
