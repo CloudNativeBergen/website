@@ -161,8 +161,6 @@ const FLAGS_QUERY =
   '{ rolloutFlags { apiRead identityLogin d1Write } }' as const
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- typing only
 const FLAGS_DOC = graphql(FLAGS_QUERY)
-// Every uncached render waits on this read, so keep it short (#1939).
-const FLAGS_TIMEOUT_MS = 500
 // Short, so a flag flipped in D1 lands within minutes.
 const FLAGS_CACHE_LIFE = { stale: 60, revalidate: 300, expire: 3600 } as const
 
@@ -205,7 +203,7 @@ async function readRolloutFlags(
     method: 'POST',
     headers: await konfApiHeaders(host),
     body: JSON.stringify({ query: FLAGS_QUERY }),
-    signal: AbortSignal.timeout(FLAGS_TIMEOUT_MS),
+    signal: AbortSignal.timeout(TIMEOUT_MS),
     cache: 'no-store',
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
