@@ -678,8 +678,11 @@ describe('operator origins (#1922)', () => {
     'https://api.github.com/user': { id: 0, login: 'x', email: null },
     'https://api.github.com/user/emails': emails,
   })
-  async function signInAt(replies: Record<string, unknown>) {
-    const first = await start(OPS)
+  async function signInAt(
+    replies: Record<string, unknown>,
+    provider = 'github',
+  ) {
+    const first = await start(OPS, '', STATE, provider)
     const state = new URL(first.headers.get('location')!).searchParams.get(
       'state',
     )
@@ -695,12 +698,13 @@ describe('operator origins (#1922)', () => {
           : Response.json(body)
       })
     const cb = await createAuth(env.DB, env).handler(
-      new Request(`${BASE}/api/auth/callback/github?state=${state}&code=c`, {
-        headers: { cookie: sessionCookie(first) },
-      }),
+      new Request(
+        `${BASE}/api/auth/callback/${provider}?state=${state}&code=c`,
+        { headers: { cookie: sessionCookie(first) } },
+      ),
     )
     spy.mockRestore()
-    const back = await start(OPS, sessionCookie(cb))
+    const back = await start(OPS, sessionCookie(cb), STATE, provider)
     const token = new URL(back.headers.get('location')!).searchParams.get(
       'token',
     )!
@@ -737,6 +741,41 @@ describe('operator origins (#1922)', () => {
       expect((await signInAt(asNewAccount(emails()))).status).toBe(status)
     })
   })
+
+  it.each([
+    [true, 200, ['github', 'linkedin']],
+    ['true', 200, ['github', 'linkedin']],
+    [false, 403, ['github']],
+    ['false', 403, ['github']],
+    [undefined, 403, ['github']],
+  ])(
+    'LinkedIn sign-in with email_verified %j gets %i and links to %j',
+    async (email_verified, status, linked) => {
+      const linkedin = (email: string) => ({
+        'https://www.linkedin.com/oauth/v2/accessToken': {
+          access_token: 't',
+          token_type: 'bearer',
+        },
+        'https://api.linkedin.com/v2/userinfo': {
+          sub: crypto.randomUUID(),
+          name: 'L',
+          email,
+          email_verified,
+        },
+      })
+      await withOps(OPS, async () => {
+        const res = await signInAt(linkedin(mail()), 'linkedin')
+        expect.soft(res.status).toBe(status)
+
+        // An existing verified user with the same address.
+        const u = await newUser(mail(), true, 'github')
+        await signInAt(linkedin(u.email), 'linkedin').catch(() => {})
+        const { internalAdapter } = await createAuth(env.DB, env).$context
+        const accounts = await internalAdapter.findAccounts(u.id)
+        expect(accounts.map((a) => a.providerId).sort()).toEqual(linked)
+      })
+    },
+  )
 
   it('reads the verified flag when the token is exchanged, not when it was issued', async () => {
     await withOps(OPS, async () => {

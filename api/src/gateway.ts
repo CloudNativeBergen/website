@@ -798,8 +798,8 @@ export function createGateway(supergraph: string) {
       let platform = false
       if (operatorLane) {
         if (!(await lookup())) return unavailable()
-        // userId is set: anonymous callers were refused above. Kontroll admits
-        // platform operators and organization members (#1956).
+        // userId is set: anonymous callers were refused above. Kontroll also
+        // admits users without an organization; they get a user envelope only.
         const principal = await env.MEMBERSHIP.principal(
           userId!,
           tenant?.orgId ?? '',
