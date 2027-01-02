@@ -991,6 +991,30 @@ of organizers who had no Konf login. Rows are deleted two years after the event,
 by the hourly member sync (#2330). Deleting the login does not delete them
 earlier.
 
+### The speaker copy in the identity service (#2022)
+
+An hourly job can copy speakers from Sanity to `speaker_person` and
+`speaker_record` in identity D1. It only counts today (`SPEAKER_COPY` is
+`count` in `services/identity/service.cue`), so there is nothing to erase there.
+
+Once it is `write`, the first complete run after an erasure clears the person's
+text in every organization and sets `erased_at`, for good. The CLI's `--verify`
+does not look there. After minute 30, check that
+`job_status` row `identity.speaker_copy` has a `ran_at` later than the erasure
+and is not `failed`, and that this returns 0 and 1:
+
+```sql
+SELECT
+  (SELECT COUNT(*) FROM speaker_record WHERE speaker_id = '<speakerId>'
+     AND (COALESCE(name, title, bio, photo_url, slug, contact_email) IS NOT NULL
+       OR links <> '[]' OR flags <> '[]')) AS records_with_text,
+  (SELECT COUNT(*) FROM speaker_person WHERE speaker_id = '<speakerId>'
+     AND erased_at IS NOT NULL) AS erased;
+```
+
+A `failed` run clears nothing
+([reasons](./OBSERVABILITY.md#identityspeaker_copyfailed)).
+
 ### Outside the dataset entirely
 
 - **Sanity revision history.** Overwriting a field does not purge prior

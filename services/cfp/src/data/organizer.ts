@@ -47,6 +47,7 @@ interface ProposalBase {
   /** The stored blocks, unchanged: the site edits and saves them back. */
   description: Blocks | null
   outline: string | null
+  prerequisites: string | null
   topics: CfpTopic[]
   coSpeakerInvitations: Invitation[]
   attachments: Attachment[]
@@ -138,7 +139,7 @@ const HAS_PREVIOUS = `"hasPreviousAcceptedTalk": count(*[_type == "talk" && ^._i
 
 const SPEAKER = `_id, name, email, flags, "image": ${SPEAKER_IMAGE_URL}, ${HAS_PREVIOUS}`
 
-const FIELDS = `_id, _createdAt, title, status, format, level, language, audiences, description, outline, reviewSummary,
+const FIELDS = `_id, _createdAt, title, status, format, level, language, audiences, description, outline, prerequisites, reviewSummary,
       "speakerIds": speakers[]._ref,
       "attachments": attachments[]{ _key, _type, attachmentType, title, description, filename, url, uploadedAt, "fileUrl": file.asset->url },
       ${TOPICS},
@@ -248,6 +249,7 @@ const toBase = (r: Row, speakerId: string | null, now: Date): ProposalBase => ({
   audiences: strs(r.audiences),
   description: Array.isArray(r.description) ? (r.description as Blocks) : null,
   outline: s(r.outline),
+  prerequisites: s(r.prerequisites),
   topics: toTopics(r.topics),
   coSpeakerInvitations: toInvitations(r.coSpeakerInvitations, now),
   attachments: toAttachments(r.attachments),

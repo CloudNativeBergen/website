@@ -83,6 +83,14 @@ export class Organizations extends WorkerEntrypoint<Env> {
   }
 
   /**
+   * The speaker copy (#2022), run hourly by tenant-directory's cron. No
+   * arguments: the caller cannot choose the mode or the people.
+   */
+  syncSpeakers() {
+    return createData(this.env).syncSpeakers()
+  }
+
+  /**
    * Self-serve sign-up (#2163): the caller's owner membership, written
    * before tenant-directory answers. userId comes from its verified envelope.
    */
