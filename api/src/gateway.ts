@@ -817,8 +817,8 @@ export function createGateway(supergraph: string) {
         )
         const operator = !!principal?.platformOperator
         // A non-operator gets one refusal for an unknown host and for an org
-        // they are not a member of, draft or not: no existence oracle, and the envelope that
-        // would let a subgraph read the tenant is never minted.
+        // they are not a member of, draft or not: no existence oracle, and the
+        // envelope that would let a subgraph read the tenant is never minted.
         const notAuthorized = () =>
           reject(403, 'FORBIDDEN', 'not authorized for this tenant')
         // Naming a conference by id is for platform operators only.

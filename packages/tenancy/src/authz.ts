@@ -23,8 +23,9 @@ export type OrgRole = (typeof ORG_ROLES)[number]
 export const OPERATOR_SCOPE = 'platform:operator'
 /**
  * Minted on the operator lane when the edition is a draft: beside
- * OPERATOR_SCOPE for an operator (#2308), alone for a member (#2325). It grants nothing: a draft's settings are Sanity's, so
- * updateConference refuses it.
+ * OPERATOR_SCOPE for an operator (#2308), alone for a member (#2325). It
+ * grants nothing: a draft's settings are Sanity's, so updateConference
+ * refuses it.
  */
 export const DRAFT_SCOPE = 'conference:draft'
 /** The site's server lane: a lane marker with three machine capabilities. */
