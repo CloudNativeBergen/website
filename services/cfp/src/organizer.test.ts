@@ -284,9 +284,14 @@ describe.each(QUERIES)('%s: who may read', (name, query) => {
     'serves an operator with org role %s, after one audit row',
     async (orgRole) => {
       let stored = () => {}
-      audit.mockReturnValue(new Promise((done) => (stored = done)))
+      const row = new Promise<void>((done) => (stored = done))
+      // No deadline of its own: a cold first request can take over a second.
+      const called = new Promise<void>((seen) =>
+        audit.mockImplementation(() => (seen(), row)),
+      )
       const answer = gql(query, operator({ orgRole }))
-      await vi.waitFor(() => expect(audit).toHaveBeenCalled())
+      await Promise.race([called, answer])
+      expect(audit).toHaveBeenCalled()
       // Long enough for a read that does not wait for the row.
       await new Promise((r) => setTimeout(r, 20))
       expect(fetch).not.toHaveBeenCalled()
