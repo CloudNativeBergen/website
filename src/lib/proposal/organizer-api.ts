@@ -105,7 +105,7 @@ const row = <T>({ id, ...rest }: { id: string }, extra: object = {}): T =>
 // The edit form keeps only topics with a `title` key and speakers with a `name`
 // key, and saves that list back, so those two keys are always there.
 const topic = (t: ApiTopic) =>
-  row<OrganizerProposalTopic>({ ...t, title: t.title ?? '' })
+  row<OrganizerProposalTopic>(t, { title: t.title ?? '' })
 
 // `summarizeReviews` counts a summary only when `foldedAt` is set. Here it says
 // "these reviews are not in the row"; the date itself is never shown.
