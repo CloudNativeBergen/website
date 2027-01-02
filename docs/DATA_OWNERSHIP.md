@@ -12,9 +12,11 @@ The target is kontroll on the API.
 1. **One owner per entity.** Editorial content (pages, rich text, images)
    stays in Sanity and is served by the content subgraph. Conference settings
    and tenants/domains live in D1. Users and memberships live in the D1 identity
-   database (identity D1 is the source of truth; legacy Sanity `organizers[]` are
-   synced via an hourly projection). Proposals, speakers and tickets are
-   undecided and get decided one entity at a time.
+   database. Organizer roles still come from Sanity `organizers[]`, copied to
+   identity hourly, until an organization switches (#2101). Speakers move to
+   identity D1 (#2022). Orders of the `konf` ticketing provider are in ticketing
+   D1. Proposals and vendor tickets are undecided and get decided one entity at
+   a time.
 2. **The API is the only door.** The site and kontroll talk only to
    `api.konf.app`. Clients use no `@sanity/client` and no direct D1 access.
    Subgraph resolvers call a data-source adapter, either a Sanity adapter or a
@@ -64,21 +66,23 @@ The target is kontroll on the API.
      comes later.
    - The parity sweep runs only while a window is open. Every parity alert has a
      resolve-by date.
-5. **Biggest risk now.** kontroll (`my.konf.app`) reads Sanity directly. Moving
+5. **Biggest risk now.** kontroll (`my.konf.app`) still uses Sanity for some
+   of its reads and writes. Moving
    kontroll onto the API (phase 5) comes before any further data moves.
 
 ## Entity table
 
-| Entity                                                   | Owner                                       | Adapter                                                                                      | Write mode                                                                                                                                                                                                                             | Window end                           |
-| -------------------------------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| Conference settings                                      | D1                                          | D1 (reads from D1 for all 4 conferences since 2026-11-05; d1_override=1, parity in_sync 4/4) | D1 only for d1_write tenants, and Sanity copies frozen (core 14 fields, 14 of the 18 in settings phase 1, all of phase 2, and `ticketCapacity` and `ticketTargets` from phase 3, #1997); the rest of phases 1 and 3 is written to both | Done                                 |
-| Tenants, domains and conference lifecycle (#1971, #2015) | D1 (tenant-directory)                       | D1                                                                                           | D1 only                                                                                                                                                                                                                                | Done                                 |
-| Identity (users, sessions, accounts)                     | D1 (identity)                               | D1                                                                                           | D1 only                                                                                                                                                                                                                                | Done                                 |
-| Memberships                                              | D1 (identity)                               | D1                                                                                           | Identity D1 is the source; hourly sync from Sanity `organizers[]` runs from tenant-directory cron (grants for legacy orgs, drift check for `MEMBER_SOURCE_ORGS` #1947)                                                                 | Phase 5 (retire Sanity organizers[]) |
-| Editorial content                                        | Sanity (content subgraph)                   | Sanity                                                                                       | Sanity only                                                                                                                                                                                                                            | Permanent                            |
-| Proposals, speakers                                      | Sanity, behind the site seam (#1876, #1887) | Sanity                                                                                       | Sanity only                                                                                                                                                                                                                            | Undecided                            |
-| Logos                                                    | Sanity                                      | Sanity                                                                                       | Sanity only; R2 later (#1866)                                                                                                                                                                                                          | Not scheduled                        |
-| Tickets                                                  | Undecided                                   | -                                                                                            | -                                                                                                                                                                                                                                      | Undecided                            |
+| Entity                                                   | Owner                                                                     | Adapter                                 | Write mode                                                                                                                                                                                                                             | Window end                                |
+| -------------------------------------------------------- | ------------------------------------------------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Conference settings                                      | D1                                                                        | D1 (all six conferences, d1_override=1) | D1 only for d1_write tenants, and Sanity copies frozen (core 14 fields, 14 of the 18 in settings phase 1, all of phase 2, and `ticketCapacity` and `ticketTargets` from phase 3, #1997); the rest of phases 1 and 3 is written to both | Open for the fields still written to both |
+| Tenants, domains and conference lifecycle (#1971, #2015) | D1 (tenant-directory)                                                     | D1; Sanity                              | Organizations and editions are created in both. Domain records are written to Sanity and mirrored to D1, which routing reads (#2207)                                                                                                   | Open (#2207)                              |
+| Identity (users, sessions, accounts)                     | D1 (identity)                                                             | D1                                      | D1 only                                                                                                                                                                                                                                | Done                                      |
+| Memberships                                              | Sanity `organizers[]` until the organization switches; then D1 (identity) | D1                                      | Hourly sync from Sanity `organizers[]` runs from tenant-directory cron (grants for orgs that have not switched, drift check for `MEMBER_SOURCE_ORGS` #1947). No organization has switched                                              | Phase 5 (retire Sanity organizers[])      |
+| Editorial content                                        | Sanity (content subgraph)                                                 | Sanity                                  | Sanity only                                                                                                                                                                                                                            | Permanent                                 |
+| Proposals                                                | Sanity, behind the site seam (#1887)                                      | Sanity                                  | Sanity only                                                                                                                                                                                                                            | Undecided                                 |
+| Speakers                                                 | Sanity, behind the site seam (#1876); target D1 (identity, #2022)         | Sanity                                  | Sanity only; the identity D1 tables are empty                                                                                                                                                                                          | Undecided                                 |
+| Logos                                                    | Sanity                                                                    | Sanity                                  | Sanity only; R2 later (#1866)                                                                                                                                                                                                          | Not scheduled                             |
+| Tickets                                                  | Vendor (Checkin, Tito); D1 (ticketing) for the `konf` provider            | Vendor; D1                              | No double write                                                                                                                                                                                                                        | Undecided                                 |
 
 Update the row in the same PR that changes an owner, an adapter or a write
 mode.
@@ -87,12 +91,12 @@ mode.
 
 Which store is authoritative for each tenant entity today and in the target architecture:
 
-| Entity              | Store today                        | Store target                       | Authority & sync notes                                                                                                                                                                                                                                                                |
-| ------------------- | ---------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Organization        | D1 (tenant-directory)              | D1 (tenant-directory)              | Authoritative in D1. kontroll reads Sanity contract until moved to API (rule 5).                                                                                                                                                                                                      |
-| Conference settings | D1 (conference / tenant-directory) | D1 (conference / tenant-directory) | All 4 conferences read and write D1 (`d1_override=1`). Core moved fields written to D1 only with Sanity copies frozen (#2013). Settings phases 1 to 3 are also written to D1; the phase table below says which of them are D1 only. `lifecycleStatus` is in tenant-directory (#2015). |
-| Domains             | D1 (tenant-directory)              | D1 (tenant-directory)              | Authoritative in D1 (`domains` table). Sanity copy is legacy, dropped when routing reads only D1.                                                                                                                                                                                     |
-| Memberships         | D1 (identity)                      | D1 (identity)                      | Identity D1 is the source. Hourly sync from Sanity `organizers[]` runs from tenant-directory cron: grants missing `admin` rows for legacy orgs, drift check for `MEMBER_SOURCE_ORGS` (#1947). Target retires Sanity `organizers[]` (Phase 5).                                         |
+| Entity              | Store today                          | Store target                       | Authority & sync notes                                                                                                                                                                                                                                                                                                       |
+| ------------------- | ------------------------------------ | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Organization        | D1 (tenant-directory)                | D1 (tenant-directory)              | Authoritative in D1. A Sanity copy is still written, and kontroll still uses it (rule 5).                                                                                                                                                                                                                                    |
+| Conference settings | D1 (conference / tenant-directory)   | D1 (conference / tenant-directory) | All six conferences read and write D1 (`d1_override=1`). Core moved fields written to D1 only with Sanity copies frozen (#2013). Settings phases 1 to 3 are also written to D1; the phase table below says which of them are D1 only. `lifecycleStatus` is in tenant-directory (#2015).                                      |
+| Domains             | Sanity, mirrored to D1               | D1 (tenant-directory)              | Routing reads D1 since 2026-12-29 (#2207). The site writes Sanity first and then mirrors to the D1 `domains` table, best-effort. Hosts claimed through the API are written to D1. See the verification section below.                                                                                                        |
+| Memberships         | Sanity `organizers[]` (copied to D1) | D1 (identity)                      | Sanity is the source of organizer roles until an organization switches (#2101); none has. Hourly sync from Sanity `organizers[]` runs from tenant-directory cron: grants missing `admin` rows for orgs that have not switched, drift check for `MEMBER_SOURCE_ORGS` (#1947). Target retires Sanity `organizers[]` (Phase 5). |
 
 Tenants and domains reach kontroll through the public `organization` query
 (#1968, #1969): the session's own org (id, name, plan, slug, status) and its
@@ -147,21 +151,21 @@ request, so a removed member gets null on their next request.
 
 ## Conference fields: inventory and phasing
 
-**16 of 131 fields in D1, 64 settings to move, 51 editorial.** The
+**65 of 131 fields in D1, 15 settings to move, 51 editorial.** The
 per-field table is in [CONFERENCE_FIELDS.md](./CONFERENCE_FIELDS.md).
 
 - **A, in D1 (16).** 14 in the conference D1 `conferences` table, served by
   the conference subgraph and written by `updateConference` (title, tagline,
   city, country, venue, dates, visibility, background pattern, two colours,
   registration link, social links). Two in tenant-directory D1:
-  `organization` (`org_id`) and `domains`. Since 2026-11-05 all 4 conferences
-  have `d1_override` on, and since #2013 writes go to D1 only with Sanity
-  copies frozen. `lifecycleStatus` moved to tenant-directory D1 (#2015), and
-  settings phases 1 to 3 are written to conference D1 too. The phase table
-  below says which of them no longer reach Sanity.
-- **B, settings to move (64).** Dates, links, contacts and channels,
-  ticketing, CFP taxonomy and goals, organizer teams, feature flags and
-  workshop job state.
+  `organization` (`org_id`) and `domains`. All six conferences have
+  `d1_override` on, and since #2013 writes go to D1 only with Sanity copies
+  frozen.
+- **B, settings (64).** Dates, links, contacts and channels, ticketing, CFP
+  taxonomy and goals, organizer teams, feature flags and workshop job state.
+  49 are in D1: settings phases 1 to 3, and `lifecycleStatus` in
+  tenant-directory D1 (#2015). The phase table below says which of them still
+  reach Sanity. The 15 in phases 4 and 5 are not moved.
 - **C, editorial (51).** Description, logos, announcement, info-page text,
   `speakerInfo`, ticket and sponsor page copy, featured speakers and talks,
   schedules, homepage sections and the lifecycle banner copy.
@@ -377,8 +381,8 @@ them.
   `country`, `startDate`, `endDate`, `domains`, `visibility` and
   `lifecycleStatus`. All are in D1 (`lifecycleStatus` as tenant-directory
   `lifecycle`, which holds `cancelled` since its migration 0005), but kontroll
-  still reads Sanity, so none of these may be deleted from Sanity until
-  kontroll is on the API (rule 5).
+  still reads Sanity without an identity session, so none of these may be
+  deleted from Sanity until kontroll is fully on the API (rule 5).
 - **GROQ filters across the site.** `organization._ref` (tenancy, ~100
   sites), `$domain in domains` (routing), `startDate` comparisons (previous
   and next edition), `$id in organizers[]._ref` (admin access) and

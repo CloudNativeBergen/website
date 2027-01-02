@@ -74,6 +74,8 @@ describe('getProposal — organizer branch org scoping (B1)', () => {
     expect(query).toContain('$speakerId in speakers[]._ref')
     expect(query).not.toContain('"sp-1"')
     expect(params.speakerId).toBe('sp-1')
+    // The org the router passes must not widen what a non-organizer reads.
+    expect(params.orgIds).toEqual([])
     expect(query).not.toContain('organization._ref == $organizerOrgId')
   })
 })

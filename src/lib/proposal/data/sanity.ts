@@ -246,6 +246,49 @@ const PREVIOUS_ACCEPTED_TALKS_WITH_STATS_PROJECTION = `"previousAcceptedTalks": 
           }
         }`
 
+/**
+ * The talk fields the speaker pages use. A new schema field stays out of a
+ * speaker's read until it is added here; an organizer of the talk's own
+ * organization reads the whole talk.
+ */
+const SPEAKER_TALK_FIELDS = [
+  '_id',
+  '_type',
+  '_rev',
+  '_createdAt',
+  '_updatedAt',
+  'title',
+  'description',
+  'language',
+  'format',
+  'level',
+  'audiences',
+  'outline',
+  'tos',
+  'status',
+  'withdrawnReason',
+  'attachments',
+  'capacity',
+  'prerequisites',
+  'video',
+]
+
+/** With its last comma, so `tenancy/no-unscoped-groq` can parse the query. */
+const SPEAKER_TALK_PROJECTION = `${SPEAKER_TALK_FIELDS.join(', ')},`
+
+/** The fields of a talk's speakers that the speaker pages use. */
+const TALK_SPEAKER_FIELDS = ['_id', 'name', 'title', 'email']
+
+/**
+ * A named GROQ field is `null` when the document lacks it. Drop those, so a
+ * missing field stays `undefined` for every reader, as with a `...` spread.
+ */
+function dropMissing<T extends object>(row: T, fields: string[]): T {
+  return Object.fromEntries(
+    Object.entries(row).filter(([k, v]) => v !== null || !fields.includes(k)),
+  ) as T
+}
+
 export async function getProposal({
   id,
   speakerId,
@@ -320,10 +363,13 @@ export async function getProposal({
     // `getSpeaker` and `getSpeakers`, exactly the reads the profile and admin
     // forms depend on, which nulling would break.
     const query = groq`*[_type == "talk" && _id == $id && ($speakerId in speakers[]._ref || conference->organization._ref in $orgIds)]{
-      ...,
+      ${SPEAKER_TALK_PROJECTION}
+      conference->organization._ref in $orgIds => { ... },
       "_organizationId": conference->organization._ref,
       speakers[]-> {
-        ...,
+        ${TALK_SPEAKER_FIELDS.join(', ')},
+        // Whole for the caller's own entry, or for an organizer of the talk's org.
+        (_id == $speakerId || ^.conference->organization._ref in $orgIds) => { ... },
         ${EXCLUDE_PRIVATE_SPEAKER_FIELDS},
         "socialTagOptOut": select(_id == $speakerId => socialTagOptOut, null),
         "socialTagOptOutAt": null,
@@ -359,6 +405,15 @@ export async function getProposal({
   } catch (error) {
     console.error('Error fetching proposal:', error)
     proposalError = error as Error
+  }
+
+  if (proposal) {
+    proposal = dropMissing(proposal, SPEAKER_TALK_FIELDS)
+    if (proposal.speakers) {
+      proposal.speakers = (proposal.speakers as Speaker[]).map(
+        (s) => s && dropMissing(s, TALK_SPEAKER_FIELDS),
+      )
+    }
   }
 
   if (proposal?.description) {
@@ -430,12 +485,19 @@ export async function getProposals({
     && (!defined($formats) || format in $formats)
     && (!defined($statuses) || status in $statuses)
   ]{
-    ...,
+    ${SPEAKER_TALK_PROJECTION}
+    // One speaker's own list gets these fields; an edition-wide read, the
+    // whole talk.
+    (!$returnAll && defined($speakerId)) => {
+      "issuedSpeakerTickets": issuedSpeakerTickets[speakerId == $speakerId]{ speakerId, emailedAt }
+    },
+    ($returnAll || !defined($speakerId)) => { ... },
     // The Feedback Code is for the talk's speakers only (speaker feedback
     // spec §9.2), and this list feeds the PUBLIC workshop list whole.
     "feedbackCode": null,
     speakers[]-> {
-      _id, name, email, providers, "image": ${SPEAKER_IMAGE_URL}, flags, "slug": slug.current,
+      _id, name, email, "image": ${SPEAKER_IMAGE_URL}, "slug": slug.current,
+      ($returnAll || !defined($speakerId)) => { providers, flags },
       ${includePreviousAcceptedTalks ? `${PREVIOUS_ACCEPTED_TALKS_PROJECTION},` : ''}
       _id
     },
@@ -485,7 +547,11 @@ export async function getProposals({
   const start = (p: ProposalExisting) =>
     (p.conference as { startDate?: string } | undefined)?.startDate ?? ''
   proposals = [...proposals].sort((a, b) => start(b).localeCompare(start(a)))
-  proposals = proposals.map((proposal) => {
+  proposals = proposals.map((row) => {
+    const proposal = dropMissing(row, [
+      ...SPEAKER_TALK_FIELDS,
+      'issuedSpeakerTickets',
+    ])
     if (proposal.description) {
       proposal.description = convertStringToPortableTextBlocks(
         proposal.description,

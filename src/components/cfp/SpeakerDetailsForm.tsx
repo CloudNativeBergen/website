@@ -27,6 +27,9 @@ import { speakerImageUrl } from '@/lib/sanity/client'
 // Derived purely from the module-level `genderOptions`; allocate once.
 const genderOptionsMap = new Map(genderOptions.map((g) => [g, g]))
 
+// Input and Textarea have no disabled styling of their own.
+const lockedStyle = '[&:disabled_:is(input,textarea)]:opacity-60'
+
 interface SpeakerDetailsFormProps {
   speaker: SpeakerInput
   setSpeaker: (speaker: SpeakerInput) => void
@@ -71,6 +74,8 @@ interface SpeakerDetailsFormProps {
    * resubmitted.
    */
   storedSocialTagOptOut?: boolean
+  /** Read-only profile fields; the tag opt-out stays usable. */
+  profileLocked?: boolean
 }
 
 export function SpeakerDetailsForm({
@@ -88,6 +93,7 @@ export function SpeakerDetailsForm({
   socialTagActor = 'self',
   onSocialTagOptOutChange,
   storedSocialTagOptOut,
+  profileLocked = false,
 }: SpeakerDetailsFormProps) {
   const defaultImageUpload = useSpeakerImageUpload()
   const [speakerName, setSpeakerName] = useState(speaker?.name ?? '')
@@ -446,157 +452,167 @@ export function SpeakerDetailsForm({
       <div
         className={`${!isProfileMode ? 'mt-10' : ''}grid grid-cols-1 gap-x-6 gap-y-8 sm:grid-cols-6`}
       >
-        <div className="sm:col-span-4">
-          <Input
-            name="speaker_name"
-            label="Name"
-            value={speakerName}
-            setValue={setSpeakerName}
-          />
-        </div>
+        <fieldset
+          disabled={profileLocked}
+          className={`contents ${lockedStyle}`}
+        >
+          <div className="sm:col-span-4">
+            <Input
+              name="speaker_name"
+              label="Name"
+              value={speakerName}
+              setValue={setSpeakerName}
+            />
+          </div>
 
-        <div className="sm:col-span-4">
-          <Input
-            name="speaker_title"
-            label="Title or affiliation"
-            value={speakerTitle}
-            setValue={setSpeakerTitle}
-          />
-        </div>
+          <div className="sm:col-span-4">
+            <Input
+              name="speaker_title"
+              label="Title or affiliation"
+              value={speakerTitle}
+              setValue={setSpeakerTitle}
+            />
+          </div>
 
-        <div className="sm:col-span-4">
-          <Input
-            name="speaker_country"
-            label="Country (optional)"
-            value={speakerCountry}
-            setValue={setSpeakerCountry}
-          />
-          <HelpText>
-            Your country of residence. Optional, and used only to help
-            organizers understand travel needs.
-          </HelpText>
-        </div>
+          <div className="sm:col-span-4">
+            <Input
+              name="speaker_country"
+              label="Country (optional)"
+              value={speakerCountry}
+              setValue={setSpeakerCountry}
+            />
+            <HelpText>
+              Your country of residence. Optional, and used only to help
+              organizers understand travel needs.
+            </HelpText>
+          </div>
 
-        <div className="sm:col-span-4">
-          <Dropdown
-            name="speaker_gender"
-            label="Gender (optional)"
-            value={speakerGender}
-            setValue={(value: string) => setSpeakerGender(value as Gender | '')}
-            options={genderOptionsMap}
-            placeholder="Select…"
-            clearable
-          />
-          <HelpText>
-            Optional. Collected only for aggregate diversity reporting and never
-            shown on your public profile.
-          </HelpText>
-          {speakerGender === genderPreferToSelfDescribe && (
-            <div className="mt-4">
-              <Input
-                name="speaker_gender_self_describe"
-                label="Self-describe (optional)"
-                value={speakerGenderSelfDescribe}
-                setValue={setSpeakerGenderSelfDescribe}
-              />
-            </div>
-          )}
-        </div>
-
-        <div className="col-span-full">
-          <Textarea
-            name="speaker_bio"
-            label="Bio"
-            rows={3}
-            value={speakerBio}
-            setValue={setSpeakerBio}
-          />
-          <HelpText>
-            {isProfileMode
-              ? 'This will be displayed on your public speaker profile.'
-              : 'This is what will be displayed to the audience on the conference website. It should provide information about you as a speaker and your expertise.'}
-          </HelpText>
-        </div>
-
-        {showEmailField && emails.length > 0 && (
           <div className="sm:col-span-4">
             <Dropdown
-              name="speaker_email"
-              label="Email address"
-              value={speakerEmail}
-              setValue={emailSelectHandler}
-              options={emailOptions}
+              name="speaker_gender"
+              label="Gender (optional)"
+              value={speakerGender}
+              setValue={(value: string) =>
+                setSpeakerGender(value as Gender | '')
+              }
+              options={genderOptionsMap}
+              placeholder="Select…"
+              clearable
             />
-            {emailError ? (
-              <ErrorText>{emailError}</ErrorText>
-            ) : (
-              <HelpText>
-                Your email address will not be displayed publicly. It will only
-                be used to contact you regarding your presentation.
-              </HelpText>
+            <HelpText>
+              Optional. Collected only for aggregate diversity reporting and
+              never shown on your public profile.
+            </HelpText>
+            {speakerGender === genderPreferToSelfDescribe && (
+              <div className="mt-4">
+                <Input
+                  name="speaker_gender_self_describe"
+                  label="Self-describe (optional)"
+                  value={speakerGenderSelfDescribe}
+                  setValue={setSpeakerGenderSelfDescribe}
+                />
+              </div>
             )}
           </div>
-        )}
 
-        {showImageUpload && (
           <div className="col-span-full">
-            <label
-              htmlFor="photo"
-              className="block text-sm leading-6 font-medium text-gray-900 dark:text-white"
-            >
-              Photo
-            </label>
-            <div className="mt-2 flex items-center gap-x-3">
-              {speakerImagePreviewUrl || speakerImage ? (
-                <Image
-                  src={
-                    speakerImagePreviewUrl ||
-                    (speakerImage.startsWith('http')
-                      ? speakerImageUrl(speakerImage, { width: 96, height: 96 })
-                      : speakerImage)
-                  }
-                  alt="Speaker Image"
-                  width={48}
-                  height={48}
-                  className="h-12 w-12 rounded-full"
-                />
-              ) : (
-                <UserCircleIcon
-                  className="h-12 w-12 text-gray-300 dark:text-gray-500"
-                  aria-hidden="true"
-                />
-              )}
-              <input
-                type="file"
-                id="photo"
-                className="sr-only"
-                accept="image/*"
-                onChange={imageUploadHandler}
+            <Textarea
+              name="speaker_bio"
+              label="Bio"
+              rows={3}
+              value={speakerBio}
+              setValue={setSpeakerBio}
+            />
+            <HelpText>
+              {isProfileMode
+                ? 'This will be displayed on your public speaker profile.'
+                : 'This is what will be displayed to the audience on the conference website. It should provide information about you as a speaker and your expertise.'}
+            </HelpText>
+          </div>
+
+          {showEmailField && emails.length > 0 && (
+            <div className="sm:col-span-4">
+              <Dropdown
+                name="speaker_email"
+                label="Email address"
+                value={speakerEmail}
+                setValue={emailSelectHandler}
+                options={emailOptions}
               />
-              {isUploading ? (
-                <div className="flex items-center gap-x-2">
-                  <div className="h-5 w-5 animate-spin rounded-full border-t-2 border-b-2 border-brand-cloud-blue dark:border-blue-400"></div>
-                  <p className="text-sm leading-6 font-medium text-gray-900 dark:text-white">
-                    Uploading...
-                  </p>
-                </div>
+              {emailError ? (
+                <ErrorText>{emailError}</ErrorText>
               ) : (
-                <label htmlFor="photo" className="cursor-pointer">
-                  <span className="font-inter text-sm leading-6 font-medium text-brand-cloud-blue hover:text-brand-cloud-blue-hover dark:text-blue-400 dark:hover:text-blue-300">
-                    Upload Photo
-                  </span>
-                </label>
+                <HelpText>
+                  Your email address will not be displayed publicly. It will
+                  only be used to contact you regarding your presentation.
+                </HelpText>
               )}
             </div>
-            {imageError ? (
-              <ErrorText>{imageError}</ErrorText>
-            ) : (
-              <HelpText>
-                Your photo will be displayed on the conference website.
-              </HelpText>
-            )}
-          </div>
-        )}
+          )}
+
+          {showImageUpload && (
+            <div className="col-span-full">
+              <label
+                htmlFor="photo"
+                className="block text-sm leading-6 font-medium text-gray-900 dark:text-white"
+              >
+                Photo
+              </label>
+              <div className="mt-2 flex items-center gap-x-3">
+                {speakerImagePreviewUrl || speakerImage ? (
+                  <Image
+                    src={
+                      speakerImagePreviewUrl ||
+                      (speakerImage.startsWith('http')
+                        ? speakerImageUrl(speakerImage, {
+                            width: 96,
+                            height: 96,
+                          })
+                        : speakerImage)
+                    }
+                    alt="Speaker Image"
+                    width={48}
+                    height={48}
+                    className="h-12 w-12 rounded-full"
+                  />
+                ) : (
+                  <UserCircleIcon
+                    className="h-12 w-12 text-gray-300 dark:text-gray-500"
+                    aria-hidden="true"
+                  />
+                )}
+                <input
+                  type="file"
+                  id="photo"
+                  className="sr-only"
+                  accept="image/*"
+                  onChange={imageUploadHandler}
+                />
+                {isUploading ? (
+                  <div className="flex items-center gap-x-2">
+                    <div className="h-5 w-5 animate-spin rounded-full border-t-2 border-b-2 border-brand-cloud-blue dark:border-blue-400"></div>
+                    <p className="text-sm leading-6 font-medium text-gray-900 dark:text-white">
+                      Uploading...
+                    </p>
+                  </div>
+                ) : profileLocked ? null : (
+                  <label htmlFor="photo" className="cursor-pointer">
+                    <span className="font-inter text-sm leading-6 font-medium text-brand-cloud-blue hover:text-brand-cloud-blue-hover dark:text-blue-400 dark:hover:text-blue-300">
+                      Upload Photo
+                    </span>
+                  </label>
+                )}
+              </div>
+              {imageError ? (
+                <ErrorText>{imageError}</ErrorText>
+              ) : (
+                <HelpText>
+                  Your photo will be displayed on the conference website.
+                </HelpText>
+              )}
+            </div>
+          )}
+        </fieldset>
 
         {showLinks && (
           <div className="sm:col-span-4">
@@ -608,7 +624,10 @@ export function SpeakerDetailsForm({
                 Provide links to your social profiles, personal website or other
                 relevant links you want to share with the audience.
               </HelpText>
-              <div className="mt-6 space-y-6">
+              <fieldset
+                disabled={profileLocked}
+                className={`mt-6 space-y-6 ${lockedStyle}`}
+              >
                 {speakerLinks.map((link, index) => (
                   <LinkInput
                     index={index}
@@ -620,7 +639,7 @@ export function SpeakerDetailsForm({
                     add={addSpeakerLink}
                   />
                 ))}
-              </div>
+              </fieldset>
               <div className="mt-6 border-t border-brand-frosted-steel pt-6 dark:border-gray-600">
                 <Checkbox
                   name="social-tag-opt-out"
@@ -681,7 +700,7 @@ export function SpeakerDetailsForm({
           </div>
         )}
 
-        <div className="col-span-full">
+        <fieldset disabled={profileLocked} className="col-span-full min-w-0">
           <fieldset>
             <legend className="text-sm leading-6 font-semibold text-gray-900 dark:text-white">
               Speaker Details
@@ -840,7 +859,7 @@ export function SpeakerDetailsForm({
               </Checkbox>
             </div>
           </fieldset>
-        </div>
+        </fieldset>
       </div>
     </div>
   )
